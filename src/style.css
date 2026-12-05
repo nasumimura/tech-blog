@@ -57,6 +57,23 @@ main.wrap { padding-top: 30px; min-height: 60vh; }
 .hero p { margin: 0; font-weight: 600; }
 .hero-photo { display: block; width: 100%; border: var(--border); border-radius: var(--radius); box-shadow: 0 6px 0 var(--ink); transform: rotate(1.5deg); }
 
+/* シリーズで読む */
+.section-title { display: inline-block; margin: 0 0 14px; padding: 2px 16px 4px; font-size: 22px; font-weight: 900; letter-spacing: .04em; background: var(--yellow); border: var(--border); border-radius: 12px; box-shadow: 0 4px 0 var(--ink); transform: rotate(-1deg); }
+.section-lead { margin: 0 0 22px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.series-area { margin-bottom: 56px; }
+.series-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 28px 24px; align-items: start; }
+.series { overflow: hidden; }
+.series-head { display: flex; align-items: center; gap: 16px; padding: 16px; color: inherit; text-decoration: none; background: var(--blue-soft); border-bottom: var(--border); }
+.series-head img { flex: none; width: 112px; border: var(--border); border-radius: 12px; background: #fff; }
+.series-head h3 { margin: 0; font-size: 21px; font-weight: 900; line-height: 1.35; }
+.series-head p { margin: 4px 0 0; font-size: 13px; font-weight: 700; }
+.series-list { list-style: none; margin: 0; padding: 10px 12px 14px; }
+.series-list a { display: flex; align-items: baseline; gap: 12px; padding: 7px 8px; border-radius: 10px; color: var(--ink); text-decoration: none; font-size: 14.5px; font-weight: 700; line-height: 1.5; }
+.series-list a:hover { background: #f4f9ff; }
+.series-list b { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--ink); border-radius: 50%; font-size: 13px; line-height: 1; background: #fff; transform: translateY(1px); }
+.series-list li:first-child b { background: var(--yellow); }
+.card-series { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .finder { margin-bottom: 28px; }
 #q {
   width: 100%; padding: 13px 20px; font: inherit; font-weight: 600; color: inherit;
@@ -127,6 +144,22 @@ mark { background: var(--yellow); color: inherit; padding: 0 2px; border-radius:
 .toc-mobile li { padding: 4px 0; line-height: 1.55; }
 .toc-mobile li.lv3 { padding-left: 1em; font-size: 13px; }
 .toc-mobile a { color: #65717b; text-decoration: none; }
+.post-series { margin: 0 0 8px; font-size: 13.5px; font-weight: 700; }
+.post-series a { color: #65717b; text-decoration: none; }
+.post-series a:hover { color: #1a1a1a; }
+.series-nav { margin-top: 3rem; padding: 20px 22px 22px; background: #f5f9fc; border-radius: 8px; font-size: 14px; line-height: 1.6; }
+.series-nav-title { margin: 0 0 8px; font-weight: 700; color: #1a1a1a; }
+.series-nav-title span { margin-left: 10px; font-weight: 400; color: #65717b; }
+.series-nav ol { margin: 0; padding-left: 1.6em; color: #65717b; }
+.series-nav li { padding: 2px 0; }
+.series-nav li a { color: #0f83fd; text-decoration: none; }
+.series-nav li a:hover { text-decoration: underline; }
+.series-nav li[aria-current] { color: #1a1a1a; font-weight: 700; }
+.series-pn { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+.series-pn a { display: block; padding: 10px 14px; background: #fff; border: 1px solid #d6e3ed; border-radius: 8px; color: #1a1a1a; text-decoration: none; font-weight: 700; }
+.series-pn a:hover { border-color: #3ea8ff; }
+.series-pn small { display: block; font-size: 12px; font-weight: 400; color: #65717b; }
+.series-pn .next { grid-column: 2; text-align: right; }
 .back { margin: 32px 0 0; font-size: 14px; font-weight: 700; }
 
 .prose { color: rgba(0, 0, 0, .82); line-height: 1.9; }
@@ -188,6 +221,10 @@ mark { background: var(--yellow); color: inherit; padding: 0 2px; border-radius:
   .hero-photo { order: -1; }
   .hero h1 { font-size: 40px; }
   .brand { font-size: 22px; }
+  .series-grid { grid-template-columns: 1fr; }
+  .series-head img { width: 88px; }
+  .series-pn { grid-template-columns: 1fr; }
+  .series-pn .next { grid-column: auto; }
   .post-head h1 { font-size: 23px; }
   .post-cover { width: 180px; }
   .post-card { padding: 24px 18px 36px; margin: 0 -8px; }

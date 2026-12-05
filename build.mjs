@@ -56,6 +56,12 @@ function parsePost(slug) {
   if (meta.updated && !/^\d{4}-\d{2}-\d{2}$/.test(meta.updated)) {
     throw new Error(`posts/${slug}/index.html: updated は YYYY-MM-DD 形式で書いてください`);
   }
+  if (meta.order && !meta.series) {
+    throw new Error(`posts/${slug}/index.html: order は series と一緒に書いてください`);
+  }
+  if (meta.series && !/^[1-9]\d*$/.test(meta.order || '')) {
+    throw new Error(`posts/${slug}/index.html: series を書いたら、シリーズ内の読む順番を order: 1 のように書いてください`);
+  }
   if (meta.color && !COVER_COLORS[meta.color]) {
     throw new Error(`posts/${slug}/index.html: color は ${Object.keys(COVER_COLORS).join(' / ')} のどれかにしてください`);
   }
@@ -64,6 +70,8 @@ function parsePost(slug) {
     cover: meta.cover,
     updated: meta.updated,
     color: meta.color,
+    series: meta.series || '',
+    order: meta.series ? Number(meta.order) : 0,
     title: meta.title,
     date: meta.date,
     summary: meta.summary,
@@ -177,6 +185,42 @@ function processBody(body) {
 }
 
 const fmtDate = (d) => d.replaceAll('-', '.');
+// シリーズごとに order 順に並べ、各記事に「シリーズの中の位置」を持たせる
+function attachSeries(posts) {
+  const map = new Map();
+  for (const p of posts) {
+    if (!p.series) continue;
+    if (!map.has(p.series)) map.set(p.series, []);
+    map.get(p.series).push(p);
+  }
+  for (const [name, list] of map) {
+    list.sort((a, b) => a.order - b.order);
+    list.forEach((p, i) => {
+      if (i > 0 && list[i - 1].order === p.order) {
+        throw new Error(`シリーズ「${name}」で order: ${p.order} が重複しています（${list[i - 1].slug} と ${p.slug}）`);
+      }
+      p.seriesList = list;
+      p.seriesIndex = i;
+    });
+  }
+  return map;
+}
+
+function renderSeriesNav(p) {
+  const list = p.seriesList;
+  if (!list) return '';
+  const i = p.seriesIndex;
+  const prev = list[i - 1];
+  const next = list[i + 1];
+  return `<nav class="series-nav" id="series" aria-label="シリーズ" data-pagefind-ignore>
+        <p class="series-nav-title">シリーズ「${esc(p.series)}」<span>${i + 1} / ${list.length}</span></p>
+        <ol>${list.map((q, j) => j === i
+          ? `<li aria-current="page"><span>${esc(q.title)}</span></li>`
+          : `<li><a href="../${q.slug}/">${esc(q.title)}</a></li>`).join('')}</ol>
+        <div class="series-pn">${prev ? `<a class="prev" href="../${prev.slug}/"><small>← 前の記事</small>${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a class="next" href="../${next.slug}/"><small>次の記事 →</small>${esc(next.title)}</a>` : ''}</div>
+      </nav>`;
+}
+
 const tagLink = (t, root) => `<a class="tag" href="${root}?tag=${encodeURIComponent(t)}">${esc(t)}</a>`;
 
 function renderPost(p) {
@@ -187,6 +231,7 @@ function renderPost(p) {
   const main = `<div class="post-page" data-pagefind-body>
   <header class="post-head">
     <img class="post-cover" src="${esc(p.coverFile)}" width="400" height="250" alt="" data-pagefind-ignore>
+    ${p.seriesList ? `<p class="post-series" data-pagefind-ignore><a href="#series">シリーズ「${esc(p.series)}」 ${p.seriesIndex + 1} / ${p.seriesList.length}</a></p>` : ''}
     <h1>${esc(p.title)}</h1>
     <p class="post-date"><time datetime="${p.date}">${fmtDate(p.date)}</time> に公開${p.updated ? `<span><time datetime="${p.updated}">${fmtDate(p.updated)}</time> に更新</span>` : ''}</p>
   </header>
@@ -197,6 +242,7 @@ function renderPost(p) {
       <div class="prose">
 ${html}
       </div>
+      ${renderSeriesNav(p)}
     </article>
     ${tocList ? `<aside class="post-side" data-pagefind-ignore><nav class="toc" aria-label="目次"><p class="toc-title">目次</p>${tocList}</nav></aside>` : ''}
   </div>
@@ -218,10 +264,31 @@ function renderStandalone(p) {
   return html;
 }
 
-function renderIndex(posts) {
+function renderIndex(posts, seriesMap) {
   const counts = new Map();
   for (const p of posts) for (const t of p.tags) counts.set(t, (counts.get(t) || 0) + 1);
   const tags = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ja'));
+
+  // 新しく書き足したシリーズほど上に出す
+  const series = [...seriesMap.entries()]
+    .map(([name, list]) => ({ name, list, latest: list.reduce((d, p) => ((p.updated || p.date) > d ? (p.updated || p.date) : d), '') }))
+    .sort((a, b) => b.latest.localeCompare(a.latest) || a.name.localeCompare(b.name, 'ja'));
+  const singles = posts.filter((p) => !p.seriesList);
+
+  const card = (p) => `  <li class="post card" data-slug="${p.slug}" data-tags="${esc(p.tags.join('|'))}" data-text="${esc((p.title + ' ' + p.summary + ' ' + p.tags.join(' ') + ' ' + p.series).toLowerCase())}">
+    <a class="post-link" href="posts/${p.slug}/">
+      <div class="card-meta">${p.seriesList
+        ? `<span class="card-series">${esc(p.series)}</span><i></i><span>${p.seriesIndex + 1} / ${p.seriesList.length}</span>`
+        : `<time datetime="${p.date}">${fmtDate(p.date)}</time><i></i><span>${esc(p.tags[0])}</span>`}</div>
+      <img class="cover" src="posts/${p.slug}/${esc(p.coverFile)}" width="400" height="250" alt="" loading="lazy">
+      <h2>${esc(p.title)}</h2>
+      <p class="post-desc" data-summary="${esc(p.summary)}">${esc(p.summary)}</p>
+    </a>
+    <p class="tags">${p.tags.map((t) => tagLink(t, './')).join('')}</p>
+  </li>`;
+
+  // 一覧の並び：シリーズはまとめて読む順に、そのあとに単発の記事を新しい順に
+  const ordered = [...series.flatMap((s) => s.list), ...singles];
 
   const main = `<section class="hero">
   <div class="hero-text">
@@ -231,7 +298,24 @@ function renderIndex(posts) {
   <img class="hero-photo" src="${asset('kojiro.jpg')}" width="1440" height="960" alt="ソファでくつろぐ猫のコジロウ">
 </section>
 
-<section class="finder" aria-label="記事を探す">
+${series.length ? `<section class="series-area" aria-labelledby="series-title">
+  <h2 class="section-title" id="series-title">シリーズで読む</h2>
+  <p class="section-lead">1 つの分野を順番に学び直すための記事のまとまり。1 本目が全体の地図なので、そこから番号順に読む。</p>
+  <div class="series-grid">
+${series.map((s) => `    <article class="series card">
+      <a class="series-head" href="posts/${s.list[0].slug}/">
+        <img src="posts/${s.list[0].slug}/${esc(s.list[0].coverFile)}" width="400" height="250" alt="" loading="lazy">
+        <div><h3>${esc(s.name)}</h3><p>全 ${s.list.length} 本 ・ まずは 1 から</p></div>
+      </a>
+      <ol class="series-list">
+${s.list.map((p, i) => `        <li><a href="posts/${p.slug}/"><b>${i + 1}</b><span>${esc(p.title)}</span></a></li>`).join('\n')}
+      </ol>
+    </article>`).join('\n')}
+  </div>
+</section>
+
+<h2 class="section-title">すべての記事</h2>
+` : ''}<section class="finder" aria-label="記事を探す">
   <input id="q" type="search" placeholder="記事を検索（本文も対象）" autocomplete="off" aria-label="記事を検索">
   <div class="tag-filter" id="tags">
     <button type="button" class="tag is-active" data-tag="">すべて <span>${posts.length}</span></button>
@@ -241,15 +325,7 @@ function renderIndex(posts) {
 </section>
 
 <ul class="post-list" id="list">
-${posts.map((p) => `  <li class="post card" data-slug="${p.slug}" data-tags="${esc(p.tags.join('|'))}" data-text="${esc((p.title + ' ' + p.summary + ' ' + p.tags.join(' ')).toLowerCase())}">
-    <a class="post-link" href="posts/${p.slug}/">
-      <div class="card-meta"><time datetime="${p.date}">${fmtDate(p.date)}</time><i></i><span>${esc(p.tags[0])}</span></div>
-      <img class="cover" src="posts/${p.slug}/${esc(p.coverFile)}" width="400" height="250" alt="" loading="lazy">
-      <h2>${esc(p.title)}</h2>
-      <p class="post-desc" data-summary="${esc(p.summary)}">${esc(p.summary)}</p>
-    </a>
-    <p class="tags">${p.tags.map((t) => tagLink(t, './')).join('')}</p>
-  </li>`).join('\n')}
+${ordered.map(card).join('\n')}
 </ul>
 <p class="empty" id="empty" hidden>条件に合う記事がありません。</p>
 <script type="module" src="${asset('index.js')}"></script>`;
@@ -263,6 +339,13 @@ if (pv !== -1) {
   const slug = process.argv[pv + 1];
   const p = slug && fs.existsSync(path.join(POSTS, slug)) ? parsePost(slug) : null;
   if (!p) throw new Error('使い方: npm run draft -- <slug>（posts/<slug>/index.html が必要）');
+  if (p.series) {
+    const others = fs.readdirSync(POSTS, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && d.name !== slug)
+      .map((d) => parsePost(d.name))
+      .filter((q) => q && !q.draft && q.series === p.series);
+    attachSeries([p, ...others]);
+  }
   const dir = path.join(ROOT, 'preview');
   fs.mkdirSync(dir, { recursive: true });
   let html;
@@ -298,6 +381,7 @@ const posts = fs.readdirSync(POSTS, { withFileTypes: true })
   .map((d) => parsePost(d.name))
   .filter((p) => p && !p.draft)
   .sort((a, b) => b.date.localeCompare(a.date) || a.slug.localeCompare(b.slug));
+const seriesMap = attachSeries(posts);
 
 for (const p of posts) {
   const src = path.join(POSTS, p.slug);
@@ -310,7 +394,7 @@ for (const p of posts) {
 for (const f of ['style.css', 'index.js', 'post.js', 'kojiro.jpg', 'favicon.svg', 'favicon-32.png', 'apple-touch-icon.png']) {
   fs.copyFileSync(path.join(ROOT, 'src', f), path.join(OUT, f));
 }
-fs.writeFileSync(path.join(OUT, 'index.html'), renderIndex(posts));
+fs.writeFileSync(path.join(OUT, 'index.html'), renderIndex(posts, seriesMap));
 fs.writeFileSync(path.join(OUT, '404.html'), layout({
   title: 'ページが見つかりません',
   root: '/tech-blog/',
