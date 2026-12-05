@@ -253,6 +253,39 @@ ${posts.map((p) => `  <li class="post card" data-slug="${p.slug}" data-tags="${e
   return layout({ root: '', main });
 }
 
+// ---- 公開前の確認用：1 記事を 1 枚の HTML にまとめる（npm run draft -- <slug>）----
+// できた preview/<slug>.html を非公開のアーティファクトとして出し、本人の確認を取ってから公開する
+const pv = process.argv.indexOf('--preview');
+if (pv !== -1) {
+  const slug = process.argv[pv + 1];
+  const p = slug && fs.existsSync(path.join(POSTS, slug)) ? parsePost(slug) : null;
+  if (!p) throw new Error('使い方: npm run draft -- <slug>（posts/<slug>/index.html が必要）');
+  const dir = path.join(ROOT, 'preview');
+  fs.mkdirSync(dir, { recursive: true });
+  let html;
+  if (p.type === 'standalone') {
+    html = p.body;
+  } else {
+    const isFile = /\.(svg|png|jpe?g|webp|avif)$/i.test(p.cover);
+    p.coverFile = prepareCover(p, dir);
+    const coverPath = path.join(isFile ? path.join(POSTS, slug) : dir, p.coverFile);
+    const ext = path.extname(coverPath).slice(1).toLowerCase();
+    const mime = ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
+    const dataUri = `data:${mime};base64,${fs.readFileSync(coverPath).toString('base64')}`;
+    const css = fs.readFileSync(path.join(ROOT, 'src/style.css'), 'utf8');
+    const js = fs.readFileSync(path.join(ROOT, 'src/post.js'), 'utf8');
+    html = renderPost(p)
+      .replace(/<link rel="stylesheet"[^>]*>/, () => `<style>${css}</style>`)
+      .replace(`src="${esc(p.coverFile)}"`, () => `src="${dataUri}"`)
+      .replace(/<script src="[^"]*post\.js[^"]*" defer><\/script>/, () => `<script>${js}</script>`)
+      .replace('<body>', () => '<body>\n<p style="margin:0;padding:8px 16px;background:#1a1a1a;color:#fff;font-size:13px;text-align:center">公開前の確認用プレビュー（まだブログには載っていません）</p>');
+    if (!isFile) fs.rmSync(path.join(dir, 'cover.svg'));
+  }
+  fs.writeFileSync(path.join(dir, `${slug}.html`), html);
+  console.log(`preview/${slug}.html を出力しました`);
+  process.exit(0);
+}
+
 // ---- 実行 ----
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });

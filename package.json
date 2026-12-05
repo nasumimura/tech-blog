@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs && pagefind --site dist",
+    "draft": "node build.mjs --preview",
     "icons": "node scripts/icons.mjs",
     "preview": "npm run build && npx --yes serve dist"
   },
