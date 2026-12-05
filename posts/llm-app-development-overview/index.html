@@ -1,0 +1,243 @@
+<!--
+title: LLM アプリ開発の全体像：モデルを作らずに、使って作る
+date: 2026-12-05
+tags: [llm, rag, llmops]
+series: LLM アプリ開発
+order: 1
+cover: world-map, puzzle-piece, robot
+summary: 既存の LLM を使ってアプリを作る「LLM アプリ開発」の地図。従来の機械学習の開発との違い、アプリを組み立てる部品（モデル、プロンプト、RAG、ツール、ガードレール、評価と観測）、振る舞いを変える方法の選び方、評価を先に作る進め方を整理し、シリーズの各記事へ案内する。
+-->
+<p>LLM アプリ開発は、誰かが学習した LLM を API などで呼び出し、プロンプト・検索・ツールと組み合わせてアプリを作る仕事です。モデルそのものは作りません。この記事では、従来の機械学習の開発と何が違うのか、アプリがどんな部品でできているのか、どの順番で作り込むのかを 1 枚の地図にまとめ、このシリーズの各記事へ案内します。</p>
+
+<h2>LLM アプリ開発とは：モデルを作らずに、使って作る</h2>
+
+<p>以前の機械学習の開発では、データを集めてモデルを学習させることが仕事の中心でした。LLM アプリ開発では、大量のデータで学習済みの汎用的なモデル（基盤モデル）をそのまま使います。仕事の中心は、<strong>モデルを自分の用途に合わせることと、その出来を測ること</strong>に移ります。</p>
+
+<p>この分野は、英語では AI エンジニアリング（AI engineering）とも呼ばれます。Chip Huyen の書籍『AI Engineering』（O'Reilly、2025 年）は、これを「すでにある基盤モデルを使ってアプリを作る営み」と定義し、モデルを作るよりも、合わせることと評価することが中心になると説明しています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>従来の機械学習の開発</th><th>LLM アプリ開発</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>モデル</th><td>自分のデータで学習して作る</td><td>学習済みのモデルを API などで呼ぶ</td></tr>
+      <tr><th>主な作業</th><td>データ集め、特徴量の設計、学習と調整</td><td>プロンプト、検索で渡す文脈、ツール、評価</td></tr>
+      <tr><th>試すときに変えるもの</th><td>学習のハイパーパラメーター</td><td>モデルの種類、プロンプト、検索の方式、temperature などの設定</td></tr>
+      <tr><th>出力</th><td>分類の結果や数値など、正解と比べやすい</td><td>自由な文章で、正解が 1 つに決まらないことが多い</td></tr>
+      <tr><th>費用と速さ</th><td>学習に計算資源がかかる</td><td>呼び出しのたびにトークン数に応じた費用と待ち時間がかかる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>モデルの学習を自分でしない分、作業の性質はふつうのソフトウェア開発に近くなります。一方で、出力が毎回変わり正解が 1 つでないという LLM の性質があるので、評価の作り方だけは従来のテストと違う工夫が要ります。</p>
+
+<h2>アプリを組み立てる部品</h2>
+
+<p>LLM アプリは、モデルを 1 回呼ぶだけのものから、検索やツールを何度も使うエージェントまで幅があります。どれも、次の部品の組み合わせとして見られます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 480" width="400" role="img" aria-label="LLM アプリの部品。利用者、アプリ、オーケストレーション、文脈を足す部品（RAG・ツール・会話の記憶）、モデルが上から順に積み重なる。全体にかかる部品としてガードレールと、評価と観測がある。" font-family="sans-serif">
+    <defs>
+      <marker id="llmapp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="40" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">利用者</text>
+    <line x1="200" y1="52" x2="200" y2="68" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow)"/>
+    <rect x="10" y="72" width="380" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="94" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">アプリ</text>
+    <text x="200" y="113" text-anchor="middle" font-size="13" fill="#65717b">画面、API、業務の処理</text>
+    <line x1="200" y1="124" x2="200" y2="140" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow)"/>
+    <rect x="10" y="144" width="380" height="50" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="166" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">オーケストレーション</text>
+    <text x="200" y="185" text-anchor="middle" font-size="13" fill="#65717b">プロンプトを組み立て、処理の流れを決める</text>
+    <line x1="200" y1="196" x2="200" y2="212" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow)"/>
+    <rect x="10" y="216" width="380" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="238" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">文脈を足す</text>
+    <text x="200" y="257" text-anchor="middle" font-size="13" fill="#65717b">RAG（検索）、ツール、会話の記憶</text>
+    <line x1="200" y1="268" x2="200" y2="284" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow)"/>
+    <rect x="10" y="288" width="380" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="310" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">モデル</text>
+    <text x="200" y="329" text-anchor="middle" font-size="13" fill="#65717b">学習済みの LLM を API で呼ぶ</text>
+    <line x1="10" y1="360" x2="390" y2="360" stroke="#65717b" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="10" y="384" font-size="13" fill="#65717b">全体にかかる部品</text>
+    <rect x="10" y="396" width="380" height="34" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="418" text-anchor="middle" font-size="14" fill="#1a1a1a"><tspan font-weight="700">ガードレール</tspan>：入力と出力を検査する</text>
+    <rect x="10" y="438" width="380" height="34" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="460" text-anchor="middle" font-size="14" fill="#1a1a1a"><tspan font-weight="700">評価と観測</tspan>：品質・費用・遅延を測る</text>
+  </svg>
+  <figcaption>LLM アプリの部品。上の 5 つが 1 回の処理の流れで、下の 2 つは全体にかかる。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>部品</th><th>役割</th><th>決めること</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>モデル</th><td>文章を読んで文章を返す</td><td>どのモデルを使うか。性能、費用、遅延、扱える長さ（コンテキストの上限）で選ぶ</td></tr>
+      <tr><th>プロンプト</th><td>モデルへの指示</td><td>役割、手順、出力の形式、例。コードと同じようにバージョン管理する</td></tr>
+      <tr><th>RAG</th><td>質問に関係する文書を検索して、根拠として渡す</td><td>文書の切り方、検索の方式、検索の置き場所</td></tr>
+      <tr><th>ツール</th><td>モデルが外部の API やプログラムを呼べるようにする</td><td>どのツールを渡すか、何を許すか</td></tr>
+      <tr><th>オーケストレーション</th><td>部品をつなぎ、処理の流れを決める</td><td>流れをコードで決めるか、モデルに決めさせるか（次の節）</td></tr>
+      <tr><th>ガードレール</th><td>有害な内容や個人情報の出入りを止める</td><td>何を検査し、引っかかったらどうするか</td></tr>
+      <tr><th>評価と観測</th><td>品質を測り、本番で何が起きたかを記録する</td><td>評価データ、採点の方法、トレースと監視</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>流れをコードで決めるか、モデルに決めさせるか</h3>
+
+<p>部品のつなぎ方には 2 つの型があります。Anthropic の記事「Building effective agents」は、これをワークフローとエージェントと呼び分けています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>ワークフロー</th><th>エージェント</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>流れを決めるもの</th><td>あらかじめ書いたコード。「検索してから回答する」のように順番が決まっている</td><td>モデル自身。状況を見て、どのツールを何回使うかを決める</td></tr>
+      <tr><th>向いている作業</th><td>手順がはっきりした作業</td><td>手順を前もって決められない、込み入った作業</td></tr>
+      <tr><th>引き換えになるもの</th><td>想定外の入力に弱い</td><td>動きが読みにくく、呼び出しの回数が増えて費用と遅延がかさむ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>同じ記事は、まずいちばん単純な形で作り、それで足りないときだけ複雑にすることを勧めています。1 回の呼び出しで済むならそれで十分で、エージェントは最後の選択肢です。</p>
+
+<h2>振る舞いを変える方法の選び方</h2>
+
+<p>モデルの答えが期待どおりでないとき、直し方は 3 段階あります。上ほど手軽で、すぐに試せて、元に戻すのも簡単です。上から順に試し、足りないときだけ次の段に進みます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="振る舞いを変える 3 つの方法。上から、プロンプトを工夫する、文脈を足す（RAG とツール）、ファインチューニング。上ほど手軽で、下ほど手間と費用がかかる。" font-family="sans-serif">
+    <defs>
+      <marker id="llmapp-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="10" y="20" font-size="13" fill="#65717b">手軽・早い</text>
+    <rect x="10" y="32" width="380" height="72" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="58" font-size="14" font-weight="700" fill="#1a1a1a">① プロンプトを工夫する</text>
+    <text x="24" y="80" font-size="13" fill="#1a1a1a">指示を具体的にする、例を見せる、</text>
+    <text x="24" y="97" font-size="13" fill="#1a1a1a">出力の形式を決める</text>
+    <line x1="200" y1="106" x2="200" y2="124" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow2)"/>
+    <rect x="10" y="128" width="380" height="72" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="154" font-size="14" font-weight="700" fill="#1a1a1a">② 文脈を足す（RAG・ツール）</text>
+    <text x="24" y="176" font-size="13" fill="#1a1a1a">モデルが知らない事実や最新の情報を、</text>
+    <text x="24" y="193" font-size="13" fill="#1a1a1a">呼び出しのたびに渡す</text>
+    <line x1="200" y1="202" x2="200" y2="220" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow2)"/>
+    <rect x="10" y="224" width="380" height="72" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="250" font-size="14" font-weight="700" fill="#1a1a1a">③ ファインチューニング</text>
+    <text x="24" y="272" font-size="13" fill="#1a1a1a">自分のデータで追加の学習をして、</text>
+    <text x="24" y="289" font-size="13" fill="#1a1a1a">答え方の型や口調を身に付けさせる</text>
+    <text x="10" y="318" font-size="13" fill="#65717b">手間・費用がかかる</text>
+  </svg>
+  <figcaption>振る舞いを変える 3 つの方法。上から順に試す。</figcaption>
+</figure>
+
+<p>迷いやすいのは ② と ③ の分かれ目です。<strong>知らない事実を答えさせたいなら ②、答え方そのものを変えたいなら ③</strong> と覚えておきます。ファインチューニングで事実を覚えさせても、文書が更新されるたびに学習し直すことになり、どこを根拠にしたかも示せません。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>困っていること</th><th>まず試す方法</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>指示を守らない、形式が崩れる</th><td>① プロンプトを工夫する。出力の形式を JSON などで指定する</td></tr>
+      <tr><th>自分たちの文書の中身を知らない</th><td>② RAG で文書を渡す。文書が少なければ、まず全部をプロンプトに入れて試す</td></tr>
+      <tr><th>最新の値や、操作の結果が要る</th><td>② ツールで API やデータベースを呼ばせる</td></tr>
+      <tr><th>口調や答え方の型を、例を見せても安定させられない</th><td>③ ファインチューニングを検討する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>開発の進め方：評価を先に作る</h2>
+
+<p>LLM アプリは、数件試しただけで「できた」と感じやすいものです。ところが、プロンプトを 1 行変えると、ほかの質問への答えまで変わります。そこで、試作で動くことを確かめたら早めに評価データを作り、変更のたびに同じ物差しで測りながら改善します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 392" width="400" role="img" aria-label="開発の進め方。試作、評価データを作る、改善と評価を繰り返す、本番に出す、観測して失敗を集める、の順に進み、集めた失敗は評価データに戻す。" font-family="sans-serif">
+    <defs>
+      <marker id="llmapp-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+      <marker id="llmapp-arrow3b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#3ea8ff"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="290" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="155" y="34" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">① 試作する</text>
+    <text x="155" y="54" text-anchor="middle" font-size="13" fill="#65717b">数件の質問で動くか確かめる</text>
+    <line x1="155" y1="68" x2="155" y2="84" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow3)"/>
+    <rect x="10" y="88" width="290" height="56" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="155" y="112" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">② 評価データを作る</text>
+    <text x="155" y="132" text-anchor="middle" font-size="13" fill="#65717b">実際の質問と、よい答えの基準</text>
+    <line x1="155" y1="146" x2="155" y2="162" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow3)"/>
+    <rect x="10" y="166" width="290" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="155" y="190" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">③ 改善と評価を繰り返す</text>
+    <text x="155" y="210" text-anchor="middle" font-size="13" fill="#65717b">1 回に 1 つだけ変えて測る</text>
+    <line x1="155" y1="224" x2="155" y2="240" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow3)"/>
+    <rect x="10" y="244" width="290" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="155" y="268" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">④ 本番に出す</text>
+    <text x="155" y="288" text-anchor="middle" font-size="13" fill="#65717b">しきい値を超えた版だけ出す</text>
+    <line x1="155" y1="302" x2="155" y2="318" stroke="#1a1a1a" stroke-width="2" marker-end="url(#llmapp-arrow3)"/>
+    <rect x="10" y="322" width="290" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="155" y="346" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">⑤ 観測する</text>
+    <text x="155" y="366" text-anchor="middle" font-size="13" fill="#65717b">トレース、費用、利用者の反応</text>
+    <path d="M302 350 L370 350 L370 116 L306 116" fill="none" stroke="#3ea8ff" stroke-width="2.5" marker-end="url(#llmapp-arrow3b)"/>
+    <text x="378" y="220" font-size="13" fill="#1a1a1a">失</text>
+    <text x="378" y="237" font-size="13" fill="#1a1a1a">敗</text>
+    <text x="378" y="254" font-size="13" fill="#1a1a1a">を</text>
+    <text x="378" y="271" font-size="13" fill="#1a1a1a">戻</text>
+    <text x="378" y="288" font-size="13" fill="#1a1a1a">す</text>
+  </svg>
+  <figcaption>開発の進め方。本番で見つかった失敗は評価データに足し、次の改善で直ったかを確かめる。</figcaption>
+</figure>
+
+<p>この繰り返しを支える仕組み全体を LLMOps と呼びます。プロンプトやモデルのバージョン管理、評価、トレースと監視の詳しい話は「<a href="../llmops-overview/">LLMOps の全体像</a>」にまとめています。</p>
+
+<h2>このシリーズの読み方</h2>
+
+<p>シリーズ「LLM アプリ開発」は、この記事を入口に、運用の地図、RAG、評価の順に並んでいます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>まとまり</th><th>記事</th><th>扱うこと</th></tr>
+    </thead>
+    <tbody>
+      <tr><th rowspan="1">運用</th><td><a href="../llmops-overview/">LLMOps の全体像</a></td><td>MLOps との違い、開発から改善までのサイクル、バージョン管理する部品、トレースと監視</td></tr>
+      <tr><th rowspan="6">RAG</th><td><a href="../vector-search-and-rag/">RAG の仕組みと全体像</a></td><td>登録と検索・回答の流れ、ほかの方法との使い分け</td></tr>
+      <tr><td><a href="../rag-chunking/">チャンク分割</a></td><td>文書の切り方と大きさ、親子チャンク</td></tr>
+      <tr><td><a href="../embedding-vector-search/">埋め込みとベクトル検索の仕組み</a></td><td>埋め込みモデル、近さの測り方、ANN と HNSW</td></tr>
+      <tr><td><a href="../keyword-hybrid-search/">キーワード検索とハイブリッド検索</a></td><td>転置インデックス、BM25、RRF、リランク</td></tr>
+      <tr><td><a href="../vector-store-choices/">検索の置き場所の選び方</a></td><td>全文検索エンジン、ベクトル DB、DuckDB などの選び方</td></tr>
+      <tr><td><a href="../opensearch-basics/">OpenSearch 入門</a></td><td>マッピングと 3 種類の検索クエリ</td></tr>
+      <tr><th rowspan="3">評価</th><td><a href="../llm-evaluation/">LLM アプリの評価の進め方</a></td><td>評価データセット、オフラインとオンラインの評価、回帰テスト</td></tr>
+      <tr><td><a href="../llm-evaluation-scoring/">LLM の出力の採点方法</a></td><td>コード、指標、LLM-as-a-Judge、人による評価</td></tr>
+      <tr><td><a href="../rag-evaluation/">RAG の評価</a></td><td>検索の指標と生成の指標</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>同じ部品を AWS のマネージドサービスでそろえる話は、シリーズ「Amazon Bedrock」にまとめています。入口は「<a href="../bedrock-overview/">Amazon Bedrock の全体像</a>」です。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>LLM アプリ開発は、学習済みのモデルを呼び出してアプリを作る仕事です。中心はモデルを作ることではなく、用途に合わせることと評価することです。</li>
+  <li>アプリは、モデル、プロンプト、RAG、ツール、オーケストレーションの組み合わせで、全体にガードレールと評価・観測がかかります。</li>
+  <li>流れはまずコードで決め（ワークフロー）、足りないときだけモデルに任せます（エージェント）。</li>
+  <li>振る舞いはプロンプト、文脈を足す、ファインチューニングの順に試します。知らない事実は文脈で渡し、答え方の型はファインチューニングで変えます。</li>
+  <li>試作で動いたら早めに評価データを作り、変更のたびに同じ物差しで測ります。</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.oreilly.com/library/view/ai-engineering/9781098166298/" rel="noopener">Chip Huyen『AI Engineering: Building Applications with Foundation Models』（O'Reilly）</a>：AI エンジニアリングという分野の整理</li>
+  <li><a href="https://www.anthropic.com/engineering/building-effective-agents" rel="noopener">Building effective agents（Anthropic）</a>：ワークフローとエージェントの違い、単純な形から始める考え方</li>
+</ul>
