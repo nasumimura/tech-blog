@@ -78,8 +78,8 @@ main.wrap { padding-top: 30px; min-height: 60vh; }
 :is(a, button).tag span { font-size: 11px; opacity: .8; }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 
-.post-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 28px 24px; align-items: start; }
-.post { overflow: hidden; transition: transform .12s, box-shadow .12s; }
+.post-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 28px 24px; align-items: stretch; }
+.post { display: flex; flex-direction: column; overflow: hidden; transition: transform .12s, box-shadow .12s; }
 .post:hover { transform: translateY(-3px); box-shadow: 0 8px 0 var(--ink); }
 .post-link { display: block; color: inherit; text-decoration: none; padding: 0 16px; }
 .card-meta {
@@ -93,7 +93,8 @@ main.wrap { padding-top: 30px; min-height: 60vh; }
   margin: 0; font-size: 13.5px; color: var(--muted); line-height: 1.7;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
 }
-.post .tags { justify-content: center; padding: 14px 16px 18px; }
+.post[hidden] { display: none; }
+.post .tags { margin-top: auto; justify-content: center; padding: 14px 16px 18px; }
 mark { background: var(--yellow); color: inherit; padding: 0 2px; border-radius: 3px; }
 .empty { padding: 32px 0; text-align: center; font-weight: 700; }
 
