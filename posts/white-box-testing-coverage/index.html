@@ -1,0 +1,203 @@
+<!--
+title: ホワイトボックステスト：制御フロー・データフローとカバレッジ
+date: 2026-12-05
+tags: [testing, test-design]
+cover: microscope, magnifying-glass-tilted-left
+summary: コードの構造からテストケースを作るホワイトボックステストについて、命令網羅・分岐網羅・条件網羅・MC/DC、サイクロマチック数と基礎パス、データフローテスト、カバレッジ 100% でも足りない理由を整理したメモ。
+-->
+<p>ブラックボックステストが仕様からテストを作るのに対して、ホワイトボックステストはコードの構造を見てテストを作ります。「このテストで、コードのどこまでを実際に動かしたか」を測る指標がカバレッジです。この記事では、制御フローとデータフローという 2 つの見方と、カバレッジの種類、そしてカバレッジの数字だけでは品質を保証できない理由を整理します。</p>
+
+<p>この記事は、ソフトウェアテストを体系的に学び直すシリーズ（全 7 本）の 4 本目です。全体の道筋は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」にあります。</p>
+
+<h2>ホワイトボックステストの役割</h2>
+
+<p>ブラックボックス技法で仕様から作ったテストを流しても、一度も実行されないコードが残ることがあります。仕様書に書かれていない分岐や、エラー処理の奥の行などです。ホワイトボックステストは、<strong>そうした「テストで一度も動かしていない部分」を見つけて埋める</strong>ために使います。</p>
+
+<p>ふつうは、まずブラックボックス技法でテストを作り、カバレッジを測って足りない部分を確認する、という順で組み合わせます。最初からカバレッジを目標にテストを書くと、仕様の確認がおろそかになりがちだからです。</p>
+
+<h2>制御フローとカバレッジの種類</h2>
+
+<p>制御フローテストは、プログラムの実行の流れ（どの順で、どの分岐を通るか）に注目します。次の関数を例にします。</p>
+
+<pre data-file="shipping.js"><code class="language-js">function shippingFee(total, isMember) {
+  let fee = 500;
+  if (total &gt;= 5000 || isMember) {
+    fee = 0;
+  }
+  return fee;
+}</code></pre>
+
+<p>この関数の流れを図にすると、分岐が 1 つある形になります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="fee を 500 にし、条件が真なら fee を 0 にし、最後に fee を返す制御フローグラフ" font-family="sans-serif">
+    <defs>
+      <marker id="wbtc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="110" y="10" width="180" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">fee = 500</text>
+    <polygon points="200,80 320,120 200,160 80,120" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="116" text-anchor="middle" font-size="13" fill="#1a1a1a">total ≥ 5000</text>
+    <text x="200" y="134" text-anchor="middle" font-size="13" fill="#1a1a1a">|| isMember</text>
+    <rect x="250" y="180" width="130" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="315" y="205" text-anchor="middle" font-size="14" fill="#1a1a1a">fee = 0</text>
+    <rect x="110" y="250" width="180" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="275" text-anchor="middle" font-size="14" fill="#1a1a1a">return fee</text>
+    <line x1="200" y1="50" x2="200" y2="76" stroke="#1a1a1a" stroke-width="2" marker-end="url(#wbtc-arrow)"/>
+    <line x1="290" y1="138" x2="310" y2="176" stroke="#1a1a1a" stroke-width="2" marker-end="url(#wbtc-arrow)"/>
+    <text x="330" y="160" font-size="13" fill="#1a1a1a">真</text>
+    <line x1="315" y1="220" x2="270" y2="246" stroke="#1a1a1a" stroke-width="2" marker-end="url(#wbtc-arrow)"/>
+    <line x1="200" y1="160" x2="200" y2="246" stroke="#1a1a1a" stroke-width="2" marker-end="url(#wbtc-arrow)"/>
+    <text x="186" y="210" text-anchor="end" font-size="13" fill="#1a1a1a">偽</text>
+  </svg>
+  <figcaption>shippingFee の制御フロー。ひし形が分岐。</figcaption>
+</figure>
+
+<h3>C0：命令網羅（ステートメントカバレッジ）</h3>
+
+<p>すべての命令（文）を少なくとも 1 回実行する基準です。この関数では、<code>shippingFee(6000, false)</code> の 1 ケースで、全部の行を通ります。ただし、条件が偽になる道（送料 500 円のまま返す）は一度も試していません。C0 が 100% でも、分岐の片側を試していないことがあるわけです。</p>
+
+<h3>C1：分岐網羅（ブランチカバレッジ）</h3>
+
+<p>すべての分岐の、真と偽の両方を少なくとも 1 回通る基準です。<code>(6000, false)</code> と <code>(1000, false)</code> の 2 ケースで達成できます。C1 を満たせば C0 も満たすので、実務での最低ラインとしてよく使われます。</p>
+
+<h3>C2：条件網羅（コンディションカバレッジ）</h3>
+
+<p>分岐の中の個々の条件（<code>total &gt;= 5000</code> と <code>isMember</code>）それぞれについて、真と偽の両方を試す基準です。ここに落とし穴があります。<code>(6000, false)</code> と <code>(1000, true)</code> の 2 ケースで、どちらの条件も真と偽を 1 回ずつとりますが、分岐全体はどちらも真です。条件網羅を満たしても、分岐網羅は満たせないことがあります。</p>
+
+<div class="note">
+  <p>C0・C1・C2 という呼び方は日本でよく使われる略称です。C2 を「条件網羅」とする説明と、「複合条件網羅（条件の真偽の全組み合わせ）」とする説明があり、資料によって定義が違うので、使うときは中身を確認します。</p>
+</div>
+
+<h3>MC/DC：各条件が結果を左右することを確かめる</h3>
+
+<p>MC/DC（改良条件判定カバレッジ）は、各条件について「その条件だけを変えると、分岐全体の結果が変わる」組み合わせを試す基準です。条件の全組み合わせ（n 個の条件で 2<sup>n</sup> 通り）より少ないケースで、各条件が本当に効いていることを確かめられます。航空機のソフトウェアなど、高い信頼性が求められる分野の規格で求められることで知られています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>ケース</th><th>total ≥ 5000</th><th>isMember</th><th>結果</th><th>確かめること</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>偽</td><td>偽</td><td>偽</td><td>基準</td></tr>
+      <tr><td>2</td><td>真</td><td>偽</td><td>真</td><td>1 と比べて、金額の条件が効く</td></tr>
+      <tr><td>3</td><td>偽</td><td>真</td><td>真</td><td>1 と比べて、会員の条件が効く</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>基準の強さの関係</h3>
+
+<figure>
+  <svg viewBox="0 0 400 270" width="400" role="img" aria-label="下から C0 命令網羅、C1 分岐網羅、MC/DC、複合条件網羅の順に強くなる図" font-family="sans-serif">
+    <defs>
+      <marker id="wbtc-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="60" y="10" width="280" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="37" text-anchor="middle" font-size="14" fill="#1a1a1a">複合条件網羅（全組み合わせ）</text>
+    <rect x="60" y="80" width="280" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="107" text-anchor="middle" font-size="14" fill="#1a1a1a">MC/DC</text>
+    <rect x="60" y="150" width="280" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="177" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">C1 分岐網羅</text>
+    <rect x="60" y="220" width="280" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="247" text-anchor="middle" font-size="14" fill="#1a1a1a">C0 命令網羅</text>
+    <line x1="200" y1="220" x2="200" y2="198" stroke="#1a1a1a" stroke-width="2" marker-end="url(#wbtc-arrow2)"/>
+    <line x1="200" y1="150" x2="200" y2="128" stroke="#1a1a1a" stroke-width="2" marker-end="url(#wbtc-arrow2)"/>
+    <line x1="200" y1="80" x2="200" y2="58" stroke="#1a1a1a" stroke-width="2" marker-end="url(#wbtc-arrow2)"/>
+  </svg>
+  <figcaption>上の基準を満たせば、下の基準も満たす（短絡評価などの扱いで細部は変わる）。条件網羅（C2）は C1 を含まないので、この並びの外にある。</figcaption>
+</figure>
+
+<h2>サイクロマチック数と基礎パス</h2>
+
+<p>分岐が増えると、通り道（パス）の数は掛け算で増え、ループがあれば事実上無限になります。全パスを試すのは現実的ではありません。そこで使われるのが、サイクロマチック数（循環的複雑度）と基礎パスの考え方です。</p>
+
+<h3>サイクロマチック数：独立したパスの数</h3>
+
+<p>サイクロマチック数は、制御フローグラフの辺の数を E、節点の数を N としたとき、<code>E − N + 2</code> で求める値です。単純な構造なら「分岐の数 + 1」と一致します。上の <code>shippingFee</code> は分岐が 1 つなので 2 です。</p>
+
+<p>この値は、互いに独立したパス（基礎パス）の数を表します。基礎パスを全部試すテストは、少なくとも C1 を満たします。また、値が大きい関数は理解もテストも難しいので、関数を分ける目安としても使われます（10 を超えたら見直す、という目安がよく挙げられます）。</p>
+
+<h3>基礎パスの選び方</h3>
+
+<p>分岐が 2 つ並んだ関数（サイクロマチック数 3）なら、次のように選びます。まず基準となるパスを 1 本決め、そこから分岐を 1 つずつ反転させたパスを足していきます。</p>
+
+<ol>
+  <li>基準：分岐 A も B も偽</li>
+  <li>A だけ真にしたもの</li>
+  <li>B だけ真にしたもの</li>
+</ol>
+
+<p>全組み合わせ（4 通り）より少ない 3 本で、すべての分岐の真偽を、ほかの分岐と独立に試せます。</p>
+
+<h2>データフローテスト：変数の定義と使用をたどる</h2>
+
+<p>制御フローが「どの道を通るか」を見るのに対し、データフローテストは「変数がどこで値を入れられ（定義）、どこで使われるか（使用）」に注目します。定義から使用までの組（du ペア）を試すことで、値の受け渡しの間違いを見つけます。</p>
+
+<pre data-file="discount.js"><code class="language-js">function finalPrice(price, coupon) {
+  let rate;                 // 定義されていない
+  if (coupon) {
+    rate = 0.1;             // rate の定義 1
+  }
+  return price * (1 - rate); // rate の使用：coupon がないと undefined
+}</code></pre>
+
+<p>この関数は、クーポンありのテストだけなら正しく動きます。クーポンなしのとき、<code>rate</code> が定義されないまま使われ、結果が <code>NaN</code> になります。データフローの見方で「<code>rate</code> の使用に届く道のうち、定義を通らない道はないか」と考えると、このテストケースが自然に出てきます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>パターン</th><th>何が起きているか</th></tr></thead>
+    <tbody>
+      <tr><td>定義の前に使用</td><td>初期化されていない値を使っている</td></tr>
+      <tr><td>定義して使わずに再定義</td><td>最初の代入が無駄、または使い忘れ</td></tr>
+      <tr><td>定義したまま一度も使わない</td><td>不要な変数、または処理の書き忘れ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>こうした異常の多くは、いまはリンターやコンパイラ、型チェックが静的に見つけてくれます。データフローテストの考え方は、静的解析で拾えない「定義から使用までの特定の道」を試すテストケースを作るときに役立ちます。</p>
+
+<h2>カバレッジ 100% でも足りない理由</h2>
+
+<p>カバレッジは「動かしたかどうか」を測るもので、「正しいことを確かめたかどうか」は測りません。カバレッジが高くても安心できない理由は主に 3 つあります。</p>
+
+<ul>
+  <li><strong>書かれていないコードは測れない</strong>：仕様にある処理が実装から丸ごと抜けていたら、カバレッジは 100% のまま。抜けはブラックボックス技法でしか見つからない</li>
+  <li>結果を確かめていないテストでもカバレッジは上がる：関数を呼ぶだけで <code>expect</code> がないテストでも、行は「実行済み」になる</li>
+  <li>値の組み合わせは測らない：境界値の 1 ずれは、分岐を両側とも通っていても見逃しうる</li>
+</ul>
+
+<p>テストが本当にバグを捕まえられるかを確かめる方法として、ミューテーションテストがあります。コードをわざと少し壊し（<code>&gt;=</code> を <code>&gt;</code> にするなど）、テストが失敗するかを見る方法です。壊しても通ってしまうなら、そのテストは結果を十分に確かめていません。</p>
+
+<p>この弱点は、AI にテストを書かせるときに特に問題になります。AI はカバレッジの数字を上げるテストを手早く書けますが、期待値の確認が甘いことがあります。カバレッジは「試していない場所を探す道具」として使い、数字そのものを目標にしないことが大切です。詳しくは「<a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ホワイトボックステストは、テストで一度も動かしていないコードを見つけて埋めるために使う。ブラックボックス技法のあとに組み合わせる</li>
+  <li>C0（命令）より C1（分岐）が強い。条件網羅は分岐網羅を含まない。MC/DC は各条件が結果を左右することを少ないケースで確かめる</li>
+  <li>サイクロマチック数は独立したパスの数。基礎パスを試せば C1 を満たし、値の大きさは関数を分ける目安にもなる</li>
+  <li>データフローテストは、変数の定義から使用までの道を試し、未初期化などの誤りを見つける</li>
+  <li>カバレッジは「動かした」の指標で、「正しさを確かめた」の指標ではない。書かれていないコードは測れない</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../software-testing-overview/">ソフトウェアテストの全体像</a></li>
+  <li><a href="../test-design-equivalence-boundary/">テスト設計技法（1）同値分割・境界値分析・ドメイン分析</a></li>
+  <li><a href="../test-design-decision-table-state/">テスト設計技法（2）デシジョンテーブル・ペアワイズ・状態遷移・ユースケース</a></li>
+  <li>ホワイトボックステスト：制御フロー・データフローとカバレッジ（この記事）</li>
+  <li><a href="../exploratory-testing/">スクリプトテストと探索的テスト</a></li>
+  <li><a href="../unit-testing-and-tdd/">自動テストの基本：単体テストの書き方とテスト駆動開発</a></li>
+  <li><a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://bookplus.nikkei.com/atcl/catalog/05/P82510/">はじめて学ぶソフトウェアのテスト技法（リー・コープランド著、日経BP）</a></li>
+  <li><a href="https://jstqb.jp/syllabus.html">JSTQB：ISTQB テスト技術者資格制度のシラバス（日本語版）</a></li>
+</ul>

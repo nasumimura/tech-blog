@@ -1,0 +1,218 @@
+<!--
+title: テスト設計技法（2）デシジョンテーブル・ペアワイズ・状態遷移・ユースケース
+date: 2026-12-05
+tags: [testing, test-design]
+cover: puzzle-piece, check-mark-button
+summary: 条件の組み合わせや状態の変化からテストケースを作るブラックボックス技法のうち、デシジョンテーブル・ペアワイズ・状態遷移・ユースケースの 4 つを、例と図で整理したメモ。
+-->
+<p>前の記事では、入力 1 つ 1 つの値をどう選ぶかを扱いました。実際の仕様では、複数の条件の組み合わせで結果が変わったり、同じ操作でもそのときの状態によって結果が変わったりします。この記事では、そうした「組み合わせ」と「振る舞いの流れ」からテストケースを作る 4 つの技法を整理します。</p>
+
+<p>この記事は、ソフトウェアテストを体系的に学び直すシリーズ（全 7 本）の 3 本目です。全体の道筋は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」にあります。</p>
+
+<h2>4 つの技法の使い分け</h2>
+
+<p>4 つは、仕様のどんな形に注目するかで使い分けます。仕様を読んで、次のどれに当たるかを考えると選びやすくなります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>仕様の形</th><th>技法</th></tr></thead>
+    <tbody>
+      <tr><td>条件の組み合わせで結果が決まる（ルールの表）</td><td>デシジョンテーブル</td></tr>
+      <tr><td>設定や環境の組み合わせが多すぎて全部試せない</td><td>ペアワイズ（直交表・オールペア）</td></tr>
+      <tr><td>状態があり、イベントで状態が移る</td><td>状態遷移テスト</td></tr>
+      <tr><td>利用者が目的を果たすまでの一連の流れ</td><td>ユースケーステスト</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>デシジョンテーブル：条件の組み合わせを表で漏れなく</h2>
+
+<p>デシジョンテーブルは、条件とその結果（動作）を表にして、条件の組み合わせを漏れなく洗い出す技法です。表の 1 列が 1 つのルールで、そのままテストケースになります。文章で書かれた仕様は組み合わせの抜けに気づきにくいので、表にするだけで「この組み合わせのときはどうなる？」が見えてきます。</p>
+
+<h3>例：割引の決まり方</h3>
+
+<p>仕様を「会員なら 10% 引き。クーポンを使うとさらに 5% 引き。ただし、セール品にはクーポンは使えない」とします。条件は 3 つで、それぞれ はい／いいえ なので、組み合わせは 2<sup>3</sup> = 8 通りです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th></th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th><th>8</th></tr></thead>
+    <tbody>
+      <tr><th>会員</th><td>Y</td><td>Y</td><td>Y</td><td>Y</td><td>N</td><td>N</td><td>N</td><td>N</td></tr>
+      <tr><th>クーポン</th><td>Y</td><td>Y</td><td>N</td><td>N</td><td>Y</td><td>Y</td><td>N</td><td>N</td></tr>
+      <tr><th>セール品</th><td>Y</td><td>N</td><td>Y</td><td>N</td><td>Y</td><td>N</td><td>Y</td><td>N</td></tr>
+      <tr><th>割引</th><td>10%</td><td>15%</td><td>10%</td><td>10%</td><td>?</td><td>5%</td><td>0%</td><td>0%</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>表を埋めると、ルール 5（会員でない人が、セール品にクーポンを使おうとした）の結果が仕様から読み取れないことに気づきます。0% なのか、エラーを表示するのか。<strong>表にした時点で仕様の穴が見つかる</strong>のが、この技法のいちばんの価値です。</p>
+
+<h3>表を小さくする：結果に関係しない条件をまとめる</h3>
+
+<p>条件が増えると列は 2 の n 乗で増えます。結果に影響しない条件は「-」（どちらでもよい）としてルールをまとめると、表を小さくできます。上の例なら、ルール 7 と 8 は「会員でない・クーポンなし」ならセール品かどうかに関係なく 0% なので、1 列にまとめられます。</p>
+
+<p>AI にテストを書かせるときは、人がデシジョンテーブルを作って渡し、「各列を 1 テストケースにして」と頼むと、組み合わせの抜けが起きにくくなります。表そのものが、テストの網羅性を確認する目次になります。</p>
+
+<h2>ペアワイズ：組み合わせ爆発を「2 つずつ」で抑える</h2>
+
+<p>設定項目や動作環境の組み合わせは、すぐに試しきれない数になります。3 値の項目が 4 つあるだけで 3<sup>4</sup> = 81 通りです。ペアワイズテスト（ペア構成テスト）は、全組み合わせではなく、<strong>どの 2 つの項目についても、値のペアが少なくとも 1 回は登場する</strong>ように組み合わせを選ぶ技法です。</p>
+
+<h3>なぜ 2 つずつで足りると考えるのか</h3>
+
+<p>多くの不具合は、1 つの項目の値だけで起きるか（シングルモード）、2 つの項目の特定の組み合わせで起きる（ダブルモード）と言われています。3 つ以上の項目がそろって初めて起きる不具合は比較的少ない、という経験則が前提です。ただし、これは経験則であって保証ではありません。重要な組み合わせは個別に追加します。</p>
+
+<h3>例：3 項目 × 3 値を 9 通りに</h3>
+
+<p>表示の設定に「文字サイズ（小・中・大）」「テーマ（明・暗・自動）」「言語（日・英・仏）」の 3 項目があるとします。全組み合わせは 27 通りですが、次の 9 通りで、どの 2 項目の値のペアも 1 回ずつ登場します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>No.</th><th>文字サイズ</th><th>テーマ</th><th>言語</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>小</td><td>明</td><td>日</td></tr>
+      <tr><td>2</td><td>小</td><td>暗</td><td>英</td></tr>
+      <tr><td>3</td><td>小</td><td>自動</td><td>仏</td></tr>
+      <tr><td>4</td><td>中</td><td>明</td><td>英</td></tr>
+      <tr><td>5</td><td>中</td><td>暗</td><td>仏</td></tr>
+      <tr><td>6</td><td>中</td><td>自動</td><td>日</td></tr>
+      <tr><td>7</td><td>大</td><td>明</td><td>仏</td></tr>
+      <tr><td>8</td><td>大</td><td>暗</td><td>日</td></tr>
+      <tr><td>9</td><td>大</td><td>自動</td><td>英</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>たとえば「中 × 暗」は No.5 に、「暗 × 日」は No.8 に出てきます。項目が増えるほど削減の効果は大きくなります。</p>
+
+<h3>直交表とオールペア法</h3>
+
+<p>こうした組み合わせを作る方法は主に 2 つあります。実験計画法の直交表を使う方法と、オールペア法（ペアを網羅するように組み合わせを生成するアルゴリズム）です。直交表は各ペアの登場回数がそろう反面、項目数や値の数が表の形に合わないと使いにくいことがあります。実務では、ペアワイズの組み合わせを生成するツールを使うのが一般的です。</p>
+
+<h2>状態遷移テスト：状態と移り変わりを図にする</h2>
+
+<p>同じ「キャンセル」ボタンでも、発送前なら受け付け、発送後なら受け付けない、というように、結果がそのときの状態で変わる仕様があります。状態遷移テストは、状態・イベント・遷移を図や表にして、そこからテストケースを作る技法です。</p>
+
+<h3>例：注文の状態</h3>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="注文の状態遷移図。注文済から支払いで支払済へ、発送で発送済へ、配達で配達済へ移る。注文済と支払済からはキャンセルでキャンセル済へ移る" font-family="sans-serif">
+    <defs>
+      <marker id="tdst-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="30" y="20" width="140" height="44" rx="22" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="47" text-anchor="middle" font-size="14" fill="#1a1a1a">注文済</text>
+    <rect x="30" y="120" width="140" height="44" rx="22" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="147" text-anchor="middle" font-size="14" fill="#1a1a1a">支払済</text>
+    <rect x="30" y="220" width="140" height="44" rx="22" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="247" text-anchor="middle" font-size="14" fill="#1a1a1a">発送済</text>
+    <rect x="30" y="320" width="140" height="44" rx="22" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="347" text-anchor="middle" font-size="14" fill="#1a1a1a">配達済</text>
+    <rect x="240" y="120" width="140" height="44" rx="22" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="310" y="147" text-anchor="middle" font-size="14" fill="#1a1a1a">キャンセル済</text>
+    <line x1="100" y1="64" x2="100" y2="116" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdst-arrow)"/>
+    <text x="110" y="96" font-size="13" fill="#1a1a1a">支払い</text>
+    <line x1="100" y1="164" x2="100" y2="216" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdst-arrow)"/>
+    <text x="110" y="196" font-size="13" fill="#1a1a1a">発送</text>
+    <line x1="100" y1="264" x2="100" y2="316" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdst-arrow)"/>
+    <text x="110" y="296" font-size="13" fill="#1a1a1a">配達</text>
+    <line x1="170" y1="48" x2="290" y2="116" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdst-arrow)"/>
+    <text x="250" y="70" font-size="13" fill="#1a1a1a">キャンセル</text>
+    <line x1="170" y1="142" x2="236" y2="142" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdst-arrow)"/>
+    <text x="203" y="186" text-anchor="middle" font-size="13" fill="#1a1a1a">キャンセル</text>
+  </svg>
+  <figcaption>注文の状態遷移図。角の丸い箱が状態、矢印がイベントによる遷移。</figcaption>
+</figure>
+
+<h3>網羅の基準：まずは全遷移を 1 回ずつ</h3>
+
+<p>図からテストケースを作るときの基準には段階があります。すべての状態を 1 回は通る（全状態網羅）より、すべての矢印を 1 回は通る（全遷移網羅、0 スイッチカバレッジとも呼ぶ）方が強い基準です。まずは全遷移網羅を目標にするのが基本です。連続する 2 つの遷移の組み合わせまで試す 1 スイッチカバレッジという、さらに強い基準もあります。</p>
+
+<h3>図にない遷移を表で見つける</h3>
+
+<p>図は「起きてよい遷移」しか描かないので、「起きてはいけない遷移」を見落としがちです。状態とイベントを縦横に並べた状態遷移表にすると、空欄として浮かび上がります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>状態＼イベント</th><th>支払い</th><th>発送</th><th>配達</th><th>キャンセル</th></tr></thead>
+    <tbody>
+      <tr><th>注文済</th><td>支払済</td><td>—</td><td>—</td><td>キャンセル済</td></tr>
+      <tr><th>支払済</th><td>—</td><td>発送済</td><td>—</td><td>キャンセル済</td></tr>
+      <tr><th>発送済</th><td>—</td><td>—</td><td>配達済</td><td>—</td></tr>
+      <tr><th>配達済</th><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><th>キャンセル済</th><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>「—」の欄は、そのイベントが来たときに何も起きない（または拒否される）べき組み合わせです。発送済の注文にキャンセルが来たら、二重に支払いを払い戻したりしないか、といった無効な遷移のテストはここから作ります。</p>
+
+<p>AI に実装を任せる場合も、状態遷移表を仕様として渡し、表の各マスをテストにしてもらうと、AI が想定しなかった遷移の扱いを確認できます。</p>
+
+<h2>ユースケーステスト：利用者の流れをたどる</h2>
+
+<p>ユースケースは、利用者（アクター）がシステムを使って 1 つの目的を果たすまでの流れを書いたものです。ユースケーステストは、この流れをそのままテストのシナリオにします。個々の機能ではなく、機能がつながった一連の動作を確かめるので、結合テストやシステムテスト、受け入れテストで使われることが多い技法です。</p>
+
+<h3>例：「商品を注文する」</h3>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="注文のユースケースの基本フローと代替フロー。カートを確認、配送先を入力、支払い方法を選ぶ、注文を確定。在庫切れとカード拒否の分岐がある" font-family="sans-serif">
+    <defs>
+      <marker id="tdst-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="200" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="120" y="37" text-anchor="middle" font-size="14" fill="#1a1a1a">1. カートを確認</text>
+    <rect x="20" y="90" width="200" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="120" y="117" text-anchor="middle" font-size="14" fill="#1a1a1a">2. 配送先を入力</text>
+    <rect x="20" y="170" width="200" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="120" y="197" text-anchor="middle" font-size="14" fill="#1a1a1a">3. 支払い方法を選ぶ</text>
+    <rect x="20" y="250" width="200" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="120" y="277" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">4. 注文を確定</text>
+    <line x1="120" y1="54" x2="120" y2="86" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdst-arrow2)"/>
+    <line x1="120" y1="134" x2="120" y2="166" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdst-arrow2)"/>
+    <line x1="120" y1="214" x2="120" y2="246" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdst-arrow2)"/>
+    <rect x="250" y="10" width="140" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 3"/>
+    <text x="320" y="37" text-anchor="middle" font-size="13" fill="#1a1a1a">1a. 在庫切れ</text>
+    <line x1="220" y1="32" x2="246" y2="32" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#tdst-arrow2)"/>
+    <rect x="250" y="250" width="140" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 3"/>
+    <text x="320" y="277" text-anchor="middle" font-size="13" fill="#1a1a1a">4a. カード拒否</text>
+    <line x1="220" y1="272" x2="246" y2="272" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#tdst-arrow2)"/>
+    <text x="200" y="320" text-anchor="middle" font-size="13" fill="#65717b">実線 = 基本フロー　点線 = 代替・例外フロー</text>
+  </svg>
+  <figcaption>ユースケースの基本フローと、そこから分かれる代替・例外フロー。</figcaption>
+</figure>
+
+<p>テストケースは、まず基本フロー（すべてが順調に進む流れ）を 1 本作り、次に代替・例外フローを 1 本ずつ作ります。「在庫切れのときにどう案内されるか」「カードが拒否されたあと、入力した配送先が消えずに残っているか」のように、分岐のあとどこに戻るかまで確かめるのがポイントです。</p>
+
+<p>例外フローは、仕様書で軽く書かれていることが多く、実装でも抜けやすい部分です。AI に実装させるときも、例外フローを列挙してテストとして先に渡しておくと、正常系だけ動く実装になるのを防げます。詳しくは「<a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>デシジョンテーブルは、条件の組み合わせを表で漏れなく洗い出す。表を作った時点で仕様の穴が見つかる</li>
+  <li>ペアワイズは、どの 2 項目の値のペアも 1 回は登場するように組み合わせを選び、数を大きく減らす。経験則に基づくので、重要な組み合わせは追加する</li>
+  <li>状態遷移テストは、全遷移を 1 回ずつ通すのが基本。状態遷移表で、起きてはいけない遷移も試す</li>
+  <li>ユースケーステストは、基本フローと代替・例外フローをシナリオにして、機能のつながりを確かめる</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../software-testing-overview/">ソフトウェアテストの全体像</a></li>
+  <li><a href="../test-design-equivalence-boundary/">テスト設計技法（1）同値分割・境界値分析・ドメイン分析</a></li>
+  <li>テスト設計技法（2）デシジョンテーブル・ペアワイズ・状態遷移・ユースケース（この記事）</li>
+  <li><a href="../white-box-testing-coverage/">ホワイトボックステスト：制御フロー・データフローとカバレッジ</a></li>
+  <li><a href="../exploratory-testing/">スクリプトテストと探索的テスト</a></li>
+  <li><a href="../unit-testing-and-tdd/">自動テストの基本：単体テストの書き方とテスト駆動開発</a></li>
+  <li><a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://bookplus.nikkei.com/atcl/catalog/05/P82510/">はじめて学ぶソフトウェアのテスト技法（リー・コープランド著、日経BP）</a></li>
+  <li><a href="https://jstqb.jp/syllabus.html">JSTQB：ISTQB テスト技術者資格制度のシラバス（日本語版）</a></li>
+</ul>

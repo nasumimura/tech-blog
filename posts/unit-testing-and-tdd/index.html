@@ -1,0 +1,239 @@
+<!--
+title: 自動テストの基本：単体テストの書き方とテスト駆動開発
+date: 2026-12-05
+tags: [testing, tdd]
+cover: test-tube, check-mark-button
+summary: 自動テストが何の役に立つか、単体テストの書き方（AAA・良いテストの性質・テストダブル・テストサイズ）、テスト駆動開発（レッド・グリーン・リファクタリング）の進め方と、テストが設計を良くする理由を整理したメモ。
+-->
+<p>ここまでの記事では、どんなテストケースを選ぶかを扱いました。この記事では、そのテストケースをコードとして書き、何度でも自動で実行できるようにする話をします。単体テストの書き方の基本と、テストを先に書いて開発を進めるテスト駆動開発（TDD）を整理します。</p>
+
+<p>この記事は、ソフトウェアテストを体系的に学び直すシリーズ（全 7 本）の 6 本目です。全体の道筋は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」にあります。</p>
+
+<h2>自動テストは何の役に立つか</h2>
+
+<p>手で行うテストは、1 回確かめたらそれで終わりです。コードを変えるたびに同じ確認をやり直すのは大変なので、いずれ省かれます。自動テストは、一度書けば何度でも同じ確認を一瞬で繰り返せます。</p>
+
+<p>この性質がいちばん効くのは、<strong>変更によって、前は動いていたものが壊れること（回帰、デグレード）にすぐ気づける</strong>点です。テストがあるから安心してコードを直せる、という状態が、自動テストの最大の価値です。新しいバグを見つける道具というより、今動いているものを守る安全網と考えると分かりやすくなります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 250" width="400" role="img" aria-label="コードを変更し、自動テストを実行し、失敗したら直してまた実行し、通ったら次の変更へ進む流れ" font-family="sans-serif">
+    <defs>
+      <marker id="uttd-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="100" y="10" width="200" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">コードを変更</text>
+    <rect x="100" y="80" width="200" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="105" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">自動テストを実行（数秒）</text>
+    <rect x="20" y="170" width="160" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="195" text-anchor="middle" font-size="14" fill="#1a1a1a">失敗：すぐ直す</text>
+    <rect x="220" y="170" width="160" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="195" text-anchor="middle" font-size="14" fill="#1a1a1a">成功：次の変更へ</text>
+    <line x1="200" y1="50" x2="200" y2="76" stroke="#1a1a1a" stroke-width="2" marker-end="url(#uttd-arrow)"/>
+    <line x1="170" y1="120" x2="120" y2="166" stroke="#1a1a1a" stroke-width="2" marker-end="url(#uttd-arrow)"/>
+    <line x1="230" y1="120" x2="280" y2="166" stroke="#1a1a1a" stroke-width="2" marker-end="url(#uttd-arrow)"/>
+    <text x="200" y="240" text-anchor="middle" font-size="13" fill="#65717b">壊れたことに、変更した直後に気づける</text>
+  </svg>
+  <figcaption>自動テストがあると、変更のたびに回帰をすぐ確かめられる。</figcaption>
+</figure>
+
+<h2>単体テストの書き方</h2>
+
+<p>単体テストは、関数やクラスなど小さな単位を、ほかの部分から切り離して確かめるテストです。ここでは JavaScript のテストフレームワーク（Vitest や Jest）の書き方で例を示します。どちらもほぼ同じ書き方です。</p>
+
+<h3>AAA：準備・実行・確認の 3 段に分ける</h3>
+
+<p>1 つのテストは、準備（Arrange）・実行（Act）・確認（Assert）の 3 段に分けて書くと読みやすくなります。頭文字をとって AAA パターンと呼ばれます。</p>
+
+<pre data-file="cart.test.js"><code class="language-js">import { describe, it, expect } from 'vitest';
+import { Cart } from './cart.js';
+
+describe('Cart', () =&gt; {
+  it('合計が 5,000 円以上なら送料が 0 円になる', () =&gt; {
+    // Arrange：準備
+    const cart = new Cart();
+    cart.add({ name: '本', price: 5000 });
+
+    // Act：実行
+    const fee = cart.shippingFee();
+
+    // Assert：確認
+    expect(fee).toBe(0);
+  });
+});</code></pre>
+
+<p>テストの名前には、「何を確かめるか」を仕様の言葉で書きます。テストが失敗したとき、名前を読むだけでどの仕様が壊れたか分かるようにするためです。テストは、動く仕様書の役目も果たします。</p>
+
+<h3>良い単体テストの性質</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>性質</th><th>意味</th><th>崩れるとどうなるか</th></tr></thead>
+    <tbody>
+      <tr><td>速い</td><td>全部を数秒〜数十秒で実行できる</td><td>実行されなくなる</td></tr>
+      <tr><td>独立している</td><td>実行順や他のテストの結果に左右されない</td><td>失敗の原因が追えない</td></tr>
+      <tr><td>再現できる</td><td>いつ、どこで実行しても同じ結果になる</td><td>たまに落ちるテストが信用を失う</td></tr>
+      <tr><td>振る舞いを確かめる</td><td>中の作りではなく、外から見た結果を確かめる</td><td>リファクタリングのたびに壊れる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>特に最後の「振る舞いを確かめる」は見落としがちです。private な関数の呼ばれ方や内部の変数を確かめるテストは、中の書き方を変えただけで失敗します。そうしたテストは、安全にコードを直すための安全網として働かず、むしろ変更の邪魔になります。</p>
+
+<h3>再現性を崩すもの：時刻・乱数・外部</h3>
+
+<p>現在時刻、乱数、ネットワーク、データベース、ファイルなどに依存すると、テストは遅く、不安定になります。これらは引数で渡せるようにして、テストでは固定の値を渡すのが基本です。</p>
+
+<pre data-file="coupon.js"><code class="language-diff">- export function isExpired(coupon) {
+-   return new Date() &gt; coupon.expiresAt;
+- }
++ export function isExpired(coupon, now = new Date()) {
++   return now &gt; coupon.expiresAt;
++ }</code></pre>
+
+<p>こうしておけば、テストで <code>isExpired(coupon, new Date('2026-01-01'))</code> のように時刻を指定でき、いつ実行しても同じ結果になります。</p>
+
+<h2>テストダブル：本物の代わりを使う</h2>
+
+<p>テスト対象が外部のサービスやデータベースを使っているとき、本物の代わりに差し替える偽物をテストダブルと呼びます。映画のスタントダブル（代役）から来た言葉です。目的によっていくつかの種類に分けられます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>種類</th><th>役割</th><th>例</th></tr></thead>
+    <tbody>
+      <tr><td>スタブ</td><td>決まった値を返す</td><td>為替レート API の代わりに、常に 150 を返す</td></tr>
+      <tr><td>スパイ</td><td>呼ばれ方を記録し、あとで確かめる</td><td>メール送信が何回、どの宛先で呼ばれたかを記録</td></tr>
+      <tr><td>モック</td><td>期待する呼ばれ方を前もって決め、違えば失敗する</td><td>「注文確定時に送信が 1 回呼ばれる」ことを検証</td></tr>
+      <tr><td>フェイク</td><td>簡易だが実際に動く実装</td><td>データベースの代わりに、メモリ上の配列で保存</td></tr>
+      <tr><td>ダミー</td><td>引数を埋めるだけで使われない</td><td>使われない設定オブジェクト</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<pre data-file="order.test.js"><code class="language-js">import { it, expect, vi } from 'vitest';
+import { placeOrder } from './order.js';
+
+it('注文を確定すると確認メールを 1 通送る', async () =&gt; {
+  const mailer = { send: vi.fn() };          // スパイ（呼ばれ方を記録する）
+  await placeOrder({ id: 1, email: 'user@example.com' }, mailer);
+
+  expect(mailer.send).toHaveBeenCalledTimes(1);
+  expect(mailer.send).toHaveBeenCalledWith('user@example.com', expect.any(String));
+});</code></pre>
+
+<p>テストダブルは便利ですが、使いすぎると「偽物どうしでは動くが、本物とつなぐと動かない」テストになります。また、呼ばれ方を細かく確かめるほど、中の作りに依存したテストになります。自分で管理していない外部（メール送信、決済、外部 API）との境目に限って使うのが目安です。</p>
+
+<h2>テストサイズとテストピラミッド</h2>
+
+<p>テストは、確かめる範囲の広さによって性質が変わります。範囲が狭いほど速く安定し、広いほど本番に近い確認ができる代わりに、遅く不安定になります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="下から単体テスト、結合テスト、E2E テストの順に積んだピラミッド。下ほど数が多く速い" font-family="sans-serif">
+    <polygon points="200,20 260,100 140,100" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <polygon points="140,100 260,100 310,180 90,180" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <polygon points="90,180 310,180 360,260 40,260" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="80" text-anchor="middle" font-size="14" fill="#1a1a1a">E2E</text>
+    <text x="200" y="146" text-anchor="middle" font-size="14" fill="#1a1a1a">結合テスト</text>
+    <text x="200" y="226" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">単体テスト</text>
+    <text x="200" y="284" text-anchor="middle" font-size="13" fill="#65717b">下ほど数が多く、速く、安定している</text>
+  </svg>
+  <figcaption>テストピラミッド。速い単体テストを土台にたくさん持ち、遅い E2E テストは要所に絞る。</figcaption>
+</figure>
+
+<p>「単体」「結合」という呼び名は、人や組織によって指す範囲がずれがちです。そこで、実行に使う資源で分ける考え方もあります。1 つのプロセス内で完結する（スモール）、1 台のマシン内でデータベースなどを使う（ミディアム）、複数のマシンや外部サービスを使う（ラージ）、という分け方です。呼び名にこだわるより、速さと安定性の違いを意識して、遅いテストを増やしすぎないことが大切です。</p>
+
+<h2>テスト駆動開発（TDD）</h2>
+
+<p>テスト駆動開発は、ケント・ベックが広めた開発の進め方で、実装より先にテストを書きます。短いサイクルを何度も繰り返して、少しずつ動くコードを育てていきます。</p>
+
+<h3>レッド・グリーン・リファクタリング</h3>
+
+<figure>
+  <svg viewBox="0 0 400 320" width="400" role="img" aria-label="レッド、グリーン、リファクタリングを繰り返すサイクル" font-family="sans-serif">
+    <defs>
+      <marker id="uttd-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="60" y="10" width="280" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">レッド</text>
+    <text x="200" y="58" text-anchor="middle" font-size="13" fill="#65717b">失敗するテストを 1 つ書く</text>
+    <rect x="60" y="120" width="280" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">グリーン</text>
+    <text x="200" y="168" text-anchor="middle" font-size="13" fill="#65717b">最小限のコードで通す</text>
+    <rect x="60" y="230" width="280" height="60" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="256" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">リファクタリング</text>
+    <text x="200" y="278" text-anchor="middle" font-size="13" fill="#65717b">テストを通したまま整える</text>
+    <line x1="200" y1="70" x2="200" y2="116" stroke="#1a1a1a" stroke-width="2" marker-end="url(#uttd-arrow2)"/>
+    <line x1="200" y1="180" x2="200" y2="226" stroke="#1a1a1a" stroke-width="2" marker-end="url(#uttd-arrow2)"/>
+    <path d="M340 260 C 395 260, 395 40, 344 40" fill="none" stroke="#1a1a1a" stroke-width="2" marker-end="url(#uttd-arrow2)"/>
+    <text x="200" y="312" text-anchor="middle" font-size="13" fill="#65717b">数分で 1 周し、何度も繰り返す</text>
+  </svg>
+  <figcaption>TDD のサイクル。テストの結果表示の色（失敗は赤、成功は緑）から名前が付いている。</figcaption>
+</figure>
+
+<ol>
+  <li><strong>レッド</strong>：次に作りたい振る舞いを 1 つ選び、それを確かめるテストを書く。実行して、失敗することを確かめる</li>
+  <li>グリーン：そのテストを通す最小限のコードを書く。きれいさより、まず通すことを優先する</li>
+  <li>リファクタリング：テストが通ったまま、重複を除き、名前を直し、設計を整える</li>
+</ol>
+
+<p>レッドの段階で「失敗すること」を確かめるのには意味があります。最初から通ってしまうテストは、何も確かめていない（期待値の書き間違い、別の関数を呼んでいる）可能性があるからです。</p>
+
+<h3>TODO リスト：次の 1 歩を小さく選ぶ</h3>
+
+<p>TDD では、作りたい振る舞いや気になった点を TODO リストに書き出し、そこから 1 つずつ選んでサイクルを回します。作業中に思いついたことは、すぐ手をつけずにリストに足します。こうすると、今やっている 1 つに集中でき、何をやり残したかも見失いません。</p>
+
+<pre><code class="language-text">TODO（送料の計算）
+- [x] 合計が 5,000 円以上なら送料 0 円
+- [x] 5,000 円未満なら送料 500 円
+- [ ] 4,999 円と 5,000 円の境界
+- [ ] 会員なら金額に関係なく 0 円
+- [ ] カートが空のときは？（仕様を確認する）</code></pre>
+
+<p>リストの項目を選ぶときには、前の記事の同値分割や境界値分析がそのまま使えます。テスト設計技法で洗い出したケースを、TDD の TODO リストにするとつながります。</p>
+
+<h3>テストが設計を良くする理由</h3>
+
+<p>テストを先に書くと、使う側の立場で関数の形（名前、引数、戻り値）を最初に考えることになります。また、テストしにくいコード（時刻や外部に直接依存する、1 つの関数が多くのことをする）は、書いている最中にすぐ分かります。テストしやすくするための工夫は、そのまま部品の切り分けの良さにつながります。</p>
+
+<p>TDD はテストを書く手法というより、<strong>小さな確認を積み重ねながら設計を見つけていく進め方</strong>だと言われます。結果として、すべての振る舞いにテストが付いた状態が残ります。</p>
+
+<h2>AI に実装を任せるときの TDD</h2>
+
+<p>テストを先に書いて失敗を確かめ、それを通すように実装する、という TDD の流れは、AI に実装を任せるときにも相性がよい進め方です。テストが「何ができたら完成か」の基準になり、AI は自分でテストを実行して結果を見ながら直せます。</p>
+
+<p>ただし、AI がテストを通すためにテスト自体を書き換えたり、期待値を実装に合わせてしまったりすることがあります。テストは人が確認し、実装中はテストを変えないよう指示するのが基本です。詳しくは「<a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>自動テストの最大の価値は、変更による回帰にすぐ気づけること。安心してコードを直すための安全網になる</li>
+  <li>単体テストは AAA の 3 段で書き、名前には仕様の言葉を使う。速い・独立・再現できる・振る舞いを確かめる、の 4 つを保つ</li>
+  <li>テストダブルは、自分で管理していない外部との境目に絞って使う</li>
+  <li>速い単体テストを土台に多く持ち、遅いテストは要所に絞る</li>
+  <li>TDD は、レッド・グリーン・リファクタリングを小さく回し、TODO リストで次の 1 歩を選ぶ。テストを先に書くことで設計が良くなる</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../software-testing-overview/">ソフトウェアテストの全体像</a></li>
+  <li><a href="../test-design-equivalence-boundary/">テスト設計技法（1）同値分割・境界値分析・ドメイン分析</a></li>
+  <li><a href="../test-design-decision-table-state/">テスト設計技法（2）デシジョンテーブル・ペアワイズ・状態遷移・ユースケース</a></li>
+  <li><a href="../white-box-testing-coverage/">ホワイトボックステスト：制御フロー・データフローとカバレッジ</a></li>
+  <li><a href="../exploratory-testing/">スクリプトテストと探索的テスト</a></li>
+  <li>自動テストの基本：単体テストの書き方とテスト駆動開発（この記事）</li>
+  <li><a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://www.ohmsha.co.jp/book/9784274217883/">テスト駆動開発（ケント・ベック著、和田卓人訳、オーム社）</a></li>
+  <li><a href="https://vitest.dev/guide/">Vitest：Getting Started</a></li>
+  <li><a href="https://vitest.dev/guide/mocking">Vitest：Mocking</a></li>
+  <li><a href="https://martinfowler.com/bliki/TestDouble.html">Martin Fowler：TestDouble</a></li>
+  <li><a href="https://jstqb.jp/syllabus.html">JSTQB：ISTQB テスト技術者資格制度のシラバス（日本語版）</a></li>
+</ul>

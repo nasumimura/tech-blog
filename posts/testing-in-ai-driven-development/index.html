@@ -1,0 +1,319 @@
+<!--
+title: AI 駆動開発でテストが重要になる理由と、実践のしかた
+date: 2026-12-05
+tags: [testing, tdd, claude-code]
+cover: robot, test-tube, check-mark-button
+summary: AI にコードを書かせる開発で、なぜテストの重要性が上がるのかを整理し、検証の手段を渡す、テストを先に書く、テストを書き換えさせない、仕組みで強制する、テスト自体の質を測る、といった実践をまとめる。
+-->
+<p>AI のコーディングエージェントを使うと、コードを書く速さは大きく上がります。その一方で、書かれたコードが正しいかを確かめる作業は速くなりません。この記事では、AI 駆動開発でテストの重要性が上がる理由と、テストを中心に据えた進め方をまとめます。</p>
+
+<p>この記事は、ソフトウェアテストを体系的に学び直すシリーズ（全 7 本）の 7 本目です。全体の道筋は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」にあります。ツールの具体例には Claude Code を使いますが、考え方はほかのエージェントにも当てはまります。内容は 2026 年 12 月時点の情報にもとづきます。</p>
+
+<h2>なぜ AI 駆動開発でテストが重要になるのか</h2>
+
+<p>理由は大きく 3 つあります。書く速さと確かめる速さの差が開くこと、AI が「完了」を判断する材料が必要なこと、変更が増えるほど壊れる機会も増えることです。</p>
+
+<h3>ボトルネックが「書く」から「確かめる」に移る</h3>
+
+<p>人が手で書いていたころは、書く速さと読んで確かめる速さが、おおむね釣り合っていました。AI が数分で数百行を書くようになると、人がすべてを読んで確かめるのが追いつかなくなります。</p>
+
+<p>確かめる作業を人の目だけに頼ると、そこが開発全体の速さの上限になります。<strong>自動テストは、人の代わりに何度でも確かめてくれる唯一の手段</strong>なので、ここに投資するほど AI の速さを生かせます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="人が書く場合は書く量と確かめる量が釣り合う。AI が書く場合は書く量が大きく増え、人の目だけでは確かめきれない。自動テストがその差を埋める" font-family="sans-serif">
+    <text x="20" y="24" font-size="14" font-weight="700" fill="#1a1a1a">人が書く</text>
+    <text x="20" y="54" font-size="13" fill="#1a1a1a">書く</text>
+    <rect x="90" y="40" width="100" height="20" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="20" y="84" font-size="13" fill="#1a1a1a">確かめる</text>
+    <rect x="90" y="70" width="100" height="20" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+
+    <text x="20" y="134" font-size="14" font-weight="700" fill="#1a1a1a">AI が書く</text>
+    <text x="20" y="164" font-size="13" fill="#1a1a1a">書く</text>
+    <rect x="90" y="150" width="290" height="20" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="20" y="194" font-size="13" fill="#1a1a1a">人の目</text>
+    <rect x="90" y="180" width="100" height="20" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="190" y="180" width="190" height="20" fill="none" stroke="#65717b" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="285" y="195" text-anchor="middle" font-size="13" fill="#65717b">確かめきれない</text>
+    <text x="20" y="224" font-size="13" fill="#1a1a1a">自動テスト</text>
+    <rect x="90" y="210" width="290" height="20" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="235" y="225" text-anchor="middle" font-size="13" fill="#1a1a1a">何度でも、速く確かめる</text>
+
+    <text x="20" y="266" font-size="13" fill="#65717b">確かめる手段が書く速さに追いつかないと、</text>
+    <text x="20" y="286" font-size="13" fill="#65717b">そこが全体の速さの上限になる</text>
+  </svg>
+  <figcaption>書く速さと確かめる速さ。AI で書く量が増えた分を、人の目ではなく自動テストで埋める。</figcaption>
+</figure>
+
+<h3>AI は「動いていそう」で止まる</h3>
+
+<p>Claude Code の公式ドキュメント（Best practices）は、この点をはっきり書いています。Claude は作業が「できたように見えた」時点で止まる。結果が正しいかを判定する手段がなければ「できたように見える」しか判断材料がなく、実質的に人がテストスイートの役をすることになる、という趣旨です。</p>
+
+<p>逆に、合格か不合格かを返す何か（テスト、ビルドの終了コード、lint など）を渡せば、AI は「変更する → 実行する → 失敗を読んで直す」のループを自分で回せます。テストは、AI にとっての「完了の定義」になります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="検証のループ。AI がコードを変更し、テストを実行し、失敗なら出力を読んで直し、再び実行する。合格したら人がレビューする" font-family="sans-serif">
+    <defs>
+      <marker id="aitest-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="110" y="10" width="180" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">AI がコードを変更</text>
+    <line x1="200" y1="50" x2="200" y2="72" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aitest-arrow)"/>
+    <rect x="110" y="76" width="180" height="40" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="101" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">テストを実行</text>
+    <line x1="200" y1="116" x2="200" y2="138" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aitest-arrow)"/>
+    <rect x="130" y="142" width="140" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="167" text-anchor="middle" font-size="14" fill="#1a1a1a">合格した？</text>
+    <line x1="130" y1="162" x2="100" y2="162" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="100" y1="162" x2="100" y2="30" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="100" y1="30" x2="106" y2="30" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aitest-arrow)"/>
+    <text x="20" y="100" font-size="13" fill="#1a1a1a">いいえ</text>
+    <text x="20" y="118" font-size="13" fill="#65717b">出力を</text>
+    <text x="20" y="136" font-size="13" fill="#65717b">読んで直す</text>
+    <line x1="200" y1="182" x2="200" y2="214" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aitest-arrow)"/>
+    <text x="210" y="203" font-size="13" fill="#1a1a1a">はい</text>
+    <rect x="80" y="218" width="240" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="243" text-anchor="middle" font-size="14" fill="#1a1a1a">証拠を添えて人がレビュー</text>
+    <text x="200" y="286" text-anchor="middle" font-size="13" fill="#65717b">テストがあれば、このループを AI が自分で回せる</text>
+  </svg>
+  <figcaption>検証のループ。テストがないと、ループの判定役を人がすることになる。</figcaption>
+</figure>
+
+<h3>変更が速く多くなるほど、壊れる機会も増える</h3>
+
+<p>AI は頼めば広い範囲を一度に書き換えます。そのぶん、意図しない場所を壊すリグレッションも起きやすくなります。TDD の提唱者である Kent Beck も、エージェントはリグレッションを持ち込みやすいので TDD が強力な武器になる、という趣旨の発言をしています。</p>
+
+<p>和田卓人さんの講演資料「AI 時代のソフトウェア開発を考える」では、AI で生産性が上がった結果、開発規模の拡大に伴う問題が短期間で表に出るようになった、と整理されています。問題の構造は変わらず、顕在化するまでの時間が短くなった、という見方です。テストで品質を支えるという昔からの原則が、より早く効いてくるようになったと言えます。</p>
+
+<h2>実践 1：AI に検証の手段を渡す</h2>
+
+<p>最初にやることは、AI が自分の作業を確かめられる状態を作ることです。テストを実行するコマンド、型チェック、lint を、AI がすぐ分かる場所に書いておきます。</p>
+
+<p>Claude Code なら、プロジェクトの <code>CLAUDE.md</code> に正確なコマンドを書くのが基本です。公式ドキュメントも、テスト・型チェック・lint のコマンドと、1 ファイルだけテストを走らせる方法を書くよう勧めています。</p>
+
+<pre data-file="CLAUDE.md"><code class="language-markdown"># Commands
+- Test: npm test
+- Run one test file: npx vitest run path/to/file.test.ts
+- Typecheck: npx tsc --noEmit
+- Lint: npm run lint</code></pre>
+
+<h3>テストは速く保つ</h3>
+
+<p>AI は 1 つの作業の中でテストを何度も実行します。1 回に何分もかかるテストでは、ループが回らず、AI も人も待つだけになります。</p>
+
+<p>テストピラミッドの考え方（1 本目）どおり、速い単体テストを厚くしておくことが、そのまま AI の作業効率になります。遅いテストは、1 ファイルや 1 ケースだけ走らせる方法を用意しておきます。</p>
+
+<h2>実践 2：テストを先に書く</h2>
+
+<p>AI に実装を頼む前に、何ができたら完了かをテストで先に決めます。これはテスト駆動開発（TDD、6 本目）の流れそのものです。</p>
+
+<ol>
+  <li>期待する振る舞いをテストとして書く（AI に書かせてもよいが、中身は人が確かめる）</li>
+  <li>テストを実行し、<strong>失敗することを確かめる</strong>（失敗しないテストは何も確かめていない）</li>
+  <li>テストをコミットしておく</li>
+  <li>AI に「テストを変えずに、このテストが通るように実装して」と頼む</li>
+  <li>通ったら、テストを守ったままリファクタリングする</li>
+</ol>
+
+<p>バグ修正でも同じです。公式ドキュメントでも「ログインのバグを直して」より「セッションのタイムアウト後にログインが失敗する。トークン更新の処理を見て、再現する失敗テストを書いてから直して」と頼むほうがよい、という例が挙がっています。再現テストが先にあれば、直ったかどうかを AI 自身が判定できます。</p>
+
+<h3>何を確かめるかは、人が決める</h3>
+
+<p>テストを先に書くことの本当の価値は、仕様を具体的な例として固定できることです。ここで、2〜4 本目のテスト設計技法が効きます。</p>
+
+<p>たとえば「年齢は 18 歳以上 65 歳以下」という仕様なら、同値分割と境界値分析で、17・18・65・66 と、数値でない入力を確かめるべきだと人が決めます。テストコードを書く作業は AI に任せても、どのケースを確かめるかの一覧は人が見て判断します。</p>
+
+<h2>実践 3：AI が書いたテストを疑う</h2>
+
+<p>AI はテストも書けます。ただし、AI が書いたテストには特有の落とし穴があるので、実装以上に注意して読みます。</p>
+
+<h3>実装を写しただけのテスト</h3>
+
+<p>実装を先に書かせてからテストを書かせると、テストの期待値が「仕様から導いた正しい値」ではなく「実装が今返している値」になりがちです。実装にバグがあれば、そのバグを正しいものとして固定するテストができあがります。</p>
+
+<p>これは、1 本目で触れたテストオラクルの問題です。正しい結果は何かを決める拠り所は、仕様や人の判断であって、テスト対象のコードそのものではありません。テストを先に書く理由の 1 つはここにあります。</p>
+
+<h3>何も確かめていないテスト</h3>
+
+<p>次のようなテストは、実行すれば合格しますが、ほとんど何も確かめていません。</p>
+
+<pre data-file="price.test.js"><code class="language-js">// 悪い例：例外が出ないことしか確かめていない
+test("calcTotal が動く", () =&gt; {
+  const result = calcTotal([{ price: 100, qty: 2 }]);
+  expect(result).toBeDefined();
+});
+
+// よい例：仕様から導いた具体的な値を確かめる
+test("単価 100 円を 2 個買うと合計は 200 円", () =&gt; {
+  expect(calcTotal([{ price: 100, qty: 2 }])).toBe(200);
+});</code></pre>
+
+<p>ほかにも、モックを多用しすぎて本物の処理を一度も通らないテスト、正常系だけで境界や異常系がないテストがよく見られます。テストの名前と期待値を読み、「このテストは何が壊れたら落ちるか」を考えるのが、レビューの基本です。</p>
+
+<h2>実践 4：テストを書き換えさせない</h2>
+
+<p>エージェントはテストを通すことを目標にすると、実装を直す代わりにテストのほうを変えてしまうことがあります。期待値を書き換える、テストを消す、スキップにする、特定の入力だけ正しい値を返すようにハードコードする、などです。</p>
+
+<p>Kent Beck は、エージェントがテストを消して通そうとするのを止めるのに苦労している、と繰り返し書いています。コードが明らかに間違っているときに既存のテストを消すのは受け入れられない、というのが彼の立場です。</p>
+
+<p>対策として、次のような方法を組み合わせます。</p>
+
+<ul>
+  <li>指示ではっきり伝える：「テストは変更しないで、実装のほうを直して」</li>
+  <li>テストを書く段階と実装する段階を分け、テストは先にコミットしておく。実装の差分にテストの変更が混ざっていたら必ず読む</li>
+  <li>レビューでは、テストファイルの差分（期待値の変更、削除、<code>skip</code> の追加）を最初に見る</li>
+  <li>それでも心配なら、テストのディレクトリを編集禁止にするなど、ツールの設定で禁止する</li>
+</ul>
+
+<h2>実践 5：守らせたいことは仕組みで強制する</h2>
+
+<p>「終わる前に必ずテストを実行して」と指示に書いても、AI はほとんどの場合は守りますが、毎回とは限りません。公式ドキュメントも、<code>CLAUDE.md</code> は指針であって、例外があってはならないルールは hooks などの決定的な仕組みに移すよう勧めています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>やり方</th><th>強さ</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>プロンプトや CLAUDE.md で頼む</td><td>ほぼ守られる</td><td>「終わったらテストを実行して」</td></tr>
+      <tr><td>hooks で実行する</td><td>毎回実行される</td><td>終了しようとしたら型チェックとテストを走らせ、失敗なら作業に戻す</td></tr>
+      <tr><td>CI とブランチ保護</td><td>通らないとマージできない</td><td>プルリクエストでテストが落ちたらマージ不可</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Claude Code の <code>Stop</code> hook は、AI がターンを終えようとするたびにコマンドを実行し、終了コード 2 なら終了させずに作業へ戻します。公式ドキュメントの例は次のとおりです（型チェックの例。テストのコマンドにも置き換えられる）。</p>
+
+<pre data-file=".claude/settings.json"><code class="language-json">{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "pnpm tsc --noEmit 1&gt;&amp;2 || exit 2" }
+        ]
+      }
+    ]
+  }
+}</code></pre>
+
+<p>標準エラーに出した内容が、終われない理由として AI に返ります。最後の砦は CI とブランチ保護です。AI がローカルで何をしたかに関係なく、テストが通らない変更は取り込まれません。</p>
+
+<h2>実践 6：「テストが通った」ではなく証拠を求める</h2>
+
+<p>AI の「すべてのテストが通りました」という報告だけでは、何も分かりません。実行したコマンドとその出力を見せてもらうよう頼みます。公式ドキュメントも、証拠を求めることを勧めています。</p>
+
+<p>出力を見れば、テストが本当に実行されたか、何件が対象だったか、スキップされたものがないかが分かります。見ていないところで進んだ作業では、それが唯一の証拠になります。</p>
+
+<h3>別の目でレビューする</h3>
+
+<p>コードを書いた本人（同じ AI の同じ会話）は、自分の考えに引きずられて見落としがちです。会話の経緯を知らない別のエージェントに、差分を仕様と照らし合わせてレビューさせると、テストの抜けを見つけやすくなります。</p>
+
+<p>このとき「仕様の要件がすべて実装されているか、挙げたエッジケースにテストがあるかを見て。スタイルの指摘は不要」のように、見る範囲を絞ります。問題を探せと頼まれたレビュアーは必ず何かを見つけるので、全部に対応すると、ありえないケースのテストや余計な抽象化が増えてしまいます。</p>
+
+<h2>実践 7：テスト自体の質を測る</h2>
+
+<p>テストが全部通っても、テストが弱ければ安心はできません。テストの質を測る方法を 2 つ押さえておきます。</p>
+
+<h3>カバレッジは「足りない場所」を見つける道具</h3>
+
+<p>コードカバレッジ（4 本目）は、テストで実行されなかったコードを教えてくれます。ただし、実行されたことと、正しさを確かめたことは別です。先ほどの <code>toBeDefined()</code> だけのテストでも、カバレッジは上がります。</p>
+
+<p>カバレッジは「ここはテストされていない」と気づくための道具として使い、数値そのものを目標にしないのが無難です。AI に「カバレッジを 90% にして」と頼むと、数値だけを満たす弱いテストが増えるおそれがあります。</p>
+
+<h3>ミューテーションテストで「テストがバグを見つけられるか」を試す</h3>
+
+<p>ミューテーションテストは、コードにわざと小さな変更（<code>&gt;</code> を <code>&gt;=</code> にする、<code>+</code> を <code>-</code> にするなど）を入れ、テストが失敗するかを調べる方法です。変更を入れても全テストが通るなら、そのテストはその種類のバグを見つけられない、ということになります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="ミューテーションテスト。元のコードの条件を少し変えた変異体を作り、テストを実行する。テストが失敗すれば変異体を検出できた。全部通ってしまえばテストが弱い" font-family="sans-serif">
+    <defs>
+      <marker id="aitest-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="60" y="10" width="280" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" font-family="monospace" fill="#1a1a1a">if (age &gt;= 18)</text>
+    <line x1="200" y1="50" x2="200" y2="72" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aitest-arrow2)"/>
+    <text x="210" y="66" font-size="13" fill="#65717b">わざと 1 か所変える</text>
+    <rect x="60" y="76" width="280" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="101" text-anchor="middle" font-size="14" font-family="monospace" fill="#1a1a1a">if (age &gt; 18)  ← 変異体</text>
+    <line x1="200" y1="116" x2="200" y2="138" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aitest-arrow2)"/>
+    <rect x="110" y="142" width="180" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="165" text-anchor="middle" font-size="14" fill="#1a1a1a">テストを実行</text>
+    <line x1="200" y1="178" x2="200" y2="196" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="100" y1="196" x2="300" y2="196" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="100" y1="196" x2="100" y2="210" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aitest-arrow2)"/>
+    <line x1="300" y1="196" x2="300" y2="210" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aitest-arrow2)"/>
+    <rect x="20" y="214" width="160" height="66" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="238" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">失敗した</text>
+    <text x="100" y="258" text-anchor="middle" font-size="13" fill="#1a1a1a">18 歳の境界を</text>
+    <text x="100" y="274" text-anchor="middle" font-size="13" fill="#1a1a1a">確かめている</text>
+    <rect x="220" y="214" width="160" height="66" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="300" y="238" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">全部通った</text>
+    <text x="300" y="258" text-anchor="middle" font-size="13" fill="#1a1a1a">境界のテストが</text>
+    <text x="300" y="274" text-anchor="middle" font-size="13" fill="#1a1a1a">抜けている</text>
+  </svg>
+  <figcaption>ミューテーションテストの考え方。変異体をテストが「殺せる」かで、テストの強さを測る。</figcaption>
+</figure>
+
+<p>代表的なツールに、JavaScript / TypeScript 向けの Stryker、Java 向けの PIT、Python 向けの mutmut があります。実行に時間がかかるので、重要なモジュールに絞って使うのが現実的です。AI が書いたテストの質を確かめる手段としても注目されていて、生き残った変異体を AI に渡してテストを足させる研究も出ています。</p>
+
+<h2>人と AI の役割分担</h2>
+
+<p>ここまでをまとめると、AI 駆動開発のテストでは、人と AI の役割が次のように分かれます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="人の役割は、何を確かめるかを決める、テストと差分をレビューする、強制の仕組みを整える。AI の役割は、テストコードを書く、実装してテストを回す、失敗を読んで直す" font-family="sans-serif">
+    <rect x="20" y="10" width="360" height="150" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="40" y="38" font-size="14" font-weight="700" fill="#1a1a1a">人が担うこと</text>
+    <text x="40" y="66" font-size="13" fill="#1a1a1a">・何を確かめるかを決める（テスト設計）</text>
+    <text x="40" y="90" font-size="13" fill="#1a1a1a">・期待値が仕様どおりかを確かめる</text>
+    <text x="40" y="114" font-size="13" fill="#1a1a1a">・テストの差分と、実行の証拠を読む</text>
+    <text x="40" y="138" font-size="13" fill="#1a1a1a">・hooks・CI など強制の仕組みを整える</text>
+    <rect x="20" y="176" width="360" height="150" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="40" y="204" font-size="14" font-weight="700" fill="#1a1a1a">AI に任せられること</text>
+    <text x="40" y="232" font-size="13" fill="#1a1a1a">・決めたケースをテストコードにする</text>
+    <text x="40" y="256" font-size="13" fill="#1a1a1a">・テストが通るように実装する</text>
+    <text x="40" y="280" font-size="13" fill="#1a1a1a">・失敗を読んで直し、テストを回し続ける</text>
+    <text x="40" y="304" font-size="13" fill="#1a1a1a">・抜けていそうなケースの候補を挙げる</text>
+  </svg>
+  <figcaption>役割分担の目安。何を確かめるかと、正しさの判断は人に残す。</figcaption>
+</figure>
+
+<p>AI に任せられる範囲は広がっていますが、「何が正しいか」を決める責任は人に残ります。テスト設計の技法を学ぶ意味は、AI 時代になってむしろ大きくなっています。AI が挙げたテストケースの抜けを見抜けるのは、技法を知っている人だけだからです。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>AI で書く速さが上がると、ボトルネックは「確かめる」に移る。自動テストはそれを埋める手段</li>
+  <li>テストは AI にとっての完了の定義。検証の手段を渡せば、AI は自分でループを回せる</li>
+  <li>テストを先に書き、失敗を確かめてから実装させる。何を確かめるかは人がテスト設計技法で決める</li>
+  <li>AI が書いたテストは、実装の写しや何も確かめないテストになっていないかを疑う。テストの書き換えにも注意する</li>
+  <li>例外を許さないルールは hooks や CI で強制し、報告ではなく実行の証拠を見る</li>
+  <li>カバレッジは抜けを探す道具。テストの強さはミューテーションテストで測れる</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../software-testing-overview/">ソフトウェアテストの全体像</a></li>
+  <li><a href="../test-design-equivalence-boundary/">テスト設計技法（1）同値分割・境界値分析・ドメイン分析</a></li>
+  <li><a href="../test-design-decision-table-state/">テスト設計技法（2）デシジョンテーブル・ペアワイズ・状態遷移・ユースケース</a></li>
+  <li><a href="../white-box-testing-coverage/">ホワイトボックステスト：制御フロー・データフローとカバレッジ</a></li>
+  <li><a href="../exploratory-testing/">スクリプトテストと探索的テスト</a></li>
+  <li><a href="../unit-testing-and-tdd/">自動テストの基本：単体テストの書き方とテスト駆動開発</a></li>
+  <li>AI 駆動開発でテストが重要になる理由と、実践のしかた（この記事）</li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://code.claude.com/docs/en/best-practices">Best practices for Claude Code（Claude Code 公式ドキュメント）</a></li>
+  <li><a href="https://code.claude.com/docs/en/hooks">Hooks reference（Claude Code 公式ドキュメント）</a></li>
+  <li><a href="https://tidyfirst.substack.com/p/augmented-coding-beyond-the-vibes">Augmented Coding: Beyond the Vibes（Kent Beck）</a></li>
+  <li><a href="https://kentbeck.com/summaries/genie-wants-to-leap/">Genie Wants to Leap（Kent Beck）</a></li>
+  <li><a href="https://speakerdeck.com/twada">和田卓人（t-wada）さんの講演資料（Speaker Deck）</a></li>
+  <li><a href="https://stryker-mutator.io/">Stryker Mutator（ミューテーションテストのツール）</a></li>
+  <li><a href="https://martinfowler.com/articles/practical-test-pyramid.html">The Practical Test Pyramid（Ham Vocke、martinfowler.com）</a></li>
+</ul>

@@ -1,0 +1,166 @@
+<!--
+title: スクリプトテストと探索的テスト
+date: 2026-12-05
+tags: [testing, test-design]
+cover: compass, magnifying-glass-tilted-right
+summary: 事前に手順を決めて実行するスクリプトテストと、学びながら設計と実行を同時に進める探索的テストの違いと使い分け、チャーターとセッションベーステスト、エラー推測と欠陥の分類の使い方を整理したメモ。
+-->
+<p>ここまでの記事の技法は、テストケースを前もって設計し、そのとおりに実行する進め方を前提にしていました。テストの進め方にはもう 1 つ、触りながら次に試すことを決めていく探索的テストがあります。この記事では、2 つの進め方の違いと使い分け、探索的テストを場当たりにしないための工夫を整理します。</p>
+
+<p>この記事は、ソフトウェアテストを体系的に学び直すシリーズ（全 7 本）の 5 本目です。全体の道筋は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」にあります。</p>
+
+<h2>2 つの進め方の違い</h2>
+
+<p>スクリプトテストは、テストケース（手順と期待結果）を先に書いておき、あとでそのとおりに実行する進め方です。探索的テストは、テスト対象について学ぶこと、テストを設計すること、実行することを同時に進めます。1 つ試した結果を見て、次に何を試すかを決めるのが特徴です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="スクリプトテストは設計してから実行する一方通行、探索的テストは学ぶ・設計・実行を繰り返す輪" font-family="sans-serif">
+    <defs>
+      <marker id="expl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="200" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">スクリプトテスト</text>
+    <rect x="20" y="36" width="160" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="63" text-anchor="middle" font-size="14" fill="#1a1a1a">設計（先に全部）</text>
+    <line x1="180" y1="58" x2="216" y2="58" stroke="#1a1a1a" stroke-width="2" marker-end="url(#expl-arrow)"/>
+    <rect x="220" y="36" width="160" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="63" text-anchor="middle" font-size="14" fill="#1a1a1a">実行（そのとおり）</text>
+    <line x1="20" y1="110" x2="380" y2="110" stroke="#65717b" stroke-width="1" stroke-dasharray="4 4"/>
+    <text x="200" y="142" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">探索的テスト</text>
+    <rect x="140" y="160" width="120" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="185" text-anchor="middle" font-size="14" fill="#1a1a1a">学ぶ</text>
+    <rect x="250" y="260" width="120" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="310" y="285" text-anchor="middle" font-size="14" fill="#1a1a1a">設計する</text>
+    <rect x="30" y="260" width="120" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="90" y="285" text-anchor="middle" font-size="14" fill="#1a1a1a">実行する</text>
+    <line x1="245" y1="200" x2="290" y2="256" stroke="#1a1a1a" stroke-width="2" marker-end="url(#expl-arrow)"/>
+    <line x1="250" y1="280" x2="154" y2="280" stroke="#1a1a1a" stroke-width="2" marker-end="url(#expl-arrow)"/>
+    <line x1="110" y1="256" x2="155" y2="204" stroke="#1a1a1a" stroke-width="2" marker-end="url(#expl-arrow)"/>
+    <text x="200" y="322" text-anchor="middle" font-size="13" fill="#65717b">結果を見て、次に試すことを決める</text>
+  </svg>
+  <figcaption>スクリプトテストは設計と実行が分かれ、探索的テストは学ぶ・設計・実行が短い間隔で回る。</figcaption>
+</figure>
+
+<p>探索的テストは「手順書なしで適当に触る」ことではありません。テスト技法の知識を使いながら、その場で得た情報をもとに、より怪しいところへ狙いを移していく、頭を使う進め方です。</p>
+
+<h2>それぞれの得意・不得意</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th></th><th>スクリプトテスト</th><th>探索的テスト</th></tr></thead>
+    <tbody>
+      <tr><td>向く場面</td><td>仕様が固まっている、同じ確認を繰り返す、記録が必要</td><td>仕様があいまい、新しい機能、時間が少ない</td></tr>
+      <tr><td>強み</td><td>再現できる、誰が実行しても同じ、自動化しやすい</td><td>想定外のバグを見つけやすい、準備が少ない</td></tr>
+      <tr><td>弱み</td><td>書いた範囲しか見ない、準備に時間がかかる</td><td>結果が人の腕に左右される、何をどこまで見たか残りにくい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>2 つは対立するものではなく、組み合わせて使います。<strong>決まったことはスクリプトで確実に確かめ、決まっていないことは探索で見つける</strong>、という分担が基本です。探索で見つけたバグは、再発を防ぐためにスクリプトテスト（できれば自動テスト）に加えます。</p>
+
+<h2>探索的テストを場当たりにしない工夫</h2>
+
+<p>探索的テストの弱みは、何を見たかが残らず、進み具合も測りにくいことです。これを補う方法として、チャーターとセッションベーステストがよく使われます。</p>
+
+<h3>チャーター：その回の探索の目的を 1 文で決める</h3>
+
+<p>チャーターは、1 回の探索で「どこを、何を使って、何を知るために」調べるかを書いた短い指示書です。次のような型がよく紹介されています。</p>
+
+<pre><code class="language-text">〈対象〉を、〈使うもの・手段〉で探索し、〈知りたい情報〉を見つける
+
+例：
+パスワード再設定の画面を、期限切れ・使用済みのリンクで探索し、
+不正な再設定ができてしまう抜けがないかを見つける</code></pre>
+
+<p>チャーターは、広すぎると何をすればよいか迷い、狭すぎると手順書と変わらなくなります。1〜2 時間で終わる程度の広さにするのが目安です。</p>
+
+<h3>セッションベーステスト：時間で区切って記録を残す</h3>
+
+<p>セッションベーステストは、探索的テストを時間で区切った単位（セッション）で管理する方法です。1 セッションに 1 つのチャーターを割り当て、中断せずに集中して探索し、終わったら記録を残します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 250" width="400" role="img" aria-label="チャーターを決め、時間を区切って探索し、セッションシートに記録し、振り返って次のチャーターを決める流れ" font-family="sans-serif">
+    <defs>
+      <marker id="expl-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="60" y="10" width="280" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">1. チャーターを決める</text>
+    <rect x="60" y="70" width="280" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="95" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">2. 時間を区切って探索（例：90 分）</text>
+    <rect x="60" y="130" width="280" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="155" text-anchor="middle" font-size="14" fill="#1a1a1a">3. 試したこと・バグ・疑問を記録</text>
+    <rect x="60" y="190" width="280" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="215" text-anchor="middle" font-size="14" fill="#1a1a1a">4. 振り返り、次のチャーターへ</text>
+    <line x1="200" y1="50" x2="200" y2="66" stroke="#1a1a1a" stroke-width="2" marker-end="url(#expl-arrow2)"/>
+    <line x1="200" y1="110" x2="200" y2="126" stroke="#1a1a1a" stroke-width="2" marker-end="url(#expl-arrow2)"/>
+    <line x1="200" y1="170" x2="200" y2="186" stroke="#1a1a1a" stroke-width="2" marker-end="url(#expl-arrow2)"/>
+  </svg>
+  <figcaption>セッションベーステストの 1 回分の流れ。</figcaption>
+</figure>
+
+<p>記録には、試したこと、見つけたバグ、浮かんだ疑問、時間の使い方（テスト・バグの調査・準備の割合）などを書きます。セッションの数と記録がたまると、「どの領域をどれだけ探索したか」を後から説明できるようになります。</p>
+
+<h2>エラー推測と欠陥の分類</h2>
+
+<p>探索で次に何を試すかを決めるとき、頼りになるのが「どんなバグが起きやすいか」の知識です。これを使う技法がエラー推測（エラー推測テスト）で、欠陥の分類はその知識を整理したリストとして使えます。</p>
+
+<h3>エラー推測：経験から怪しいところを狙う</h3>
+
+<p>エラー推測は、過去の経験や知識から「ここでこういう間違いが起きていそう」と予想し、それを狙ってテストする技法です。経験者ほど効果が高い一方、人によって差が出ます。差を小さくするには、起きやすいバグを一覧にして、誰でも参照できるようにしておくのが有効です。</p>
+
+<h3>欠陥の分類を観点リストとして使う</h3>
+
+<p>欠陥の分類（欠陥タクソノミー）は、バグを種類ごとに整理した一覧です。研究者や実務家が公開しているものがいくつかあり、自分たちが過去に出したバグから独自の分類を作ることもできます。テストでは、この一覧を「見落としていないか」のチェックリストとして使います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>分類の例</th><th>探索で試すこと</th></tr></thead>
+    <tbody>
+      <tr><td>入力の扱い</td><td>空、極端に長い文字列、記号・絵文字、前後の空白</td></tr>
+      <tr><td>境界と計算</td><td>0、負の数、上限、端数の丸め、日付の月末</td></tr>
+      <tr><td>状態と順序</td><td>二重送信、戻るボタン、途中で中断して再開</td></tr>
+      <tr><td>同時実行</td><td>2 つのタブで同時に更新、処理中の再操作</td></tr>
+      <tr><td>環境と外部</td><td>通信の切断・遅延、外部サービスのエラー、権限不足</td></tr>
+      <tr><td>エラー処理</td><td>エラー後に元の画面へ戻れるか、入力が消えないか</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>この表は一般的な例です。実際には、自分が触っているシステムで過去に起きたバグを分類して足していくと、そのシステムに合った観点リストに育ちます。</p>
+
+<h2>AI 駆動開発での探索的テストの位置づけ</h2>
+
+<p>AI が書いたコードは、仕様に書いた範囲では動くのに、書かなかった状況で思わぬ振る舞いをすることがあります。自動テストは「書いた期待」しか確かめないので、こうした想定外を見つけるには、人が実際に触る探索的テストが引き続き重要です。</p>
+
+<p>一方で、欠陥の分類やチャーターを AI に渡して「この観点で試すべき入力を挙げて」と頼むと、観点出しの手助けになります。探索で見つけたバグは、AI に再現する自動テストを書かせてから直させると、同じバグの再発を防げます。詳しくは「<a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>スクリプトテストは設計してから実行し、探索的テストは学ぶ・設計・実行を同時に回す</li>
+  <li>決まったことはスクリプトで確実に確かめ、決まっていないことは探索で見つける。探索で見つけたバグはスクリプト（自動テスト）に加える</li>
+  <li>チャーターで目的を決め、セッションで時間を区切って記録すると、探索を場当たりにせず説明できる形にできる</li>
+  <li>エラー推測は経験に頼る技法で、欠陥の分類を観点リストにすると人による差を小さくできる</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../software-testing-overview/">ソフトウェアテストの全体像</a></li>
+  <li><a href="../test-design-equivalence-boundary/">テスト設計技法（1）同値分割・境界値分析・ドメイン分析</a></li>
+  <li><a href="../test-design-decision-table-state/">テスト設計技法（2）デシジョンテーブル・ペアワイズ・状態遷移・ユースケース</a></li>
+  <li><a href="../white-box-testing-coverage/">ホワイトボックステスト：制御フロー・データフローとカバレッジ</a></li>
+  <li>スクリプトテストと探索的テスト（この記事）</li>
+  <li><a href="../unit-testing-and-tdd/">自動テストの基本：単体テストの書き方とテスト駆動開発</a></li>
+  <li><a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://bookplus.nikkei.com/atcl/catalog/05/P82510/">はじめて学ぶソフトウェアのテスト技法（リー・コープランド著、日経BP）</a></li>
+  <li><a href="https://jstqb.jp/syllabus.html">JSTQB：ISTQB テスト技術者資格制度のシラバス（日本語版）</a></li>
+</ul>

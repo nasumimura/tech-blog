@@ -1,0 +1,335 @@
+<!--
+title: ソフトウェアテストの全体像
+date: 2026-12-05
+tags: [testing, test-design]
+cover: world-map, test-tube, compass
+summary: テストを体系的に学び直すシリーズの入口。テストの目的と原則、テストレベルと種類、テストピラミッド、欠陥の分類、いつテストを終えるかを地図として整理し、シリーズの読む順番を示す。
+-->
+<p>テストは「動かして確かめる」だけの作業に見えますが、実際には、何を・どの順で・どこまで確かめるかを決める体系があります。この記事では、その体系の地図を 1 枚にまとめ、細かい技法を学ぶ前に全体の位置関係をつかみます。</p>
+
+<p>この記事は、ソフトウェアテストを体系的に学び直すシリーズ（全 7 本）の 1 本目です。最後の 7 本目では、AI にコードを書かせる開発で、なぜテストの重要性が上がっているのかを扱います。</p>
+
+<h2>シリーズの道筋</h2>
+
+<p>シリーズは「全体像 → 何をテストするかを決める技法 → テストの進め方 → 自動テスト → AI 駆動開発」の順に進みます。前半はテストケースを考える力、後半はそれを自動で回し続ける力の話です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 520" width="400" role="img" aria-label="シリーズ 7 本の流れ。全体像から、テスト設計技法 2 本、ホワイトボックス、探索的テスト、自動テストと TDD を経て、AI 駆動開発のテストへ進む" font-family="sans-serif">
+    <defs>
+      <marker id="stov-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="20" y="22" font-size="13" fill="#65717b">土台</text>
+    <rect x="20" y="30" width="360" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="57" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1. ソフトウェアテストの全体像</text>
+    <line x1="200" y1="74" x2="200" y2="96" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow)"/>
+
+    <text x="20" y="114" font-size="13" fill="#65717b">何をテストするか決める（テスト設計）</text>
+    <rect x="20" y="122" width="360" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="141" text-anchor="middle" font-size="14" fill="#1a1a1a">2. 同値分割・境界値分析・</text>
+    <text x="200" y="158" text-anchor="middle" font-size="14" fill="#1a1a1a">ドメイン分析</text>
+    <line x1="200" y1="166" x2="200" y2="180" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow)"/>
+    <rect x="20" y="184" width="360" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="203" text-anchor="middle" font-size="14" fill="#1a1a1a">3. デシジョンテーブル・ペアワイズ・</text>
+    <text x="200" y="220" text-anchor="middle" font-size="14" fill="#1a1a1a">状態遷移・ユースケース</text>
+    <line x1="200" y1="228" x2="200" y2="242" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow)"/>
+    <rect x="20" y="246" width="360" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="265" text-anchor="middle" font-size="14" fill="#1a1a1a">4. ホワイトボックステスト：</text>
+    <text x="200" y="282" text-anchor="middle" font-size="14" fill="#1a1a1a">制御フロー・データフローとカバレッジ</text>
+    <line x1="200" y1="290" x2="200" y2="312" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow)"/>
+
+    <text x="20" y="330" font-size="13" fill="#65717b">どう進めるか</text>
+    <rect x="20" y="338" width="360" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="365" text-anchor="middle" font-size="14" fill="#1a1a1a">5. スクリプトテストと探索的テスト</text>
+    <line x1="200" y1="382" x2="200" y2="404" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow)"/>
+
+    <text x="20" y="422" font-size="13" fill="#65717b">自動で回し続ける</text>
+    <rect x="20" y="430" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="453" text-anchor="middle" font-size="14" fill="#1a1a1a">6. 単体テストの書き方とテスト駆動開発</text>
+    <line x1="200" y1="466" x2="200" y2="476" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow)"/>
+    <rect x="20" y="480" width="360" height="36" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="503" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">7. AI 駆動開発とテスト</text>
+  </svg>
+  <figcaption>シリーズの読む順番。2〜5 は書籍『はじめて学ぶソフトウェアのテスト技法』の章立てを土台にしている。</figcaption>
+</figure>
+
+<p>2〜5 本目の土台にしたのは、テスト技法の入門書として定番の『はじめて学ぶソフトウェアのテスト技法』（リー・コープランド著、日経BP）です。この本は、テストのプロセス、ブラックボックステスト技法、ホワイトボックステスト技法、スクリプトテストと探索的テスト、欠陥の分類とテストの終わり方、という順に章が並んでいます。シリーズもこの流れに沿い、最後に自動テストと AI 駆動開発を足しました。</p>
+
+<h2>テストの目的は、品質についての情報を得ること</h2>
+
+<p>テストの直接の目的は欠陥（バグ）を見つけることです。ただ、それは手段でもあります。本当の目的は、<strong>「このソフトウェアをリリースしてよいか」を判断するための情報を得ること</strong>です。</p>
+
+<p>見つけた欠陥は直せば品質が上がりますし、テストして欠陥が見つからなかった範囲は「ここは確かめた」という根拠になります。どちらも、リスクを下げるための情報です。</p>
+
+<h3>テストの 7 原則</h3>
+
+<p>国際的なテスト資格 ISTQB のシラバスには、テストについて広く受け入れられている 7 つの原則がまとまっています。テストの限界と勘所が凝縮されているので、最初に押さえておきます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>原則（要旨）</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>欠陥があることは示せるが、ないことは示せない</td><td>テストで見つからなくても、欠陥がゼロだとは言えない</td></tr>
+      <tr><td>全数テストは不可能</td><td>入力の組み合わせは事実上無限。技法と優先度で絞り込む</td></tr>
+      <tr><td>早期テストで時間とコストを節約</td><td>欠陥は作り込んだ直後に見つけるほど直すのが安い</td></tr>
+      <tr><td>欠陥は偏在する</td><td>欠陥の多くは一部のモジュールに集まる</td></tr>
+      <tr><td>テストは摩耗する</td><td>同じテストを繰り返すだけでは、新しい欠陥は見つからなくなる</td></tr>
+      <tr><td>テストは状況次第</td><td>何をどこまでやるべきかは、対象とリスクで変わる</td></tr>
+      <tr><td>「欠陥ゼロ」の落とし穴</td><td>欠陥をなくしても、使う人の役に立たなければ意味がない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>原則の名前は、シラバスの版や訳によって少しずつ異なります（たとえば「テストは摩耗する」は、古い版では「殺虫剤のパラドックス」と呼ばれていました）。</p>
+
+<h2>テストのプロセス：計画から完了まで</h2>
+
+<p>テストは、思いついた操作を試すことではなく、計画して設計してから実行する活動です。ISTQB のシラバスでは、おおむね次の活動に分けて説明しています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="テストのプロセス。計画、分析、設計、実装、実行、完了の順に進み、全体をモニタリングとコントロールが見守る" font-family="sans-serif">
+    <defs>
+      <marker id="stov-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="30" y="10" width="270" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="45" y="34">計画：目的・範囲・終了基準</text>
+      <line x1="165" y1="48" x2="165" y2="60" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow2)"/>
+      <rect x="30" y="64" width="270" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="45" y="88">分析：何をテストするか</text>
+      <line x1="165" y1="102" x2="165" y2="114" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow2)"/>
+      <rect x="30" y="118" width="270" height="38" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="45" y="142">設計：どうテストするか</text>
+      <line x1="165" y1="156" x2="165" y2="168" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow2)"/>
+      <rect x="30" y="172" width="270" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="45" y="196">実装：手順・データ・環境</text>
+      <line x1="165" y1="210" x2="165" y2="222" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow2)"/>
+      <rect x="30" y="226" width="270" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="45" y="250">実行：結果の記録・欠陥の報告</text>
+      <line x1="165" y1="264" x2="165" y2="276" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow2)"/>
+      <rect x="30" y="280" width="270" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="45" y="304">完了：振り返り・資産の整理</text>
+    </g>
+    <rect x="320" y="10" width="60" height="308" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="350" y="120" text-anchor="middle" font-size="13" fill="#65717b">モ</text>
+    <text x="350" y="137" text-anchor="middle" font-size="13" fill="#65717b">ニ</text>
+    <text x="350" y="154" text-anchor="middle" font-size="13" fill="#65717b">タ</text>
+    <text x="350" y="171" text-anchor="middle" font-size="13" fill="#65717b">リ</text>
+    <text x="350" y="188" text-anchor="middle" font-size="13" fill="#65717b">ン</text>
+    <text x="350" y="205" text-anchor="middle" font-size="13" fill="#65717b">グ</text>
+  </svg>
+  <figcaption>テストのプロセス。実際には一方向ではなく、行き来しながら進む。右の枠は、全体を通して進み具合を見て計画を調整する活動。</figcaption>
+</figure>
+
+<p>このうちテストの質を最も左右するのが「分析」と「設計」です。何を確かめるべきかを洗い出し（テスト条件）、それを具体的な入力と期待結果（テストケース）に落とし込みます。シリーズの 2〜4 本目で扱うテスト設計技法は、この 2 つの活動の道具です。</p>
+
+<h3>テストケースは「入力」と「期待結果」の組</h3>
+
+<p>テストケースには、少なくとも前提条件、入力、期待結果が必要です。期待結果のないテストは、動かしても合否を判定できません。</p>
+
+<p>この「正しい結果は何か」を決める拠り所を、テストオラクルと呼びます。仕様書、既存システムの出力、人の判断などがオラクルになります。オラクルをどう用意するかは、AI 駆動開発でも大きな論点になります（7 本目で扱います）。</p>
+
+<h2>テストレベル：小さい単位から大きい単位へ</h2>
+
+<p>テストは、確かめる対象の大きさで段階に分けます。これをテストレベルと呼びます。開発の各工程と、それを確かめるテストレベルを対にした図が、よく知られた V 字モデルです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="V字モデル。左側を上から要件定義、基本設計、詳細設計、実装と下り、右側を単体テスト、結合テスト、システムテスト、受け入れテストと上る。同じ高さの工程とテストが対応する" font-family="sans-serif">
+    <g font-size="13" fill="#1a1a1a">
+      <rect x="10" y="20" width="130" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="75" y="43" text-anchor="middle">要件定義</text>
+      <rect x="30" y="86" width="130" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="95" y="109" text-anchor="middle">基本設計</text>
+      <rect x="50" y="152" width="130" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="115" y="175" text-anchor="middle">詳細設計</text>
+      <rect x="135" y="244" width="130" height="36" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="267" text-anchor="middle">実装</text>
+      <rect x="220" y="152" width="130" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="285" y="175" text-anchor="middle">単体テスト</text>
+      <rect x="240" y="86" width="130" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="305" y="109" text-anchor="middle">結合テスト</text>
+      <rect x="260" y="20" width="130" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="325" y="35" text-anchor="middle">システムテスト・</text>
+      <text x="325" y="50" text-anchor="middle">受け入れテスト</text>
+    </g>
+    <g stroke="#65717b" stroke-width="1.5" stroke-dasharray="5 4">
+      <line x1="140" y1="38" x2="260" y2="38"/>
+      <line x1="160" y1="104" x2="240" y2="104"/>
+      <line x1="180" y1="170" x2="220" y2="170"/>
+    </g>
+    <g stroke="#1a1a1a" stroke-width="1.5" fill="none">
+      <path d="M115 188 L180 244"/>
+      <path d="M220 244 L285 188"/>
+    </g>
+    <text x="390" y="230" text-anchor="end" font-size="13" fill="#65717b">点線：対応する</text><text x="390" y="248" text-anchor="end" font-size="13" fill="#65717b">工程とテスト</text>
+  </svg>
+  <figcaption>V 字モデル。左の工程で決めたことを、同じ高さの右のテストで確かめる。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>テストレベル</th><th>対象</th><th>主に見つかる欠陥</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>単体テスト（コンポーネントテスト）</td><td>関数・クラスなど 1 つの部品</td><td>計算ミス、条件分岐の誤り、境界の扱い</td></tr>
+      <tr><td>結合テスト（統合テスト）</td><td>部品どうし、外部システムとのつなぎ目</td><td>インターフェースの食い違い、データの受け渡しの誤り</td></tr>
+      <tr><td>システムテスト</td><td>システム全体</td><td>機能の抜け、性能やセキュリティの不足</td></tr>
+      <tr><td>受け入れテスト</td><td>使う人の業務・目的</td><td>「仕様どおりだが役に立たない」ずれ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>V 字モデルは工程を順番に進める開発を前提にした図ですが、テストレベルの考え方は、短い周期で開発を繰り返すアジャイル開発でもそのまま使えます。1 回の周期の中で、小さいレベルから大きいレベルまでのテストを回すだけです。</p>
+
+<h2>テストの種類：何を見るか、どう見るか</h2>
+
+<p>テストレベルが「どの大きさで」なら、テストの種類は「何を、どの立場で」確かめるかの分け方です。よく使う切り口は 3 つあります。</p>
+
+<h3>機能テストと非機能テスト</h3>
+
+<p>機能テストは「何をするか」、つまり仕様どおりの結果が出るかを確かめます。非機能テストは「どのくらいうまくやるか」、つまり性能、使いやすさ、セキュリティ、信頼性などを確かめます。非機能の欠陥は、利用者が増えてから表に出ることが多いので、意識して計画に入れる必要があります。</p>
+
+<h3>ブラックボックステストとホワイトボックステスト</h3>
+
+<p>中身を見ずに仕様から入力と期待結果を考えるのがブラックボックステスト、コードの構造を見て、通っていない分岐や経路を探すのがホワイトボックステストです。片方だけでは抜けが出るので、組み合わせて使います。</p>
+
+<figure>
+  <svg viewBox="0 0 400 250" width="400" role="img" aria-label="ブラックボックステストは仕様を見て入力と出力を確かめる。ホワイトボックステストはコードの中の分岐や経路を見る" font-family="sans-serif">
+    <defs>
+      <marker id="stov-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="20" y="24" font-size="14" font-weight="700" fill="#1a1a1a">ブラックボックステスト</text>
+    <text x="20" y="62" font-size="13" fill="#1a1a1a">入力</text>
+    <line x1="56" y1="57" x2="138" y2="57" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow3)"/>
+    <rect x="142" y="36" width="116" height="42" rx="8" fill="#1a1a1a" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="62" text-anchor="middle" font-size="13" fill="#ffffff">中は見ない</text>
+    <line x1="258" y1="57" x2="330" y2="57" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#stov-arrow3)"/>
+    <text x="336" y="62" font-size="13" fill="#1a1a1a">出力</text>
+    <text x="20" y="102" font-size="13" fill="#65717b">拠り所：仕様（何をすべきか）</text>
+
+    <text x="20" y="142" font-size="14" font-weight="700" fill="#1a1a1a">ホワイトボックステスト</text>
+    <rect x="142" y="154" width="116" height="66" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="200" cy="168" r="5" fill="#1a1a1a"/>
+    <line x1="200" y1="173" x2="174" y2="196" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="200" y1="173" x2="226" y2="196" stroke="#3ea8ff" stroke-width="2.5"/>
+    <circle cx="174" cy="200" r="5" fill="#1a1a1a"/>
+    <circle cx="226" cy="200" r="5" fill="#3ea8ff"/>
+    <text x="270" y="184" font-size="13" fill="#1a1a1a">どの分岐を</text>
+    <text x="270" y="202" font-size="13" fill="#1a1a1a">通ったか</text>
+    <text x="20" y="240" font-size="13" fill="#65717b">拠り所：コードの構造（どう作ったか）</text>
+  </svg>
+  <figcaption>ブラックボックステストは「すべきことをしているか」、ホワイトボックステストは「書いたコードを確かめきったか」を見る。</figcaption>
+</figure>
+
+<h3>静的テストと動的テスト</h3>
+
+<p>プログラムを動かして確かめるのが動的テスト、動かさずにレビューや静的解析（型チェック、lint など）で欠陥を見つけるのが静的テストです。仕様書の矛盾のように、動かす前にしか安く見つけられない欠陥もあります。</p>
+
+<h3>確認テストとリグレッションテスト</h3>
+
+<p>欠陥を直したあと、その欠陥が本当に直ったかを確かめるのが確認テストです。直したことで別の場所が壊れていないかを確かめるのがリグレッションテスト（回帰テスト）です。</p>
+
+<p>リグレッションテストは、変更のたびに同じことを繰り返すので、自動化の効果が最も大きいテストです。コードの変更が速く多くなるほど、自動化したリグレッションテストの価値は上がります。</p>
+
+<h2>テストピラミッド：自動テストの配分</h2>
+
+<p>自動テストをどのレベルにどれだけ書くかの目安として、テストピラミッドという考え方がよく使われます。Mike Cohn が広めた図で、Martin Fowler のサイトでも詳しく解説されています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="テストピラミッド。下から単体テストが最も多く、結合テスト、上の E2E テストが最も少ない。上ほど遅く高価で、下ほど速く安い" font-family="sans-serif">
+    <polygon points="200,20 250,100 150,100" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="88" text-anchor="middle" font-size="13" fill="#1a1a1a">E2E</text>
+    <polygon points="150,100 250,100 300,180 100,180" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="146" text-anchor="middle" font-size="14" fill="#1a1a1a">結合テスト</text>
+    <polygon points="100,180 300,180 350,260 50,260" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="226" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">単体テスト</text>
+    <text x="20" y="40" font-size="13" fill="#65717b">遅い・高価</text>
+    <text x="20" y="58" font-size="13" fill="#65717b">壊れやすい</text>
+    <text x="300" y="278" font-size="13" fill="#65717b">速い・安い</text>
+    <text x="20" y="280" font-size="13" fill="#65717b">数を多く</text>
+  </svg>
+  <figcaption>テストピラミッド。速くて安い単体テストを土台に厚く、遅くて壊れやすい E2E テストは要所だけにする。</figcaption>
+</figure>
+
+<p>形の意味は「上のテストほど遅く、準備が大変で、失敗したときに原因を特定しにくい」ということです。全部を画面操作の E2E テストで確かめようとすると、テストが遅く不安定になり、だれも回さなくなります。</p>
+
+<div class="note">
+  <p>ピラミッドは唯一の正解ではありません。結合テストを厚くする「テストトロフィー」など、対象に応じた別の形も提案されています。共通しているのは「速いフィードバックを多く、遅いフィードバックは要所に」という考え方です。</p>
+</div>
+
+<h2>欠陥の分類：見落としやすい場所の目録</h2>
+
+<p>過去に見つかった欠陥を種類ごとに分類したものを、欠陥の分類（defect taxonomy）と呼びます。「どんな欠陥が起きやすいか」の目録なので、テストの観点を洗い出すチェックリストとして使えます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>分類の例</th><th>具体的な欠陥</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>計算</td><td>丸め誤差、桁あふれ、ゼロ除算</td></tr>
+      <tr><td>境界</td><td>「以上」と「より大きい」の取り違え、ループ回数が 1 つずれる</td></tr>
+      <tr><td>データ</td><td>空文字・null・極端に長い文字列の扱い、文字コード</td></tr>
+      <tr><td>状態とタイミング</td><td>二重送信、同時更新、タイムアウト後の操作</td></tr>
+      <tr><td>エラー処理</td><td>例外の握りつぶし、エラー時に後始末をしない</td></tr>
+      <tr><td>インターフェース</td><td>単位の食い違い、引数の順番の取り違え</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>よく使われる分類の例として、Boris Beizer の分類や、Cem Kaner らの分類が知られています。自分のチームで見つかった欠陥を分類して貯めていくと、そのチーム専用の、もっと効く目録になります。この目録を使ったテストの進め方は 5 本目で扱います。</p>
+
+<h2>いつテストを終えるか</h2>
+
+<p>全数テストは不可能なので、テストは「全部終わったから終える」ものにはなりません。<strong>あらかじめ決めた終了基準を満たしたら終える</strong>のが基本です。</p>
+
+<p>終了基準には、次のようなものを組み合わせて使います。</p>
+
+<ul>
+  <li>計画したテストケースを実行し終えた</li>
+  <li>カバレッジ（どれだけのコードや仕様を確かめたか）が目標に達した</li>
+  <li>重大な欠陥が残っていない</li>
+  <li>新しく見つかる欠陥の数が減ってきた</li>
+  <li>残ったリスクを、関係者が受け入れられると判断した</li>
+</ul>
+
+<p>どの基準を重く見るかは、壊れたときの影響で決めます。これをリスクベースドテストと呼びます。お金や安全に関わる機能は厚く、影響の小さい機能は薄く、と配分を変えるのが現実的です。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>テストの目的は、欠陥を見つけることを通じて、リリースしてよいかを判断する情報を得ること</li>
+  <li>テストは欠陥がないことを証明できず、全数テストもできない。だから技法で絞り込み、終了基準を決める</li>
+  <li>テストは計画・分析・設計・実装・実行・完了のプロセスで進める。質を左右するのは分析と設計</li>
+  <li>テストレベル（単体〜受け入れ）と種類（機能・非機能、ブラックボックス・ホワイトボックス、静的・動的、確認・リグレッション）を組み合わせて全体を覆う</li>
+  <li>自動テストは速い単体テストを厚くし、遅い E2E テストは要所に絞る</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li>ソフトウェアテストの全体像（この記事）</li>
+  <li><a href="../test-design-equivalence-boundary/">テスト設計技法（1）同値分割・境界値分析・ドメイン分析</a></li>
+  <li><a href="../test-design-decision-table-state/">テスト設計技法（2）デシジョンテーブル・ペアワイズ・状態遷移・ユースケース</a></li>
+  <li><a href="../white-box-testing-coverage/">ホワイトボックステスト：制御フロー・データフローとカバレッジ</a></li>
+  <li><a href="../exploratory-testing/">スクリプトテストと探索的テスト</a></li>
+  <li><a href="../unit-testing-and-tdd/">自動テストの基本：単体テストの書き方とテスト駆動開発</a></li>
+  <li><a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://bookplus.nikkei.com/atcl/catalog/05/P82510/">はじめて学ぶソフトウェアのテスト技法（リー・コープランド著、宗雅彦訳、日経BP）</a></li>
+  <li><a href="https://note.com/educdrawer/n/n50e6776e5df5">ソフトウェアテストを学ぶためにおすすめの本/書籍7選（EducDrawer、note）</a></li>
+  <li><a href="https://jstqb.jp/syllabus.html">JSTQB シラバス（ISTQB テスト技術者資格のシラバス日本語版）</a></li>
+  <li><a href="https://martinfowler.com/articles/practical-test-pyramid.html">The Practical Test Pyramid（Ham Vocke、martinfowler.com）</a></li>
+</ul>

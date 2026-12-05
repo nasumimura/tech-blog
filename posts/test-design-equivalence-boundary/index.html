@@ -1,0 +1,213 @@
+<!--
+title: テスト設計技法（1）同値分割・境界値分析・ドメイン分析
+date: 2026-12-05
+tags: [testing, test-design]
+cover: straight-ruler, triangular-ruler
+summary: 入力値からテストケースを選ぶブラックボックス技法のうち、同値分割・境界値分析・ドメイン分析の 3 つを、例と図で整理したメモ。少ないケースで抜けを減らす考え方。
+-->
+<p>入力として取りうる値は、ほとんどの場合、全部を試せないほど多くあります。そこで「同じように扱われるはずの値はまとめて 1 つで代表させ、バグが潜みやすい端の値は必ず試す」という考え方でテストケースを選びます。この記事では、そのための基本の技法である同値分割・境界値分析と、複数の入力が絡むときのドメイン分析を整理します。</p>
+
+<p>この記事は、ソフトウェアテストを体系的に学び直すシリーズ（全 7 本）の 2 本目です。全体の道筋は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」にあります。</p>
+
+<h2>ブラックボックス技法とは</h2>
+
+<p>ブラックボックステストは、プログラムの中身を見ずに、仕様（入力に対して何が起きるべきか）だけを手がかりにテストケースを作る方法です。中身の書き方が変わってもテストケースは変わらないので、仕様の理解をそのまま形にできます。</p>
+
+<p>この記事の 3 つの技法は、どれも<strong>入力値の範囲をどう区切り、どこから値を選ぶか</strong>を決めるためのものです。条件の組み合わせや状態の変化を扱う技法は、次の記事「<a href="../test-design-decision-table-state/">テスト設計技法（2）</a>」で扱います。</p>
+
+<h2>同値分割：同じ扱いになる値をグループにまとめる</h2>
+
+<p>同値分割（同値クラステスト）は、入力の範囲を「プログラムが同じように扱うはずの値の集まり」に分け、各グループから代表値を 1 つずつ選ぶ技法です。このグループを同値クラス（同値パーティション）と呼びます。同じクラスの値なら、1 つで問題がなければ他も問題ないだろう、と考えて数を減らします。</p>
+
+<h3>例：会員登録フォームの年齢欄</h3>
+
+<p>仕様を「年齢は 18〜120 の整数のみ受け付ける。それ以外はエラー」とします。値の範囲は次のように分けられます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 230" width="400" role="img" aria-label="年齢の数直線を、17 以下の無効、18 から 120 の有効、121 以上の無効の 3 つの同値クラスに分けた図" font-family="sans-serif">
+    <line x1="20" y1="70" x2="380" y2="70" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="20" y="40" width="100" height="60" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="120" y="40" width="160" height="60" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="280" y="40" width="100" height="60" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="70" y="66" text-anchor="middle" font-size="14" fill="#1a1a1a">無効</text>
+    <text x="70" y="86" text-anchor="middle" font-size="13" fill="#65717b">〜17</text>
+    <text x="200" y="66" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">有効</text>
+    <text x="200" y="86" text-anchor="middle" font-size="13" fill="#65717b">18〜120</text>
+    <text x="330" y="66" text-anchor="middle" font-size="14" fill="#1a1a1a">無効</text>
+    <text x="330" y="86" text-anchor="middle" font-size="13" fill="#65717b">121〜</text>
+    <text x="200" y="130" text-anchor="middle" font-size="13" fill="#1a1a1a">代表値の例： 5 ／ 40 ／ 200</text>
+    <rect x="20" y="150" width="360" height="66" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="176" text-anchor="middle" font-size="13" fill="#1a1a1a">数値以外にも無効クラスがある</text>
+    <text x="200" y="200" text-anchor="middle" font-size="13" fill="#65717b">空欄 ／ 「abc」 ／ 20.5 ／ -3</text>
+  </svg>
+  <figcaption>年齢欄の同値クラス。有効クラス 1 つと、範囲外・型違いの無効クラスがいくつかできる。</figcaption>
+</figure>
+
+<p>数値の範囲だけでなく、「数字でない」「小数」「空欄」も、それぞれ別の扱いを受けうるので別の無効クラスにします。仕様に書かれていない入力ほど、扱いが決まっていなくてバグになりやすいからです。</p>
+
+<h3>コツ：無効クラスは 1 ケースに 1 つずつ</h3>
+
+<p>有効クラスの代表値は、1 つのテストケースにまとめて入れてかまいません。一方、無効クラスは 1 ケースに 1 つだけ入れます。年齢と名前の両方を無効にしたケースでエラーが出ても、どちらのチェックが働いたのか分からず、片方のチェックが抜けていても気づけないからです。</p>
+
+<p>AI に任せるときは、同値クラスの洗い出しを人がやり、各クラスの代表値でテストコードを書く作業を AI に任せると、抜けを人が管理しやすくなります。</p>
+
+<h2>境界値分析：クラスの端を狙って試す</h2>
+
+<p>バグは同値クラスの真ん中より、クラスとクラスの境目に集まりやすいことが経験的に知られています。<code>&lt;</code> と <code>&lt;=</code> の書き間違いや、範囲の端の 1 ずれ（off-by-one）がその典型です。境界値分析は、この境目の値を重点的に試す技法です。</p>
+
+<h3>例：年齢欄の境界</h3>
+
+<figure>
+  <svg viewBox="0 0 400 200" width="400" role="img" aria-label="18 と 120 の境界の前後で 17、18、120、121 を選ぶ図" font-family="sans-serif">
+    <line x1="20" y1="60" x2="380" y2="60" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="120" y="40" width="160" height="40" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="65" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">有効 18〜120</text>
+    <circle cx="105" cy="60" r="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="130" cy="60" r="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="270" cy="60" r="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="295" cy="60" r="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="108" text-anchor="middle" font-size="13" fill="#1a1a1a">17</text>
+    <text x="134" y="108" text-anchor="middle" font-size="13" fill="#1a1a1a">18</text>
+    <text x="266" y="108" text-anchor="middle" font-size="13" fill="#1a1a1a">120</text>
+    <text x="302" y="108" text-anchor="middle" font-size="13" fill="#1a1a1a">121</text>
+    <text x="200" y="145" text-anchor="middle" font-size="13" fill="#1a1a1a">塗りの点 = 有効側の端（受け付ける）</text>
+    <text x="200" y="170" text-anchor="middle" font-size="13" fill="#65717b">白の点 = 無効側の端（エラーになる）</text>
+  </svg>
+  <figcaption>2 値の境界値分析。境界をはさむ 2 つの値を、両端それぞれで選ぶ。</figcaption>
+</figure>
+
+<p>選び方には 2 つの流儀があります。境界の両側の値だけを選ぶ「2 値」（17・18、120・121）と、境界の値とその前後を選ぶ「3 値」（17・18・19、119・120・121）です。ISTQB のシラバスでも両方が紹介されています。迷ったら 2 値から始め、重要な箇所だけ 3 値にするのが手軽です。</p>
+
+<h3>見落としやすい境界</h3>
+
+<p>境界は数値の範囲だけではありません。文字数の上限、配列の 0 件・1 件・上限件、日付の月末やうるう年、金額の桁あふれなども境界です。仕様書に数字が出てきたら、そこには必ず境界があると考えて探します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>対象</th><th>境界の例</th></tr></thead>
+    <tbody>
+      <tr><td>文字数（1〜20 文字）</td><td>0・1・20・21 文字</td></tr>
+      <tr><td>件数（最大 100 件）</td><td>0・1・100・101 件</td></tr>
+      <tr><td>日付</td><td>月末・月初、2 月 28 日と 29 日</td></tr>
+      <tr><td>送料無料（5,000 円以上）</td><td>4,999 円・5,000 円</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>AI にテストを書かせたあと、「境界の両側を試しているか」を見るだけで、抜けの多くを見つけられます。AI が書いたテストは代表値だけで終わっていることがあるからです。</p>
+
+<h2>ドメイン分析：複数の入力が絡む境界を試す</h2>
+
+<p>同値分割と境界値分析は、基本的に入力 1 つずつを見ます。ところが「年齢と、保護者の同意の有無」「縦と横の長さの合計」のように、複数の変数の関係で結果が決まる仕様もあります。ドメイン分析テストは、こうした複数の変数が作る領域（ドメイン）の境界を試す技法です。</p>
+
+<h3>on・off・in・out の 4 種類の点</h3>
+
+<p>ドメイン分析では、それぞれの境界条件について、次の点を選んで試します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>点</th><th>意味</th><th>条件「x ≤ 100」の例</th></tr></thead>
+    <tbody>
+      <tr><td>on ポイント</td><td>境界ちょうどの値</td><td>100</td></tr>
+      <tr><td>off ポイント</td><td>境界のすぐ隣で、on と判定が逆になる値</td><td>101</td></tr>
+      <tr><td>in ポイント</td><td>領域の内側の、境界でない値</td><td>50</td></tr>
+      <tr><td>out ポイント</td><td>領域の外側の、境界でない値</td><td>150</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>on と off はまさに境界値分析の 2 値なので、ドメイン分析は境界値分析を複数の変数に広げたものと見ることができます。ポイントは、1 つの変数の境界を調べるとき、<strong>ほかの変数は in ポイント（ふつうの値）に固定する</strong>ことです。そうすると、どの境界のせいで結果が変わったかがはっきりします。</p>
+
+<h3>例：送料無料の条件</h3>
+
+<p>仕様を「合計金額が 5,000 円以上、かつ重さが 10kg 以下なら送料無料」とします。2 つの境界条件それぞれについて on と off を選び、相手の変数はふつうの値にします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="横軸に金額、縦軸に重さをとり、送料無料の領域の境界上と境界外の点を示した図" font-family="sans-serif">
+    <line x1="60" y1="240" x2="380" y2="240" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="60" y1="240" x2="60" y2="20" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="370" y="262" text-anchor="end" font-size="13" fill="#65717b">金額（円）</text>
+    <text x="68" y="30" font-size="13" fill="#65717b">重さ（kg）</text>
+    <rect x="180" y="110" width="200" height="130" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="290" y="200" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">送料無料</text>
+    <text x="180" y="262" text-anchor="middle" font-size="13" fill="#1a1a1a">5,000</text>
+    <text x="54" y="115" text-anchor="end" font-size="13" fill="#1a1a1a">10</text>
+    <circle cx="180" cy="180" r="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="166" cy="180" r="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="280" cy="110" r="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="280" cy="96" r="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="120" y="160" text-anchor="middle" font-size="13" fill="#1a1a1a">4,999 円</text>
+    <text x="320" y="84" text-anchor="middle" font-size="13" fill="#1a1a1a">10.1kg</text>
+  </svg>
+  <figcaption>2 つの境界それぞれで、on（塗り）と off（白）を選ぶ。もう一方の変数は領域の内側のふつうの値にしておく。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>ケース</th><th>金額</th><th>重さ</th><th>期待結果</th></tr></thead>
+    <tbody>
+      <tr><td>金額の on</td><td>5,000</td><td>5kg</td><td>無料</td></tr>
+      <tr><td>金額の off</td><td>4,999</td><td>5kg</td><td>有料</td></tr>
+      <tr><td>重さの on</td><td>8,000</td><td>10kg</td><td>無料</td></tr>
+      <tr><td>重さの off</td><td>8,000</td><td>10.1kg</td><td>有料</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>重さの off ポイントを 10.1kg にしたのは、重さの最小単位を 0.1kg と仮定したからです。off ポイントは「境界のすぐ隣」なので、値の刻み（精度）が仕様で決まっていないと選べません。テスト設計の途中で仕様のあいまいさに気づけるのも、この技法の利点です。</p>
+
+<h2>3 つの技法の関係</h2>
+
+<p>3 つは別々の道具というより、同じ考え方を段階的に細かくしたものです。まず同値分割で範囲を区切り、境界値分析でその端を試し、変数どうしが絡むならドメイン分析で境界ごとに整理します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 260" width="400" role="img" aria-label="同値分割、境界値分析、ドメイン分析を順に積み上げた図" font-family="sans-serif">
+    <defs>
+      <marker id="tdeb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="40" y="10" width="320" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="34" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">同値分割</text>
+    <text x="200" y="54" text-anchor="middle" font-size="13" fill="#65717b">範囲を区切り、代表値を 1 つずつ</text>
+    <line x1="200" y1="66" x2="200" y2="96" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdeb-arrow)"/>
+    <rect x="40" y="100" width="320" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="124" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">境界値分析</text>
+    <text x="200" y="144" text-anchor="middle" font-size="13" fill="#65717b">区切りの両側の値を試す</text>
+    <line x1="200" y1="156" x2="200" y2="186" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tdeb-arrow)"/>
+    <rect x="40" y="190" width="320" height="56" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="214" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ドメイン分析</text>
+    <text x="200" y="234" text-anchor="middle" font-size="13" fill="#65717b">変数が絡むとき、境界ごとに on/off</text>
+  </svg>
+  <figcaption>同値分割 → 境界値分析 → ドメイン分析の順に、選ぶ値が細かくなる。</figcaption>
+</figure>
+
+<p>どの技法も、テストケースを選ぶ過程で「この値のときはどうなるのか」という問いが出てきます。その答えが仕様に書かれていなければ、それは仕様の抜けです。テスト設計は、仕様をレビューする作業でもあります。AI 駆動開発でこれらの技法がどう役立つかは「<a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>同値分割は、同じ扱いになる値をクラスにまとめ、代表値 1 つで試す。無効クラスは 1 ケースに 1 つずつ入れる</li>
+  <li>境界値分析は、バグが集まりやすいクラスの端を試す。2 値と 3 値の流儀があり、文字数・件数・日付にも境界がある</li>
+  <li>ドメイン分析は、複数の変数が絡む条件で、境界ごとに on・off（必要なら in・out）を選ぶ。ほかの変数はふつうの値に固定する</li>
+  <li>値を選ぶ過程で出てくる「このときはどうなる？」が、仕様の抜けを見つける手がかりになる</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../software-testing-overview/">ソフトウェアテストの全体像</a></li>
+  <li>テスト設計技法（1）同値分割・境界値分析・ドメイン分析（この記事）</li>
+  <li><a href="../test-design-decision-table-state/">テスト設計技法（2）デシジョンテーブル・ペアワイズ・状態遷移・ユースケース</a></li>
+  <li><a href="../white-box-testing-coverage/">ホワイトボックステスト：制御フロー・データフローとカバレッジ</a></li>
+  <li><a href="../exploratory-testing/">スクリプトテストと探索的テスト</a></li>
+  <li><a href="../unit-testing-and-tdd/">自動テストの基本：単体テストの書き方とテスト駆動開発</a></li>
+  <li><a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://bookplus.nikkei.com/atcl/catalog/05/P82510/">はじめて学ぶソフトウェアのテスト技法（リー・コープランド著、日経BP）</a></li>
+  <li><a href="https://jstqb.jp/syllabus.html">JSTQB：ISTQB テスト技術者資格制度のシラバス（日本語版）</a></li>
+</ul>
