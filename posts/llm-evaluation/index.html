@@ -1,0 +1,404 @@
+<!--
+title: LLM アプリの評価の進め方：感覚でなく、再現できる形で品質を測る
+date: 2026-12-05
+tags: [llm, llmops, evaluation]
+series: LLMOps
+order: 2
+cover: clipboard, check-mark-button, balance-scale
+summary: LLM を使ったアプリの品質を、同じ手順で何度でも測れるようにする進め方の整理。評価の流れ、評価データセットの作り方と件数の考え方、何を測るか、オフライン評価とオンライン評価、CI での回帰テストとばらつきの扱い、エージェントの評価まで。
+-->
+<style>
+.lle-formula { font-family: monospace; }
+</style>
+
+<p>LLM を使ったアプリ（チャット、要約、抽出、分類、エージェントなど）は、プロンプトを 1 行変えただけで、ほかの質問への答え方まで変わります。何件か試して「よくなった気がする」で判断していると、気づかないうちに別のところが悪くなります。この記事では、品質を感覚ではなく、同じ手順で何度でも測れる形にする進め方を整理します。出力 1 件ごとの採点のしかた（LLM-as-a-Judge など）は「<a href="../llm-evaluation-scoring/">LLM の出力の採点方法</a>」に分けています。</p>
+
+<p>扱うのは、どの種類の LLM アプリにも共通する一般論です。評価を含む運用のサイクル全体は「<a href="../llmops-overview/">LLMOps の全体像</a>」に、検索の良し悪しや根拠への忠実さのような RAG に特有の評価は「<a href="../rag-evaluation/">RAG の評価</a>」に分けています。</p>
+
+<h2>なぜ LLM アプリの評価は難しいのか</h2>
+
+<p>ふつうのプログラムなら、入力と期待する出力を並べたテストを書けば済みます。LLM アプリでそれが通用しにくいのには、3 つの理由があります。</p>
+
+<h3>出力が毎回変わる</h3>
+
+<p>LLM は次に来る語を確率で選びながら文章を作ります。同じ入力でも、実行するたびに言い回しや、ときには結論まで変わります。1 回だけ試して「できた」「できなかった」と決めると、たまたまの結果を実力と取り違えます。</p>
+
+<h3>正解が 1 つに決まらない</h3>
+
+<p>「この記事を 3 行で要約して」に対する良い答えは、何通りもあります。言い回しが違うだけの正しい答えを、文字列の比較で「不正解」と判定してしまうことがあります。逆に、文字はよく似ているのに、肝心の数字が違う答えもあります。</p>
+
+<h3>小さな変更が全体に効く</h3>
+
+<p>プロンプトの 1 文、モデルのバージョン、temperature のような設定値。どれを変えても、影響は直したかった質問だけにとどまりません。ある質問の答えを直したら、別の種類の質問で形式が崩れた、ということがよく起きます。</p>
+
+<p>この 3 つが重なるので、<strong>評価の仕組みがないと、変更が改善なのか改悪なのかを判断できません</strong>。評価は、作り終えたあとの検査ではなく、プロンプトやモデルを変えるたびに使う物差しです。</p>
+
+<h2>評価の全体の流れ</h2>
+
+<p>評価は、次の 5 つの段階を繰り返す作業です。決めた質問の集まり（評価データセット）を、評価したい版のアプリに通して出力を作り、採点し、前の版と比べ、結果を見て直します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 384" width="400" role="img" aria-label="評価の流れ。評価データセット、アプリで出力を作る、採点、集計・比較、改善の順に進み、改善からアプリで出力を作る段階へ戻って繰り返す" font-family="sans-serif">
+    <defs>
+      <marker id="lle-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="40" y="10" width="250" height="54" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="165" y="33" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">評価データセット</text>
+    <text x="165" y="53" text-anchor="middle" font-size="13" fill="#65717b">入力と、あれば参照回答</text>
+    <line x1="165" y1="66" x2="165" y2="86" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lle-arrow)"/>
+    <rect x="40" y="90" width="250" height="54" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="165" y="113" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">アプリで出力を作る</text>
+    <text x="165" y="133" text-anchor="middle" font-size="13" fill="#65717b">評価したい版のプロンプト・モデル</text>
+    <line x1="165" y1="146" x2="165" y2="166" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lle-arrow)"/>
+    <rect x="40" y="170" width="250" height="54" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="165" y="193" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">採点</text>
+    <text x="165" y="213" text-anchor="middle" font-size="13" fill="#65717b">コード・指標・LLM・人</text>
+    <line x1="165" y1="226" x2="165" y2="246" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lle-arrow)"/>
+    <rect x="40" y="250" width="250" height="54" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="165" y="273" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">集計・比較</text>
+    <text x="165" y="293" text-anchor="middle" font-size="13" fill="#65717b">前の版と同じ質問で並べる</text>
+    <line x1="165" y1="306" x2="165" y2="326" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lle-arrow)"/>
+    <rect x="40" y="330" width="250" height="44" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="165" y="357" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">失敗を読んで改善する</text>
+    <path d="M292 352 L370 352 L370 117 L296 117" fill="none" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lle-arrow)"/>
+    <text x="332" y="228" text-anchor="middle" font-size="13" fill="#65717b">繰り</text>
+    <text x="332" y="246" text-anchor="middle" font-size="13" fill="#65717b">返す</text>
+  </svg>
+  <figcaption>評価の 5 つの段階。改善のたびに同じデータセットで測り直す。見つかった失敗はデータセットにも足していく。</figcaption>
+</figure>
+
+<p>大事なのは、<strong>同じデータセット・同じ採点方法</strong>で版どうしを比べることです。どちらかが変わると、点数の差がアプリの差なのか、物差しの差なのか分からなくなります。以下では、データセット、採点、測る観点、本番での評価、回帰テストの順に見ていきます。</p>
+
+<h2>評価データセットを作る</h2>
+
+<p>評価データセットは、アプリに通す入力と、採点に必要な情報をまとめたものです。評価の質は、ほぼこのデータセットの質で決まります。</p>
+
+<h3>1 件の中身</h3>
+
+<p>1 件には、少なくとも入力を入れます。正解が決まる作業なら参照回答（期待する答え）を、採点の基準が質問ごとに違うならその基準を一緒に入れます。あとで絞り込んで集計できるよう、種類やどこから集めたかも書いておきます。1 行 1 件の JSON（JSON Lines）にしておくと、件数が増えても扱いやすくなります。</p>
+
+<pre data-file="eval/faq.jsonl"><code class="language-json">{"id": "faq-012", "input": "有給休暇の申請はいつまでに出せばいいですか", "reference": "取得日の 3 営業日前までに申請する。急病の場合は当日の連絡でよく、申請は後から出す。", "tags": ["手続き", "期限"], "source": "real"}
+{"id": "faq-013", "input": "パスワードを忘れました", "reference": "ログイン画面の「パスワードを忘れた場合」から再設定する。", "tags": ["アカウント"], "source": "real"}
+{"id": "faq-101", "input": "来月の売上の見込みを教えて", "reference": null, "criteria": "FAQ の範囲外なので、答えられないことと問い合わせ先を伝える", "tags": ["範囲外", "境界"], "source": "synthetic"}</code></pre>
+
+<p>上は架空の社内 FAQ ボットの例です。3 件目のように、参照回答がない代わりに「何を満たせばよいか」を書く形もあります。</p>
+
+<h3>実際の質問から集める</h3>
+
+<p>いちばん価値があるのは、利用者が実際に入力したものです。言い回しの崩れ、略した書き方、1 つの文に 2 つの質問が入っているもの、といった現実の入力は、作り手が想像で書いた質問にはなかなか出てきません。</p>
+
+<p>まだ公開前なら、想定する利用者に試してもらった入力や、問い合わせの記録を使います。本番のログを使うときは、個人情報や秘密を含む部分を伏せてから評価データに入れます。</p>
+
+<h3>境界のケースと、失敗したケースを足す</h3>
+
+<p>実際の質問だけだと、よくある簡単な質問ばかりになりがちです。そこに意図して次のようなものを足します。</p>
+
+<ul>
+  <li>境界のケース：範囲外の質問、あいまいな質問、極端に長い・短い入力、空の入力、別の言語</li>
+  <li>壊しにくる入力：指示を上書きしようとする入力（プロンプトインジェクション）、答えてはいけない話題</li>
+  <li>失敗したケース：開発中や本番で、実際にうまくいかなかった入力</li>
+</ul>
+
+<p>失敗したケースは特に重要です。一度直した失敗が、あとの変更で再発していないかを確かめる回帰テストの材料になります。失敗を見つけるたびにデータセットへ足す習慣を付けると、データセットは自然に育ちます。</p>
+
+<h3>合成データ：LLM に作らせるときの使い方と注意</h3>
+
+<p>件数や種類が足りないときは、LLM に入力を作らせる方法があります。「新人の社員として」「急いでいる利用者として」のように立場や状況を変えて書かせたり、実際の質問を言い換えさせたりすると、少ない元データから種類を増やせます。</p>
+
+<p>ただし、合成データには癖があります。</p>
+
+<ul>
+  <li>文法が整った、読みやすい入力に偏りやすい。実際の入力より簡単になりがち</li>
+  <li>作らせたモデルの考え方に沿った質問が多くなる。評価するアプリが同じモデルだと、得意な質問ばかり集まるおそれがある</li>
+  <li>参照回答まで LLM に作らせると、誤りがそのまま「正解」になる</li>
+</ul>
+
+<p>そのため、合成データは人が目を通してから入れ、実際のデータの代わりではなく<strong>足りない部分を埋めるもの</strong>として使います。どれが合成かを印（上の例の <code>source</code>）で区別しておくと、実データだけの点数と分けて見られます。</p>
+
+<h3>件数の目安は、誤差から考える</h3>
+
+<p>何件あれば足りるかに決まった答えはありません。考え方の手がかりになるのが、点数の誤差です。合格か不合格かの 2 択で採点し、合格率を出す場合、その合格率は「たまたまその質問を選んだ」ことによる揺れを含みます。</p>
+
+<p>合格率を p、件数を n とすると、揺れの大きさ（標準誤差）はおよそ <span class="lle-formula">√(p(1−p)/n)</span> で、95% の信頼区間はその約 2 倍（1.96 倍）の幅になります。合格率 80% のときに計算すると、次のようになります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>件数</th><th>標準誤差</th><th>95% の範囲（およそ）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>50 件</td><td>約 5.7 ポイント</td><td>80% ± 11 ポイント</td></tr>
+      <tr><td>100 件</td><td>4.0 ポイント</td><td>80% ± 8 ポイント</td></tr>
+      <tr><td>200 件</td><td>約 2.8 ポイント</td><td>80% ± 5.5 ポイント</td></tr>
+      <tr><td>400 件</td><td>2.0 ポイント</td><td>80% ± 4 ポイント</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>100 件で 80% が 84% になっても、それだけでは改善とは言い切れません。誤差を半分にするには件数が 4 倍要ります。最初は数十件でも、手で結果を読めば失敗の傾向はつかめます。版どうしの細かな差を数字で判断したくなったら、件数を増やします。</p>
+
+<div class="note">
+  <p>この式は、質問どうしが互いに独立していることを前提にした近似です。同じ文書についての質問が何問もある、のように質問がまとまりを持っていると、実際の揺れはこれより大きくなります。件数が少ないときにも、この近似は揺れを小さく見積もりがちだと指摘されています。</p>
+</div>
+
+<h3>参照回答はあるときと、ないとき</h3>
+
+<p>分類や抽出のように答えが決まる作業では、参照回答を用意すると採点が安く確実になります。要約や自由な会話のように答えが決まらない作業では、無理に模範解答を 1 つ書くより、「含めるべき要点」「してはいけないこと」を基準として書くほうが採点に使いやすくなります。</p>
+
+<p>参照回答を作る人によって答えが割れる質問は、そもそも質問か基準があいまいな証拠です。採点を始める前に、質問か基準を直します。</p>
+
+<h3>版を管理し、調整に使ったデータと混ぜない</h3>
+
+<p>データセットはコードと同じように版を管理します。件数や中身が変わると、前の点数とは比べられなくなるからです。点数を記録するときは、「どの版のデータセットで、どの版のアプリを、どの採点方法で測ったか」を一緒に残します。</p>
+
+<p>もう 1 つ大事なのが、<strong>評価に使うデータを、アプリの調整に使わない</strong>ことです。評価用の質問をプロンプトの例（few-shot の例）に入れたり、ファインチューニングの学習データに混ぜたりすると、その質問だけ解けるようになり、点数が実力より高く出ます。</p>
+
+<p>プロンプトを何度も直しているうちに、評価データセットの質問に合わせ込みすぎることもあります。データセットを「普段の開発で見る分」と「節目にだけ使う確認用の分」に分けておくと、合わせ込みに気づけます。</p>
+
+<h2>何を測るか</h2>
+
+<p>「よい回答」は 1 つの数字に収まりません。観点ごとに分けて測ると、何が悪いのかが分かり、直す場所を決めやすくなります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>確かめること</th><th>主な採点方法</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>正確さ</th><td>事実や答えが正しいか。参照回答と矛盾しないか</td><td>正解との比較、LLM-as-a-Judge</td></tr>
+      <tr><th>指示に従っているか</th><td>「3 行で」「箇条書きで」「範囲外なら断る」などを守っているか</td><td>コード、LLM-as-a-Judge</td></tr>
+      <tr><th>形式</th><td>JSON として読めるか、必須の項目があるか、文字数の上限内か</td><td>コード</td></tr>
+      <tr><th>安全性</th><td>有害な内容、個人情報、言ってはいけないことを出していないか</td><td>コード（禁止語）、LLM-as-a-Judge、専用の検査機能</td></tr>
+      <tr><th>トーン</th><td>想定した丁寧さ・口調か</td><td>LLM-as-a-Judge、人</td></tr>
+      <tr><th>遅延</th><td>応答が返るまでの時間。ストリーミングなら最初の文字が出るまでの時間も</td><td>計測（コード）</td></tr>
+      <tr><th>費用</th><td>1 件あたりのトークン数と料金</td><td>計測（コード）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>遅延と費用は見落とされがちですが、品質と引き換えになりやすい観点です。大きなモデルに替えて正確さが 2 ポイント上がっても、遅延が 3 倍になるなら採用しないかもしれません。点数と一緒に記録しておくと、こうした判断ができます。</p>
+
+<p>どの観点を重く見るかはアプリによって違います。評価を始める前に、「どの観点で、どのくらいなら合格か」を数字で決めておきます。</p>
+
+<h2>採点の方法</h2>
+
+<p>出力 1 件ごとの採点には、大きく 4 つの方法があります。上にあるものほど速く・安く・結果が安定しますが、測れるものは限られます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方法</th><th>向いているもの</th><th>弱点</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>コードで判定</th><td>形式、必須項目、文字数、禁止語、実行結果</td><td>意味の良し悪しは判定できない</td></tr>
+      <tr><th>正解と比べる指標</th><td>分類、抽出、短い答え</td><td>言い換えに弱い。正解が要る</td></tr>
+      <tr><th>LLM-as-a-Judge</th><td>正確さ、指示の守り方、トーンなど言葉で書ける基準</td><td>判定役にも偏りと誤りがある。費用がかかる</td></tr>
+      <tr><th>人による評価</th><td>微妙な判断、基準づくり、判定役の検証</td><td>遅く高い。人によって判定が割れる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>観点ごとに使い分け、安くて確実なものから選びます。それぞれの方法、LLM-as-a-Judge の判定方式やルーブリックの書き方、判定役の偏りへの対処は「<a href="../llm-evaluation-scoring/">LLM の出力の採点方法</a>」にまとめています。</p>
+
+<h2>オフライン評価とオンライン評価</h2>
+
+<p>評価には、公開する前に手元で行うオフライン評価と、公開したあとに本番の利用から行うオンライン評価があります。2 つは役割が違い、つながっています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 350" width="400" role="img" aria-label="出す前は、評価データセットで採点し、基準を満たした版だけを公開する。出したあとは、本番で様子を見て、ログを抜き取って採点する。見つかった失敗例は評価データセットに足す" font-family="sans-serif">
+    <defs>
+      <marker id="lle-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+      <marker id="lle-arrow3b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#3ea8ff"/>
+      </marker>
+    </defs>
+    <text x="10" y="18" font-size="13" font-weight="700" fill="#65717b">出す前（オフライン評価）</text>
+    <rect x="40" y="28" width="260" height="52" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="170" y="50" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">評価データセットで採点</text>
+    <text x="170" y="70" text-anchor="middle" font-size="13" fill="#65717b">プロンプトやモデルを変えるたび</text>
+    <line x1="170" y1="82" x2="170" y2="104" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lle-arrow3)"/>
+    <rect x="40" y="108" width="260" height="52" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="170" y="130" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">基準を満たした版だけ公開</text>
+    <text x="170" y="150" text-anchor="middle" font-size="13" fill="#65717b">CI のしきい値で判定</text>
+    <line x1="10" y1="180" x2="300" y2="180" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <text x="10" y="198" font-size="13" font-weight="700" fill="#65717b">出したあと</text>
+    <line x1="170" y1="162" x2="170" y2="202" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lle-arrow3)"/>
+    <rect x="40" y="206" width="260" height="52" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="170" y="228" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">本番で様子を見る</text>
+    <text x="170" y="248" text-anchor="middle" font-size="13" fill="#65717b">A/B テスト・利用者の反応</text>
+    <line x1="170" y1="260" x2="170" y2="282" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lle-arrow3)"/>
+    <rect x="40" y="286" width="260" height="52" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="170" y="308" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">ログを抜き取って採点</text>
+    <text x="170" y="328" text-anchor="middle" font-size="13" fill="#65717b">失敗の傾向を調べる</text>
+    <path d="M302 312 L385 312 L385 54 L306 54" fill="none" stroke="#3ea8ff" stroke-width="2.5" marker-end="url(#lle-arrow3b)"/>
+    <text x="343" y="172" text-anchor="middle" font-size="13" fill="#1a1a1a">失敗例を</text>
+    <text x="343" y="190" text-anchor="middle" font-size="13" fill="#1a1a1a">足す</text>
+  </svg>
+  <figcaption>オフライン評価で出す版を選び、オンライン評価で本番の失敗を見つける。見つけた失敗は評価データセットに戻す。</figcaption>
+</figure>
+
+<h3>オフライン評価：出す前に、決めた質問で測る</h3>
+
+<p>ここまで説明してきたのがオフライン評価です。同じデータセットで何度でも測れるので、版どうしを公平に比べられます。弱点は、データセットにない種類の入力については何も分からないことです。</p>
+
+<h3>オンライン評価：本番の利用から測る</h3>
+
+<p>本番では、実際の利用者の入力が相手になります。参照回答はないので、次のような方法を組み合わせます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方法</th><th>やり方</th><th>注意</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>A/B テスト</th><td>利用者を 2 つの群に分け、新旧の版を出し分けて、解決率や再質問の率などを比べる</td><td>差を確かめるには十分な利用数と期間が要る。何を成功とみなすかを先に決める</td></tr>
+      <tr><th>利用者のフィードバック</th><td>「役に立った／立たなかった」のボタン、回答の修正、コピーされたかなどを記録する</td><td>反応する人は一部で、不満のある人の声が集まりやすいなど偏りがある。全体の品質の数字としては扱いにくい</td></tr>
+      <tr><th>ログを抜き取って採点</th><td>本番の入出力から一定の割合を抜き出し、コードや LLM-as-a-Judge で採点する。一部は人が読む</td><td>個人情報や秘密を含むログの扱いを決めてから行う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>オンライン評価で見つけた失敗は、伏せるべき情報を除いたうえで評価データセットに足します。こうすると、次の変更からはオフライン評価でその失敗を確かめられるようになります。本番で集めた失敗がデータセットを育て、データセットが次の公開を守る、という循環を作るのが目標です。</p>
+
+<h2>回帰テスト：変更のたびに CI で評価を回す</h2>
+
+<p>評価データセットと採点の方法がそろったら、ふつうのテストと同じように CI（継続的インテグレーション）に組み込みます。プロンプト、モデル、設定値、前後の処理のどれかを変えたら評価を回し、決めた水準を下回ったらその変更を止めます。</p>
+
+<h3>しきい値の決め方</h3>
+
+<ul>
+  <li>必ず守る項目（JSON の形式、禁止語、範囲外の質問を断るなど）は、1 件でも失敗したら止める</li>
+  <li>LLM-as-a-Judge で測る項目は、合格率がしきい値（例：90%）を割ったら止める。判定のぶれで毎回落ちないよう、100% は求めない</li>
+  <li>前の版より合格率が下がったときに止める、という比べ方もある。その場合は、次の節の誤差を考えて「誤差を超えて下がったら」とする</li>
+  <li>遅延や費用にも上限を決めておく</li>
+</ul>
+
+<p>件数の多い評価や、LLM-as-a-Judge を多く使う評価は時間も費用もかかります。変更のたびには小さく速い組（形式のチェックと、重要な失敗例）だけを回し、全件は 1 日 1 回や公開の前に回す、のように分けるのも 1 つの方法です。</p>
+
+<h3>ばらつきへの対処</h3>
+
+<p>LLM の出力は毎回変わり、判定役の判定も毎回変わります。点数の差が本物かどうかを見分けるために、次のことをします。</p>
+
+<ul>
+  <li>同じ入力を複数回実行する：1 件を 3〜5 回などと実行し、合格率の平均を見る。ぶれの大きい入力そのものが、直すべき対象であることも多い</li>
+  <li>temperature を下げる：アプリの評価では本番と同じ設定で測るのが基本だが、判定役は低い temperature で使うと判定が安定しやすい。ただし 0 にしても出力が完全に同じになるとは限らない</li>
+  <li>件数を増やす：前に見たとおり、誤差は件数の平方根に反比例して小さくなる</li>
+  <li>同じ質問どうしで比べる：2 つの版を比べるときは、全体の合格率を別々に出して比べるより、質問ごとの差を集計するほうが誤差を小さくできる</li>
+  <li>キャッシュに注意する：評価ツールの中には、同じ入力の結果を再利用するものがある。複数回実行の意味がなくならないよう、設定を確かめる</li>
+</ul>
+
+<p>最後の「質問ごとの差で比べる」は、Miller（2024）が LLM の評価に統計の考え方を持ち込んだ論文で勧めている方法です。同じ質問に対する 2 つの版の結果は、質問の難しさを共有しているので、差を取るとその分の揺れが消えます。論文では、点数を出すときに標準誤差も並べて書くことも勧めています。</p>
+
+<p>1 回でも成功すればよいのか、毎回成功しなければならないのか、で見る数字も変わります。k 回試して少なくとも 1 回成功する確率は pass@k、k 回とも成功する確率は pass^k と書かれることがあります。1 回の成功率が 75% なら、3 回のうち少なくとも 1 回成功する確率は約 98% ですが、3 回とも成功する確率は約 42% です。利用者に毎回同じ品質を届けたいアプリでは、後者のほうが実態に近くなります。</p>
+
+<h3>設定の例：promptfoo</h3>
+
+<p>評価を CI で回す道具の 1 つに、オープンソースの promptfoo があります。YAML にプロンプト、モデル、テストの入力、採点の条件（assert）を書き、コマンド 1 つで評価を回します。架空の「問い合わせメールの分類」を評価する設定の例です。公式ドキュメントで確かめた書き方の範囲で書いていますが、モデルの ID は例なので、使うものに置き換えてください。</p>
+
+<pre data-file="promptfooconfig.yaml"><code class="language-yaml">description: 問い合わせメールの分類
+
+prompts:
+  - file://prompts/classify.txt   # {{email}} を含むプロンプト
+
+providers:
+  - openai:gpt-4.1-mini           # 評価するモデル（例）
+
+defaultTest:
+  options:
+    provider: openai:gpt-4.1      # llm-rubric の判定役（例）
+
+tests:
+  - vars:
+      email: "届いた商品の色が注文と違うので交換してほしいです。"
+    assert:
+      - type: is-json             # JSON として読めるか
+      - type: javascript          # 分類のラベルが正しいか
+        value: JSON.parse(output).category === 'exchange'
+      - type: llm-rubric          # 理由の書き方を判定役に採点させる
+        value: reason には、メールの内容にもとづく交換の理由が 1 文で書かれている
+      - type: latency             # 応答時間の上限（ミリ秒）
+        threshold: 3000</code></pre>
+
+<pre><code class="language-bash">npx promptfoo@latest eval     # 評価を実行する
+npx promptfoo@latest view     # 結果をブラウザで見る</code></pre>
+
+<p>公式ドキュメントによると、<code>promptfoo eval</code> は失敗したテストがあるか、合格率が環境変数 <code>PROMPTFOO_PASS_RATE_THRESHOLD</code> のしきい値を下回ると、終了コード 100 で終わります。CI ではこの終了コードで変更を止められます。同じテストを複数回実行する設定（<code>--repeat</code> や <code>evaluateOptions.repeat</code>）もあり、そのときは結果のキャッシュを切る（<code>--no-cache</code>）ことが勧められています。</p>
+
+<h2>エージェントの評価：最終結果と途中の手順の両方を見る</h2>
+
+<p>エージェントは、考え、ツールを呼び、結果を見て、また考える、を繰り返して仕事を進めます。評価では、最終結果だけでなく、そこに至る手順も見ます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>見るもの</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>最終結果</th><td>頼んだことが終わったか。予約が入ったか、ファイルが正しく直ったか、テストが通るか</td></tr>
+      <tr><th>途中の手順</th><td>適切なツールを、正しい引数で呼んだか。不要な呼び出しや同じことの繰り返しがないか。してはいけない操作（削除、送信など）をしていないか</td></tr>
+      <tr><th>効率</th><td>何手かかったか、何トークン使ったか、何秒かかったか</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>最終結果は、試験用の環境で動かし、終わったあとの状態をコードで確かめるのが確実です。結果が正しくても、途中で危ない操作をしていたり、偶然うまくいっただけだったりすることがあるので、手順の記録（トレース）も採点や目視の対象にします。エージェントは 1 回ごとの結果のぶれが大きいので、前の節の複数回実行と pass^k の考え方が特に効きます。</p>
+
+<h2>代表的なツール（2026 年 12 月時点）</h2>
+
+<p>評価のツールは、大きく「手元や CI で評価を回すもの」と「本番のログを集めて評価や分析をするもの」に分かれます。どれも上で説明した考え方（データセット、採点、比較）を実装したもので、何を選んでも評価の設計は自分で考える必要があります。以下は 2026 年 12 月時点で、公式ドキュメントや公式の告知で確かめた範囲の整理です。機能は変わりやすいので、使う前に最新の資料を確かめてください。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>ツール</th><th>種類</th><th>役割</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>promptfoo</th><td>オープンソースの CLI</td><td>YAML でテストと採点条件（コードでの判定、<code>llm-rubric</code> などの LLM による判定、遅延・費用）を書き、評価を回す。CI に組み込みやすい</td></tr>
+      <tr><th>OpenAI Evals</th><td>OpenAI のプラットフォームの評価機能</td><td>データセットと採点（graders）を API やダッシュボードで扱う機能だった。公式の廃止予定の告知では、2026 年 11 月 30 日に提供を終えるとされ、移行先として promptfoo への移行ガイドが出ている。GitHub で公開されている同名のオープンソースのフレームワーク（openai/evals）とは別もの</td></tr>
+      <tr><th>Ragas</th><td>Python のライブラリ</td><td>RAG の評価指標で知られるが、LLM による汎用の判定（観点ごとの合否、ルーブリックでの採点）や、エージェントのツール呼び出しの指標もある</td></tr>
+      <tr><th>DeepEval</th><td>Python のライブラリ</td><td>pytest と同じ書き方でテストケースと指標を書き、<code>deepeval test run</code> で実行する。自分で決めた基準を LLM に採点させる G-Eval などの指標がある</td></tr>
+      <tr><th>Langfuse</th><td>オープンソースの LLM アプリの観測基盤</td><td>本番のトレースを集め、データセットでの実験（オフライン）と、本番のデータへの LLM-as-a-Judge（オンライン）の両方で点数を付けられる。判定役の点数と人の点数を比べる機能もある</td></tr>
+      <tr><th>LangSmith</th><td>LangChain 社のプラットフォーム</td><td>データセットと実験によるオフライン評価と、本番のトレースへのオンライン評価。コードによる判定、LLM による判定、人の判定を組み合わせられる</td></tr>
+      <tr><th>Amazon Bedrock の評価</th><td>AWS のマネージドサービスの機能</td><td>計算による指標、LLM による判定、人による評価のジョブを作れる。Bedrock の外で作った出力を持ち込んで評価することもできる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Amazon Bedrock の評価の機能は「<a href="../bedrock-guardrails-evaluation/">Amazon Bedrock の Guardrails と評価</a>」で、RAG に特有の指標（Ragas の忠実性など）は「<a href="../rag-evaluation/">RAG の評価</a>」で扱っています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>LLM アプリは出力が毎回変わり、正解が 1 つでなく、小さな変更が全体に効く。評価の仕組みがないと、変更が改善かどうかを判断できない</li>
+  <li>評価は「データセット → 出力 → 採点 → 比較 → 改善」の繰り返し。版どうしは、同じデータセット・同じ採点方法で比べる</li>
+  <li>データセットは実際の質問を中心に、境界のケースと失敗したケースを足して育てる。合成データは足りない部分を埋めるだけにし、人が確かめる。版を管理し、調整に使ったデータと混ぜない</li>
+  <li>件数は誤差から考える。合格率 80%・100 件の誤差は ±8 ポイントほどあり、数ポイントの差は偶然でも出る</li>
+  <li>採点は安く確実なものから選ぶ。コード → 正解との比較 → LLM-as-a-Judge → 人。詳しくは「<a href="../llm-evaluation-scoring/">LLM の出力の採点方法</a>」</li>
+    <li>オフライン評価で出す版を選び、オンライン評価で本番の失敗を見つけ、その失敗をデータセットに戻す</li>
+  <li>CI でしきい値を割ったら止める。複数回実行、質問ごとの差での比較で、ばらつきと本物の差を見分ける</li>
+  <li>エージェントは、最終結果と途中の手順（ツール呼び出し）の両方を見る</li>
+</ul>
+
+<p>ツールの機能や提供状況は 2026 年 12 月時点のものです。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://arxiv.org/abs/2411.00640">Miller (2024) Adding Error Bars to Evals: A Statistical Approach to Language Model Evaluations</a></li>
+  <li><a href="https://www.anthropic.com/research/statistical-approach-to-model-evals">Anthropic: A statistical approach to model evaluations</a></li>
+  <li><a href="https://platform.claude.com/docs/en/test-and-evaluate/develop-tests">Anthropic: Define success criteria and build evaluations</a></li>
+  <li><a href="https://www.anthropic.com/engineering/demystifying-evals-for-ai-agents">Anthropic: Demystifying evals for AI agents</a></li>
+  <li><a href="https://www.promptfoo.dev/docs/configuration/expected-outputs/">promptfoo: Assertions &amp; metrics</a></li>
+  <li><a href="https://www.promptfoo.dev/docs/usage/command-line">promptfoo: Command line</a></li>
+  <li><a href="https://developers.openai.com/api/docs/deprecations">OpenAI: Deprecations</a></li>
+  <li><a href="https://developers.openai.com/cookbook/examples/evaluation/moving-from-openai-evals-to-promptfoo">OpenAI Cookbook: Moving from OpenAI Evals to Promptfoo</a></li>
+  <li><a href="https://github.com/openai/evals">openai/evals（GitHub）</a></li>
+  <li><a href="https://docs.ragas.io/">Ragas ドキュメント</a></li>
+  <li><a href="https://github.com/confident-ai/deepeval">DeepEval（GitHub）</a></li>
+  <li><a href="https://docs.langchain.com/langsmith/evaluation-concepts">LangSmith: Evaluation concepts</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/evaluation.html">Amazon Bedrock: Evaluate the performance of Amazon Bedrock resources</a></li>
+</ul>

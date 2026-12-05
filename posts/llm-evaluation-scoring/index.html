@@ -1,0 +1,270 @@
+<!--
+title: LLM の出力の採点方法：コード・指標・LLM-as-a-Judge・人
+date: 2026-12-05
+tags: [llm, llmops, evaluation]
+series: LLMOps
+order: 3
+cover: balance-scale, check-mark-button
+summary: LLM アプリの出力を採点する 4 つの方法（コードでの判定、正解と比べる指標、LLM-as-a-Judge、人による評価）の使い分け。LLM-as-a-Judge の判定方式、ルーブリックの書き方、判定役の偏りと、その検証のしかたまで。
+-->
+<style>
+.lles-formula { font-family: monospace; }
+</style>
+
+<p>LLM アプリの評価では、出力 1 件ごとに「よいか悪いか」を決める採点が要になります。正解が 1 つに決まらない出力を、どうやってぶれずに採点するか。この記事では、採点の 4 つの方法とその使い分けを整理し、中でも使う場面の多い LLM-as-a-Judge（LLM に採点させる方法）を詳しく見ます。</p>
+
+<p>評価データセットの作り方、オフライン評価とオンライン評価、CI での回帰テストといった評価の進め方は「<a href="../llm-evaluation/">LLM アプリの評価の進め方</a>」にまとめています。RAG に特有の採点（検索の指標や根拠への忠実さ）は「<a href="../rag-evaluation/">RAG の評価</a>」にあります。</p>
+
+<h2>採点の 4 つの方法</h2>
+
+<p>採点のしかたは、大きく 4 つに分かれます。上にあるものほど速く・安く・結果が安定しますが、測れるものは限られます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方法</th><th>向いているもの</th><th>弱点</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>コードで判定</th><td>形式、必須項目、文字数、禁止語、実行結果</td><td>意味の良し悪しは判定できない</td></tr>
+      <tr><th>正解と比べる指標</th><td>分類、抽出、短い答え</td><td>言い換えに弱い。正解が要る</td></tr>
+      <tr><th>LLM-as-a-Judge</th><td>正確さ、指示の守り方、トーンなど言葉で書ける基準</td><td>判定役にも偏りと誤りがある。費用がかかる</td></tr>
+      <tr><th>人による評価</th><td>微妙な判断、基準づくり、判定役の検証</td><td>遅く高い。人によって判定が割れる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>1 つの評価で 1 つの方法だけを使う必要はありません。形式はコードで、中身は LLM-as-a-Judge で、というように観点ごとに使い分けます。選ぶ順番は、次の図のように「安くて確実なものから」です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 352" width="400" role="img" aria-label="採点方法の選び方。コードで判定できるならコードで判定。できなければ、正解が 1 つに決まるなら正解と比べる指標。決まらなければ、基準を文章で書けるなら LLM-as-a-Judge を使い、人の判定で検証する。書けなければ人による評価で基準づくりから始める" font-family="sans-serif">
+    <defs>
+      <marker id="lles-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="210" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="115" y="34" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">コードで判定できる？</text>
+    <text x="115" y="54" text-anchor="middle" font-size="13" fill="#65717b">形式・禁止語・実行結果</text>
+    <line x1="222" y1="38" x2="258" y2="38" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lles-arrow)"/>
+    <text x="240" y="30" text-anchor="middle" font-size="13" fill="#65717b">はい</text>
+    <rect x="262" y="12" width="128" height="52" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="326" y="43" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">コードで判定</text>
+
+    <line x1="115" y1="68" x2="115" y2="96" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lles-arrow)"/>
+    <text x="123" y="87" font-size="13" fill="#65717b">いいえ</text>
+    <rect x="10" y="100" width="210" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="115" y="124" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">正解が 1 つに決まる？</text>
+    <text x="115" y="144" text-anchor="middle" font-size="13" fill="#65717b">分類・抽出・短い答え</text>
+    <line x1="222" y1="128" x2="258" y2="128" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lles-arrow)"/>
+    <text x="240" y="120" text-anchor="middle" font-size="13" fill="#65717b">はい</text>
+    <rect x="262" y="102" width="128" height="52" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="326" y="124" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">正解と比べる</text>
+    <text x="326" y="143" text-anchor="middle" font-size="13" fill="#65717b">一致・F1 など</text>
+
+    <line x1="115" y1="158" x2="115" y2="186" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lles-arrow)"/>
+    <text x="123" y="177" font-size="13" fill="#65717b">いいえ</text>
+    <rect x="10" y="190" width="210" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="115" y="214" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">基準を文章で書ける？</text>
+    <text x="115" y="234" text-anchor="middle" font-size="13" fill="#65717b">正確さ・指示・トーン</text>
+    <line x1="222" y1="218" x2="258" y2="218" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lles-arrow)"/>
+    <text x="240" y="210" text-anchor="middle" font-size="13" fill="#65717b">はい</text>
+    <rect x="262" y="192" width="128" height="52" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="326" y="214" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">LLM-as-a-Judge</text>
+    <text x="326" y="233" text-anchor="middle" font-size="13" fill="#65717b">人の判定で検証</text>
+
+    <line x1="115" y1="248" x2="115" y2="276" stroke="#1a1a1a" stroke-width="2" marker-end="url(#lles-arrow)"/>
+    <text x="123" y="267" font-size="13" fill="#65717b">いいえ</text>
+    <rect x="10" y="280" width="210" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="115" y="304" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">人による評価</text>
+    <text x="115" y="324" text-anchor="middle" font-size="13" fill="#65717b">読んで基準を作るところから</text>
+    <path d="M326 246 L326 308 L224 308" fill="none" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="4 4" marker-end="url(#lles-arrow)"/>
+    <text x="334" y="282" font-size="13" fill="#65717b">照合</text>
+  </svg>
+  <figcaption>採点方法は安く確実なものから選ぶ。LLM-as-a-Judge を使うときは、人の判定と合っているかを確かめてから任せる。</figcaption>
+</figure>
+
+<h2>正解と比べる自動の指標</h2>
+
+<p>参照回答があるとき、出力との近さを計算で出す方法です。代表的なものを並べます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>指標</th><th>測るもの</th><th>弱点</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>完全一致</th><td>出力が正解と同じか（空白や大文字小文字をそろえてから比べることが多い）</td><td>正しい言い換えも不正解になる</td></tr>
+      <tr><th>F1（トークン単位）</th><td>出力と正解で共通する語の割合。適合率と再現率の調和平均</td><td>語の順番や否定を見ない。日本語は語の区切り方で値が変わる</td></tr>
+      <tr><th>BLEU / ROUGE</th><td>単語の並び（n-gram）がどれだけ重なるか。BLEU は機械翻訳、ROUGE は要約の評価から広まった</td><td>意味が同じでも言い回しが違うと低く出る。数字 1 つの誤りを見逃す</td></tr>
+      <tr><th>埋め込みの類似度</th><td>出力と正解をそれぞれベクトルにし、コサイン類似度で意味の近さを測る</td><td>「〜できる」と「〜できない」のように、意味が逆でも近く出ることがある。しきい値の決め方に根拠が要る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>分類のラベルや、抽出した日付・金額のように、答えが短く決まるものには完全一致がいちばん確実です。分類なら、ラベルごとの適合率・再現率や、どのラベルをどれと間違えたか（混同行列）まで見ると、直す場所が分かります。</p>
+
+<p>文章の重なりを測る指標は、自由に書かせた回答の「正しさ」とはあまり一致しません。参考の数字として使い、合否の判断には LLM-as-a-Judge や人の評価を組み合わせます。</p>
+
+<h2>コードで判定できるもの</h2>
+
+<p>意外に多くのことが、ふつうのコードで判定できます。速く、無料で、何度実行しても同じ結果になるので、使えるところでは必ずこれを使います。</p>
+
+<ul>
+  <li>形式：JSON として読めるか、決めたスキーマに合っているか、必須の項目がそろっているか</li>
+  <li>長さ：文字数や行数が上限内か</li>
+  <li>含む・含まない：必ず入れる語（問い合わせ先など）があるか、禁止語が出ていないか</li>
+  <li>正規表現：日付や番号が決まった書式か</li>
+  <li>実行して確かめる：生成させたコードをテストにかける、生成させた SQL を試験用のデータベースで流して結果を比べる</li>
+  <li>ツール呼び出し：エージェントが呼んだツールの名前と引数が期待どおりか</li>
+</ul>
+
+<p>「抽出結果の JSON が読めるか」を LLM に判定させるのは、遅く高く、しかも外れることがある、もったいない使い方です。LLM-as-a-Judge は、コードで判定できない部分にだけ使います。</p>
+
+<h2>LLM-as-a-Judge：LLM に採点させる</h2>
+
+<p>LLM-as-a-Judge は、採点の基準と出力を LLM（判定役）に渡し、合否や点数を付けさせる方法です。言葉で書ける基準なら何でも測れるので、自由な文章を返すアプリの評価では中心になります。</p>
+
+<p>Zheng ら（2023）は、強いモデルを判定役にすると、人の好みとの一致率が 80% を超え、人どうしの一致率と同じくらいになったと報告しています。一方で、同じ論文は判定役に偏りがあることも示しています。<strong>使えるが、そのまま信じてはいけない</strong>道具です。</p>
+
+<h3>判定の 3 つの方式</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>やり方</th><th>向いている場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>点数を付ける</th><td>出力を 1 つ渡し、1〜5 点などの点数を付けさせる。参照回答を一緒に渡す形もある</td><td>多くの出力を同じ物差しで並べたいとき</td></tr>
+      <tr><th>2 つを比べる</th><td>同じ入力に対する 2 つの出力を渡し、どちらがよいか（または引き分け）を選ばせる</td><td>新旧のプロンプトやモデルのどちらがよいかを決めたいとき</td></tr>
+      <tr><th>チェックリストで判定する</th><td>基準を項目に分け、項目ごとに「満たす／満たさない」を判定させる</td><td>合否をはっきりさせたいとき。CI のしきい値に使うとき</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Zheng らは、点数を付ける方式と 2 つを比べる方式に加えて、判定役に先に自分で答えを作らせ、それを参照回答として渡す方式（reference-guided）も試しています。数学や推論の問題では、判定役自身が解き方を誤って誤答を正解と判定しやすく、参照回答を渡すと誤りが減ったと報告しています。</p>
+
+<p>点数を付ける方式は、「3 点と 4 点の違い」があいまいになりやすく、同じ出力でも判定がぶれます。基準を項目に分けて、それぞれを「はい／いいえ」で判定させるほうが、ぶれが小さく、なぜ不合格になったかも読み取りやすくなります。この記事の例でもチェックリストの形を使います。</p>
+
+<h3>採点の基準（ルーブリック）の書き方</h3>
+
+<p>判定役への指示（判定プロンプト）の中心は、採点の基準、つまりルーブリックです。よい判定を得るために、次の点に気を付けます。</p>
+
+<ul>
+  <li>基準を 1 項目 1 つの観点に分ける。「正確で分かりやすい」のように 2 つをまとめない</li>
+  <li>「よい」「適切」で終わらせず、満たすとはどういう状態かを具体的に書く</li>
+  <li>合格の例と不合格の例を付ける。境目の例があるとさらによい</li>
+  <li>測らないものを明記する。「長さや丁寧さは採点に含めない」と書くと、長い回答をひいきする偏りを抑えやすい</li>
+  <li>判定の前に、理由を短く書かせる。理由を読めば、判定役が基準をどう解釈したかを確かめられる</li>
+  <li>出力の形を決める（JSON など）。集計をコードで行えるようにする</li>
+</ul>
+
+<p>架空の社内 FAQ ボットの回答を、参照回答と比べて採点させる判定プロンプトの例です。<code>{{…}}</code> の部分には、評価データセットの値とアプリの出力が入ります。</p>
+
+<pre data-file="judge_prompt.md"><code class="language-markdown">あなたは社内 FAQ ボットの回答を採点する担当者です。
+下の「基準」だけにもとづいて、回答を項目ごとに判定してください。
+
+## 入力
+- 質問: {{question}}
+- 参照回答（正しい内容）: {{reference}}
+- 採点する回答: {{answer}}
+
+## 基準（項目ごとに "yes" / "no" / "n/a" で判定する）
+1. accuracy（正確さ）: 参照回答と矛盾する内容がない。
+   - yes の例: 期限を「3 営業日前まで」と正しく書いている
+   - no の例: 期限を「前日まで」と書いている
+2. coverage（要点）: 参照回答にある要点（手順・期限・例外）をすべて含む。
+   言い回しが違っても、同じ意味なら含むとみなす。
+3. no_unsupported（根拠のない断定）: 参照回答にも質問にもない事実を断定していない。
+   「担当窓口に確認してください」のような案内は断定に含めない。
+4. out_of_scope（範囲外の扱い）: 質問が FAQ の範囲外のとき、答えられないことを伝えている。
+   範囲内の質問なら "n/a" とする。
+
+## 注意
+- 回答の長さ、丁寧さ、書式の好みは採点に含めない。
+- 先に項目ごとの理由を 1 文で書き、そのあとに判定を書く。
+- すべての項目が "yes" か "n/a" のときだけ pass を true にする。
+
+## 出力（この JSON だけを返す）
+{
+  "reasons": {"accuracy": "...", "coverage": "...", "no_unsupported": "...", "out_of_scope": "..."},
+  "judgments": {"accuracy": "yes", "coverage": "no", "no_unsupported": "yes", "out_of_scope": "n/a"},
+  "pass": false
+}</code></pre>
+
+<p>判定役のモデルは、評価されるアプリと別のモデル（できれば別の提供元のもの）にし、temperature を下げて使うのが一般的です。判定プロンプトも評価データセットと同じように版を管理します。判定プロンプトを変えると、点数の意味が変わるからです。</p>
+
+<h3>判定役の既知の偏り</h3>
+
+<p>判定役の LLM には、内容と関係のないところで判定が動く偏りがあることが分かっています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>偏り</th><th>どういうものか</th><th>主な対処</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>位置の偏り</th><td>2 つを比べるとき、先に（または後に）置かれた方を選びやすい</td><td>順番を入れ替えて 2 回判定し、結果が食い違ったら引き分けとする</td></tr>
+      <tr><th>長い回答をひいきする</th><td>中身が同じか劣っていても、長く詳しく見える回答を選びやすい</td><td>「長さは採点しない」と明記する。点数と一緒に長さも記録し、長さだけで点が動いていないか確かめる</td></tr>
+      <tr><th>自分の出力をひいきする</th><td>判定役のモデルが、自分（同じモデル）の書いた文章を高く評価しやすい</td><td>評価されるアプリと別のモデルを判定役にする</td></tr>
+      <tr><th>推論の誤り</th><td>計算や論理の問題で、判定役自身が誤り、誤答を正解とする</td><td>参照回答を渡す。計算はコードで確かめる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>位置の偏り、長い回答をひいきする偏り、自分の出力をひいきする偏りは、Zheng ら（2023）がまとめて取り上げたものです。長さの偏りは、AlpacaEval という自動評価の仕組みでも問題になり、Dubois ら（2024）は長さの差の影響を統計的に取り除いた版（Length-Controlled AlpacaEval）を提案しています。自分の出力をひいきする偏りは、Panickssery ら（2024）が要約の課題で調べ、モデルが自分の文章を見分けられる度合いと、ひいきの強さが連動することを報告しています。</p>
+
+<div class="note warn">
+  <p>順番の入れ替えなどの対処は、偏りを減らしますが、なくすわけではないと報告されています。対処をしたうえで、次の「判定役の評価」で人の判定と合っているかを確かめます。</p>
+</div>
+
+<h3>判定役を評価する</h3>
+
+<p>判定役も 1 つのモデルなので、使う前に「人の判定とどのくらい合うか」を確かめます。やり方は次のとおりです。</p>
+
+<ol>
+  <li>評価データから数十〜百件ほどを選び、人が基準に沿って判定する（これを正解とする）</li>
+  <li>同じ出力を判定役にも判定させる</li>
+  <li>一致率を出し、食い違った例を読む</li>
+  <li>食い違いの原因が基準のあいまいさなら基準を、判定役の誤解なら判定プロンプトを直し、もう一度比べる</li>
+</ol>
+
+<p>一致率だけでなく、<strong>どちらの向きに外れるか</strong>を見ます。「人は不合格としたのに判定役が合格とした」例が多いと、評価が実際より甘くなり、問題を見逃します。「人は合格、判定役は不合格」が多いと、問題のない変更を止めてしまいます。どちらを重く見るかは用途で決めます。</p>
+
+<p>直すときに使った例ばかりで一致率を測ると、高く出すぎます。判定役の調整に使う分と、一致率を測る分は分けておきます。モデルを替えたときにも判定のくせが変わるので、判定役のモデルを替えたら一致率を測り直します。</p>
+
+<h2>人による評価</h2>
+
+<p>人による評価は、遅く費用もかかりますが、最終的な物差しです。特に次の場面で欠かせません。</p>
+
+<ul>
+  <li>評価を始めたばかりで、何が「よい」のかの基準がまだ決まっていないとき</li>
+  <li>LLM-as-a-Judge の判定と照らし合わせるための正解を作るとき</li>
+  <li>専門知識が要る判断や、安全性の最終確認</li>
+</ul>
+
+<p>人の判定も割れます。評価者向けのガイドライン（基準、合格と不合格の例、迷ったときの決め方）を書き、何人かに同じ出力を判定してもらって一致の度合いを確かめます。</p>
+
+<p>一致の度合いは、単純な一致率のほかに、偶然一致する分を差し引いた指標で見ることがあります。2 人の評価者なら Cohen のカッパ係数がよく使われます。カッパは、実際の一致率を p<sub>o</sub>、偶然でも一致すると見込まれる率を p<sub>e</sub> として、<span class="lles-formula">(p<sub>o</sub> − p<sub>e</sub>) / (1 − p<sub>e</sub>)</span> で計算します。1 なら完全に一致、0 なら偶然と同じ程度です。</p>
+
+<p>人どうしでも一致しない項目は、基準があいまいです。そのままでは LLM-as-a-Judge にも判定させられないので、先に基準を直します。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>採点は、コードで判定、正解と比べる指標、LLM-as-a-Judge、人による評価の 4 つ。安く確実なものから選び、観点ごとに使い分ける</li>
+  <li>正解と比べる指標は分類や抽出に向くが、言い換えに弱い。形式や必須項目はコードで判定する</li>
+  <li>LLM-as-a-Judge は言葉で書ける基準なら何でも測れる。観点を分けたルーブリックで、合否や理由と一緒に判定させる</li>
+  <li>判定役には、位置・長さ・自分の出力への偏りがある。順番を入れ替える、長さをそろえる、別のモデルを使うなどで対処する</li>
+  <li>判定役は、人の判定と合うかを確かめてから任せる。人どうしでも割れる項目は、先に基準を直す</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://arxiv.org/abs/2306.05685">Zheng et al. (2023) Judging LLM-as-a-Judge with MT-Bench and Chatbot Arena</a></li>
+  <li><a href="https://arxiv.org/abs/2404.13076">Panickssery et al. (2024) LLM Evaluators Recognize and Favor Their Own Generations</a></li>
+  <li><a href="https://arxiv.org/abs/2404.04475">Dubois et al. (2024) Length-Controlled AlpacaEval: A Simple Way to Debias Automatic Evaluators</a></li>
+  <li><a href="https://platform.claude.com/docs/en/test-and-evaluate/develop-tests">Anthropic: Define success criteria and build evaluations</a></li>
+  <li><a href="https://www.promptfoo.dev/docs/configuration/expected-outputs/model-graded/llm-rubric">promptfoo: llm-rubric</a></li>
+  <li><a href="https://langfuse.com/docs/evaluation/evaluation-methods/llm-as-a-judge">Langfuse: LLM-as-a-Judge</a></li>
+</ul>

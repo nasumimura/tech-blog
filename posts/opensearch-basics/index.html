@@ -1,0 +1,175 @@
+<!--
+title: OpenSearch 入門：RAG の検索の置き場所として使う
+date: 2026-12-05
+tags: [opensearch, vector-search, rag]
+series: RAG
+order: 6
+cover: magnifying-glass-tilted-right, toolbox
+summary: OpenSearch の成り立ちと基本の用語、本文とベクトルを同じインデックスに入れるマッピング、キーワード・ベクトル・ハイブリッドの 3 つの検索クエリ、HNSW の調整値の指定場所を整理する。
+-->
+<p>OpenSearch は、キーワード検索とベクトル検索を 1 つのエンジンで持てる検索エンジンで、RAG の検索の置き場所としてよく使われます。この記事では、成り立ちと基本の用語を押さえてから、インデックスの作り方と 3 種類の検索クエリを見ます。</p>
+
+<p>置き場所のほかの選択肢との比べ方は「<a href="../vector-store-choices/">RAG の検索の置き場所の選び方</a>」に、検索方式そのものの説明は「<a href="../keyword-hybrid-search/">キーワード検索とハイブリッド検索</a>」と「<a href="../embedding-vector-search/">埋め込みとベクトル検索の仕組み</a>」にまとめています。</p>
+
+<h2>OpenSearch とは</h2>
+
+<p>OpenSearch は、オープンソースの検索・分析エンジンです。2021 年に Elasticsearch のライセンスが変わったとき、AWS が Elasticsearch 7.10 から分岐して作りました。ライセンスは Apache License 2.0 で、2024 年からは Linux Foundation の OpenSearch Software Foundation が開発を主導しています。</p>
+
+<p>内部の検索ライブラリは Elasticsearch と同じ Apache Lucene で、問い合わせの書き方（Query DSL）もよく似ています。AWS のマネージドサービスとして Amazon OpenSearch Service と、サーバーの台数を意識しない Amazon OpenSearch Serverless があります。</p>
+
+<p>RAG の置き場所として選ばれやすい理由は、キーワード検索とベクトル検索を 1 つのエンジンで持てることです。同じドキュメントに本文とベクトルを入れ、同じ絞り込み条件をどちらの検索にも使えます。</p>
+
+<h2>基本の用語</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>用語</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>インデックス</th><td>文書を入れる単位。RDB の表に当たる</td></tr>
+      <tr><th>エイリアス</th><td>インデックスの別名。指す先を切り替えられるので、新しいインデックスを作ってから向きを変える入れ替えに使う</td></tr>
+      <tr><th>ドキュメント</th><td>1 件のデータ。JSON で表す。RAG では 1 チャンクを 1 ドキュメントにすることが多い</td></tr>
+      <tr><th>マッピング</th><td>ドキュメントの欄と型の定義。RDB のスキーマに当たる</td></tr>
+      <tr><th>アナライザー</th><td>text 型の欄を単語に分ける規則。日本語の形態素解析には kuromoji が使える</td></tr>
+      <tr><th>シャード・レプリカ</th><td>インデックスを分割して複数のサーバーに置く単位と、その複製</td></tr>
+      <tr><th>Query DSL</th><td>検索の条件を JSON で書く書き方</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>インデックスを作る</h2>
+
+<p>本文を入れる text 型の欄と、ベクトルを入れる <code>knn_vector</code> 型の欄を、同じインデックスに定義します。ベクトル検索を使うには、設定で <code>index.knn</code> を有効にします。</p>
+
+<pre data-file="PUT /docs"><code class="language-json">{
+  "settings": { "index.knn": true },
+  "mappings": {
+    "properties": {
+      "content": { "type": "text", "analyzer": "kuromoji" },
+      "content_vector": {
+        "type": "knn_vector",
+        "dimension": 1536,
+        "method": { "name": "hnsw", "engine": "lucene", "space_type": "cosinesimil" }
+      },
+      "category": { "type": "keyword" }
+    }
+  }
+}</code></pre>
+
+<ul>
+  <li><code>content</code>：キーワード検索の対象です。<code>kuromoji</code> アナライザーは日本語用のプラグインで提供されます。</li>
+  <li><code>content_vector</code>：<code>dimension</code> は埋め込みモデルの次元数に合わせます。<code>method</code> で近傍探索の方式（HNSW など）、実装のエンジン（Lucene、Faiss）、近さの測り方を選びます。</li>
+  <li><code>category</code>：絞り込みに使う欄です。keyword 型は単語に分けず、値そのもので一致を見ます。</li>
+</ul>
+
+<h2>検索のクエリ</h2>
+
+<p>同じインデックスに対して、キーワード検索、ベクトル検索、その 2 つを合わせたハイブリッド検索の 3 種類のクエリを送れます。</p>
+
+<h3>キーワード検索のクエリ</h3>
+
+<p>Query DSL では、<code>bool</code> の中に条件を組み合わせます。<code>must</code> は必須で採点に使う条件、<code>should</code> は当たれば加点する条件、<code>filter</code> は絞り込むだけで採点しない条件です。</p>
+
+<pre data-file="GET /docs/_search"><code class="language-json">{
+  "size": 5,
+  "query": {
+    "bool": {
+      "must": [{ "match": { "content": "ポンプ 圧力 低い" } }],
+      "filter": [{ "term": { "category": "点検" } }]
+    }
+  }
+}</code></pre>
+
+<h3>ベクトル検索のクエリ</h3>
+
+<p>質問をアプリの側で埋め込みモデルに通し、できたベクトルを <code>knn</code> クエリで渡します。<code>k</code> は取り出す件数です。<code>filter</code> を付けると、絞り込んだ範囲の中で近いものを探します。</p>
+
+<pre data-file="GET /docs/_search"><code class="language-json">{
+  "size": 5,
+  "query": {
+    "knn": {
+      "content_vector": {
+        "vector": [0.0123, -0.0456, "… 1536 個"],
+        "k": 5,
+        "filter": { "term": { "category": "点検" } }
+      }
+    }
+  }
+}</code></pre>
+
+<p>OpenSearch の側から外部の埋め込みモデルを呼ぶ機能（ML Commons、neural search）もあります。アプリの側でベクトルを作って渡す形のほうが、仕組みは単純です。</p>
+
+<h3>ハイブリッド検索のクエリ</h3>
+
+<p>OpenSearch 2.10 から、<code>hybrid</code> クエリと検索パイプラインで、2 つの検索の結果を 1 つにまとめられます。まず、スコアの直し方と重みを決めたパイプラインを作ります。</p>
+
+<pre data-file="PUT /_search/pipeline/hybrid-pipeline"><code class="language-json">{
+  "phase_results_processors": [
+    {
+      "normalization-processor": {
+        "normalization": { "technique": "min_max" },
+        "combination": {
+          "technique": "arithmetic_mean",
+          "parameters": { "weights": [0.3, 0.7] }
+        }
+      }
+    }
+  ]
+}</code></pre>
+
+<p>検索のときに、このパイプラインを指定して <code>hybrid</code> クエリを送ります。<code>queries</code> の並び順が、重みの並び順（キーワード 0.3、ベクトル 0.7）に対応します。</p>
+
+<pre data-file="GET /docs/_search?search_pipeline=hybrid-pipeline"><code class="language-json">{
+  "size": 5,
+  "query": {
+    "hybrid": {
+      "queries": [
+        { "match": { "content": "ポンプ 圧力 低い" } },
+        { "knn": { "content_vector": { "vector": [0.0123, "… 1536 個"], "k": 5 } } }
+      ]
+    }
+  }
+}</code></pre>
+
+<p>2.19 からは、正規化の代わりに RRF でまとめるパイプラインも選べます。標準機能を使わず、キーワード検索とベクトル検索を別々に呼んでアプリの側でまとめる作りも可能で、交互に並べる方式などはこの形で実装します。</p>
+
+<div class="note warn">
+  <p>この節のクエリは、OpenSearch のドキュメントの書き方に沿って組み立てた例で、この記事のために実際のクラスターでは動かしていません。バージョンによって書き方や使える値が変わるので、使う環境のバージョンのドキュメントで確かめます。</p>
+</div>
+
+<h2>HNSW の調整値を指定する</h2>
+
+<p>HNSW の調整値（<code>m</code>、<code>ef_construction</code>、<code>ef_search</code>）の意味は「<a href="../embedding-vector-search/">埋め込みとベクトル検索の仕組み</a>」にまとめています。OpenSearch では、<code>m</code> と <code>ef_construction</code> をマッピングの <code>method</code> の中の <code>parameters</code> に書きます。</p>
+
+<pre data-file="マッピングの content_vector の部分"><code class="language-json">"content_vector": {
+  "type": "knn_vector",
+  "dimension": 1536,
+  "method": {
+    "name": "hnsw",
+    "engine": "lucene",
+    "space_type": "cosinesimil",
+    "parameters": { "m": 16, "ef_construction": 128 }
+  }
+}</code></pre>
+
+<p>検索のときに調べる候補の数（<code>ef_search</code>）の扱いはエンジンによって違います。OpenSearch のドキュメントでは、Lucene エンジンは検索の <code>k</code> の値をそのまま使うので設定は要らない、と説明されています。Faiss エンジンでは別に指定できます。指定の仕方はバージョンで変わってきたので、使うバージョンのドキュメントで確かめます。</p>
+
+<p>最初は既定値のままで始め、評価で取りこぼしが問題になってから調整すれば十分です。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>OpenSearch は Elasticsearch 7.10 から分かれたオープンソースの検索エンジンで、キーワード検索とベクトル検索を 1 つのエンジンで持てます。</li>
+  <li>本文は kuromoji などのアナライザー付きの text 型、ベクトルは <code>knn_vector</code> 型の欄として、同じインデックスに入れます。</li>
+  <li>検索は Query DSL で書き、<code>match</code>、<code>knn</code>、<code>hybrid</code> の 3 種類のクエリを使い分けます。ハイブリッド検索は検索パイプラインで結果のまとめ方を決めます。</li>
+  <li>HNSW の <code>m</code> と <code>ef_construction</code> はマッピングに書きます。最初は既定値で十分です。</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.opensearch.org/" rel="noopener">OpenSearch ドキュメント</a>：k-NN、hybrid クエリ、検索パイプライン</li>
+  <li><a href="https://docs.opensearch.org/latest/mappings/supported-field-types/knn-methods-engines/" rel="noopener">OpenSearch：Methods and engines</a>：HNSW の調整値とエンジンごとの違い</li>
+  <li><a href="https://github.com/opensearch-project/OpenSearch" rel="noopener">opensearch-project/OpenSearch</a>：OpenSearch のソース</li>
+</ul>

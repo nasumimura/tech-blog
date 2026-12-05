@@ -1,0 +1,258 @@
+<!--
+title: 埋め込みとベクトル検索の仕組み
+date: 2026-12-05
+tags: [vector-search, rag, embedding]
+series: RAG
+order: 3
+cover: compass, dna
+summary: 文章を意味のベクトルにする埋め込みモデル、コサイン類似度などの近さの測り方、モデルの選び方、全件比較と近似最近傍探索（ANN）、HNSW の仕組みと調整値、量子化を整理する。
+-->
+<p>ベクトル検索は、文章を「意味を表す数値の並び（ベクトル）」に変えておき、質問のベクトルに近いものを探す検索です。言葉が一致しなくても、意味が近ければ見つけられます。この記事では、ベクトルを作る埋め込みモデル、近さの測り方、モデルの選び方、そして大量のベクトルから速く探すための索引（HNSW など）を順に整理します。</p>
+
+<p>RAG の全体の流れと関連記事の一覧は「<a href="../vector-search-and-rag/">RAG の仕組みと全体像</a>」にまとめています。</p>
+
+<h2>埋め込み：文章を意味のベクトルにする</h2>
+
+<p>埋め込みモデルは、文章を受け取って、決まった個数の数値の並びを返すモデルです。意味の近い文章ほど近いベクトルになるように学習されています。この数値の並びを埋め込み（embedding）と呼びます。</p>
+
+<p>「圧力が規定値を下回った」と「圧が低めに外れた」は、使っている言葉は違っても近いベクトルになります。話題の違う「熱交換器の洗浄周期」は離れたところに来ます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 356" width="400" role="img" aria-label="原点から伸びる 4 本の矢印。質問 Q と文 A、B は似た向きを向き、文 C は大きく違う向きを向いている。" font-family="sans-serif">
+    <defs>
+      <marker id="emb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+      <marker id="emb-arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#3ea8ff"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="210" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="30" y1="200" x2="330" y2="40" stroke="#1a1a1a" stroke-width="2" marker-end="url(#emb-arrow)"/>
+    <text x="340" y="40" font-size="14" font-weight="700" fill="#1a1a1a">A</text>
+    <line x1="30" y1="200" x2="350" y2="110" stroke="#1a1a1a" stroke-width="2" marker-end="url(#emb-arrow)"/>
+    <text x="360" y="114" font-size="14" font-weight="700" fill="#1a1a1a">B</text>
+    <line x1="30" y1="200" x2="300" y2="72" stroke="#3ea8ff" stroke-width="2.5" marker-end="url(#emb-arrow-blue)"/>
+    <text x="300" y="96" font-size="14" font-weight="700" fill="#3ea8ff">Q</text>
+    <line x1="30" y1="200" x2="80" y2="30" stroke="#1a1a1a" stroke-width="2" marker-end="url(#emb-arrow)"/>
+    <text x="90" y="34" font-size="14" font-weight="700" fill="#1a1a1a">C</text>
+    <text x="34" y="216" font-size="13" fill="#65717b">原点</text>
+    <text x="20" y="250" font-size="13" font-weight="700" fill="#3ea8ff">Q</text>
+    <text x="40" y="250" font-size="13" fill="#1a1a1a">質問「圧力が低いときは？」</text>
+    <text x="20" y="275" font-size="13" font-weight="700" fill="#1a1a1a">A</text>
+    <text x="40" y="275" font-size="13" fill="#1a1a1a">「圧力が規定値を下回った」</text>
+    <text x="20" y="300" font-size="13" font-weight="700" fill="#1a1a1a">B</text>
+    <text x="40" y="300" font-size="13" fill="#1a1a1a">「圧が低めに外れた」</text>
+    <text x="20" y="325" font-size="13" font-weight="700" fill="#1a1a1a">C</text>
+    <text x="40" y="325" font-size="13" fill="#1a1a1a">「熱交換器の洗浄周期は 6 か月」</text>
+    <text x="20" y="348" font-size="13" fill="#65717b">実際のベクトルは数百〜数千次元</text>
+  </svg>
+  <figcaption>埋め込みを 2 次元に見立てた図。向きが近いほど意味が近い。Q に近いのは A と B で、C は遠い。</figcaption>
+</figure>
+
+<p>ベクトルの数値の個数を次元数と呼びます。モデルによって決まっていて、OpenAI の text-embedding-3-small は 1,536、text-embedding-3-large は 3,072、Amazon Titan Text Embeddings V2 は 1,024（256 と 512 も選べる）です（2026 年 12 月時点）。1 つひとつの数値に人が読める意味はなく、並び全体で意味を表します。</p>
+
+<h2>近さの測り方</h2>
+
+<p>2 つのベクトルの近さは、次のどれかで測ります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>測り方</th><th>見ているもの</th><th>値の範囲</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>コサイン類似度</th><td>2 つのベクトルの向きのそろい方（なす角のコサイン）</td><td>−1〜1。1 が同じ向き、0 が無関係</td></tr>
+      <tr><th>内積</th><td>向きのそろい方 × それぞれの長さ</td><td>上限なし。大きいほど近い</td></tr>
+      <tr><th>ユークリッド距離</th><td>2 つの点の間のまっすぐな距離</td><td>0 以上。小さいほど近い</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p><strong>長さが 1 にそろえてあるベクトルでは、3 つのどれで並べても同じ順になります</strong>。OpenAI の埋め込みは長さ 1 で返るので、計算の軽い内積が使われることもあります。どれを使うかはモデルの説明に従い、索引を作るときの設定と合わせます。</p>
+
+<h2>埋め込みモデルの選び方</h2>
+
+<p>モデルによって、得意な言語、扱える長さ、ベクトルの大きさが違います。RAG で選ぶときは次の点を見ます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>見ること</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>言語</th><td>日本語を学習しているか。多言語モデルなら、日本語の質問で英語の文書を探すような使い方もできる</td></tr>
+      <tr><th>入力の上限</th><td>1 回に入れられるトークン数。チャンクの大きさの上限になる</td></tr>
+      <tr><th>次元数</th><td>大きいほど表現力は上がりやすいが、保存とメモリが増える。1,536 次元の float32 は 1 件 約 6KB で、100 万件なら約 6GB（索引の分は別）</td></tr>
+      <tr><th>次元を減らせるか</th><td>OpenAI の text-embedding-3 系のように、<code>dimensions</code> の指定で短いベクトルを返せるモデルがある</td></tr>
+      <tr><th>質問と文書の区別</th><td>質問用と文書用で入力の付け方を変えるモデルがある。E5 系は先頭に <code>query: </code> と <code>passage: </code> を付け、Cohere Embed は <code>input_type</code> に <code>search_query</code> と <code>search_document</code> を指定する</td></tr>
+      <tr><th>置き場所と費用</th><td>API で呼ぶか、自分のサーバーで動かすか。文書の量と再登録の頻度で費用が決まる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>候補を絞るには、埋め込みモデルのベンチマークの MTEB（日本語は JMTEB）が参考になります。ただし順位は一般的な文章での結果なので、最後は自分の文書と質問で検索の取りこぼしを比べて決めます。比べ方は「<a href="../rag-evaluation/">RAG の評価</a>」にまとめています。</p>
+
+<div class="note warn">
+  <p>質問と文書の区別が要るモデルで、付け方を間違えたり省いたりすると、エラーにはならずに検索の精度だけが下がります。モデルの説明を確かめてから使います。</p>
+</div>
+
+<h2>全件比較と近似最近傍探索（ANN）</h2>
+
+<p>いちばん素直な検索は、質問のベクトルと登録済みの全件を比べて、近い順に並べる方法です。これを全件比較（厳密な k 近傍探索、exact kNN）と呼びます。必ず正しい上位が返り、数万件くらいまでなら十分に速く動きます。</p>
+
+<p>件数が数十万〜数億になると、全件比較は時間がかかります。そこで、前もって索引を作っておき、一部だけを調べて近いものを探すのが近似最近傍探索（ANN、Approximate Nearest Neighbor）です。速さと引き換えに、本当の上位をたまに取りこぼします。</p>
+
+<p>ANN の正しさは、全件比較で求めた本当の上位 k 件のうち、何件を取れたか（recall）で測ります。0.95 なら、上位 20 件のうち平均 19 件が取れている、という意味です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>やり方</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>全件比較</th><td>全件と計算する</td><td>正確。件数に比例して遅くなる</td></tr>
+      <tr><th>HNSW</th><td>近いベクトルどうしをつないだグラフをたどる（次の節）</td><td>速く、取りこぼしも少ない。グラフをメモリに置くので、メモリを多く使う</td></tr>
+      <tr><th>IVF</th><td>前もってベクトルをクラスタに分けておき、質問に近いいくつかのクラスタの中だけを調べる</td><td>メモリが少なくて済む。調べるクラスタの数で速さと正確さを調整する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>HNSW の仕組み</h2>
+
+<p>HNSW（Hierarchical Navigable Small World）は、いま多くの検索エンジンやベクトル DB が使っている ANN の索引です。ベクトルを点として、近い点どうしを線でつないだグラフを、層を重ねて作ります。</p>
+
+<p>上の層ほど点が少なく、遠くの点とつながっています。探すときは、いちばん上の層の入口から始めて、質問に近い隣の点へ移ることを繰り返し、それ以上近づけなくなったら 1 つ下の層に降ります。高速道路で近くまで行ってから一般道に降りるのと同じ考え方です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 312" width="400" role="img" aria-label="HNSW の 3 つの層。層 2 は点が 2 つ、層 1 は 5 つ、層 0 はすべての点がある。探索は層 2 の入口から始め、近い点へ移ってから下の層に降り、層 0 で質問に最も近い点にたどり着く。" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="20" y="30" font-size="13" fill="#65717b">層 2：点が少なく、遠くへ跳べる</text>
+    <rect x="10" y="110" width="380" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="20" y="130" font-size="13" fill="#65717b">層 1</text>
+    <rect x="10" y="210" width="380" height="92" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="20" y="230" font-size="13" fill="#65717b">層 0：すべての点</text>
+    <g stroke="#1a1a1a" stroke-width="1.5">
+      <line x1="150" y1="160" x2="230" y2="160"/>
+      <line x1="80" y1="160" x2="150" y2="160"/>
+      <line x1="230" y1="160" x2="290" y2="160"/>
+      <line x1="50" y1="265" x2="80" y2="265"/>
+      <line x1="80" y1="265" x2="110" y2="265"/>
+      <line x1="110" y1="265" x2="150" y2="265"/>
+      <line x1="150" y1="265" x2="190" y2="265"/>
+      <line x1="190" y1="265" x2="230" y2="265"/>
+      <line x1="230" y1="265" x2="260" y2="265"/>
+      <line x1="260" y1="265" x2="290" y2="265"/>
+      <line x1="290" y1="265" x2="320" y2="265"/>
+      <line x1="370" y1="265" x2="350" y2="265"/>
+    </g>
+    <g stroke="#3ea8ff" stroke-width="3" fill="none">
+      <line x1="80" y1="60" x2="290" y2="60"/>
+      <line x1="290" y1="66" x2="290" y2="154" stroke-dasharray="5 4"/>
+      <line x1="290" y1="160" x2="350" y2="160"/>
+      <line x1="350" y1="166" x2="350" y2="259" stroke-dasharray="5 4"/>
+      <line x1="320" y1="265" x2="350" y2="265"/>
+    </g>
+    <g fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5">
+      <circle cx="80" cy="60" r="6"/>
+      <circle cx="290" cy="60" r="6"/>
+      <circle cx="80" cy="160" r="6"/>
+      <circle cx="150" cy="160" r="6"/>
+      <circle cx="230" cy="160" r="6"/>
+      <circle cx="290" cy="160" r="6"/>
+      <circle cx="350" cy="160" r="6"/>
+      <circle cx="50" cy="265" r="6"/>
+      <circle cx="80" cy="265" r="6"/>
+      <circle cx="110" cy="265" r="6"/>
+      <circle cx="150" cy="265" r="6"/>
+      <circle cx="190" cy="265" r="6"/>
+      <circle cx="230" cy="265" r="6"/>
+      <circle cx="260" cy="265" r="6"/>
+      <circle cx="290" cy="265" r="6"/>
+      <circle cx="320" cy="265" r="6"/>
+      <circle cx="370" cy="265" r="6"/>
+    </g>
+    <circle cx="350" cy="265" r="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="80" y="48" text-anchor="middle" font-size="13" fill="#1a1a1a">入口</text>
+    <text x="350" y="294" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">最も近い点</text>
+  </svg>
+  <figcaption>HNSW の探索。上の層で大まかに近づき、下の層ほど細かく探す。青い線が探索の道筋。</figcaption>
+</figure>
+
+<p>点がどの層まで入るかは、登録のときに確率で決まります。上の層に入る点ほど少なくなるので、上の層は少ない点で全体をまたぐ近道になります。この構造は Malkov と Yashunin の 2016 年の論文で提案されました。</p>
+
+<h3>HNSW の調整値</h3>
+
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>値</th><th>意味</th><th>大きくすると</th></tr>
+    </thead>
+    <tbody>
+      <tr><th><code>m</code></th><td>グラフの 1 点から張るつながりの数</td><td>精度が上がる。メモリを多く使う</td></tr>
+      <tr><th><code>ef_construction</code></th><td>索引を作るときに調べる候補の数</td><td>索引の質が上がる。登録が遅くなる</td></tr>
+      <tr><th><code>ef_search</code></th><td>検索のときに調べる候補の数</td><td>取りこぼしが減る。検索が遅くなる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+
+<p>最初は既定値のままで始め、取りこぼしが問題になってから調整すれば十分です。OpenSearch での指定の場所は「<a href="../opensearch-basics/">OpenSearch 入門</a>」にあります。</p>
+
+<h3>量子化：メモリを減らす</h3>
+
+<p>HNSW はグラフとベクトルをメモリに置くので、件数が増えるとメモリが足りなくなります。そこで、ベクトルの数値を粗く表して小さくするのが量子化です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>やり方</th><th>1 次元あたり</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>そのまま（float32）</th><td>32 ビットの小数で持つ</td><td>4 バイト</td></tr>
+      <tr><th>スカラー量子化</th><td>各数値を 8 ビットの整数などに丸める</td><td>1 バイトなど</td></tr>
+      <tr><th>バイナリ量子化</th><td>各数値を 0 か 1 の 1 ビットにする</td><td>1/8 バイト</td></tr>
+      <tr><th>直積量子化（PQ）</th><td>ベクトルを区間に分け、区間ごとに代表のパターンの番号で表す</td><td>設定による</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>小さくするほど精度は下がります。粗いベクトルで候補を多めに取り、元のベクトルで並べ直して精度を戻す作りもあります。使える方式は製品ごとに違うので、置き場所のドキュメントで確かめます。</p>
+
+<h2>モデルへの依存：変えたら全件を作り直す</h2>
+
+<p>ベクトルは、作った埋め込みモデルの中でしか意味を持ちません。次元数が同じでも、別のモデルのベクトルどうしを比べても意味のある結果になりません。同じモデルの別のバージョンでも同じです。</p>
+
+<ul>
+  <li>登録と検索では、必ず同じモデル（同じバージョン、同じ次元数の設定）を使います。</li>
+  <li>モデルを変えるときは、全件のベクトルを作り直して新しい索引に入れ、検索先を切り替えます。</li>
+  <li>そのため、どのモデルで作ったベクトルかを索引の設定やメタデータに残しておきます。</li>
+</ul>
+
+<h2>ベクトル検索が苦手なこと</h2>
+
+<p>ベクトル検索は意味の近さで探すので、文字がぴったり一致することが大事な検索は苦手です。型番「P-101」で探して、似た文脈の「P-102」の文書が上に来ることがあります。</p>
+
+<p>この弱点はキーワード検索が補います。2 つを組み合わせる方法は「<a href="../keyword-hybrid-search/">キーワード検索とハイブリッド検索</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>埋め込みモデルは、文章を意味の近さが距離に表れるベクトルに変えます。言葉が違っても意味が近ければ見つけられます。</li>
+  <li>近さはコサイン類似度などで測ります。長さが 1 のベクトルなら、内積でも同じ順になります。</li>
+  <li>モデルは、日本語への対応、入力の上限、次元数、質問と文書の区別を見て選び、最後は自分のデータで比べます。</li>
+  <li>件数が多いときは HNSW などの ANN の索引で、少しの取りこぼしと引き換えに速く探します。</li>
+  <li>ベクトルはモデルに依存するので、モデルを変えたら全件を作り直します。</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://platform.openai.com/docs/guides/embeddings" rel="noopener">OpenAI Embeddings ガイド</a>：埋め込みモデル、次元数、dimensions の指定</li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/titan-embedding-models.html" rel="noopener">Amazon Titan Text Embeddings（AWS）</a>：Titan の埋め込みモデルと次元数</li>
+  <li><a href="https://huggingface.co/intfloat/multilingual-e5-large" rel="noopener">intfloat/multilingual-e5-large</a>：E5 の多言語モデルと、query: / passage: の付け方</li>
+  <li><a href="https://github.com/embeddings-benchmark/mteb" rel="noopener">embeddings-benchmark/mteb</a>：埋め込みモデルのベンチマーク MTEB</li>
+  <li><a href="https://github.com/sbintuitions/JMTEB" rel="noopener">sbintuitions/JMTEB</a>：日本語の埋め込みモデルのベンチマーク</li>
+  <li><a href="https://arxiv.org/abs/1603.09320" rel="noopener">Malkov, Yashunin「Efficient and robust approximate nearest neighbor search using Hierarchical Navigable Small World graphs」</a>：HNSW の論文</li>
+</ul>

@@ -1,0 +1,325 @@
+<!--
+title: LLMOps の全体像：LLM アプリを作って運用し続けるための地図
+date: 2026-12-05
+tags: [llm, llmops]
+series: LLMOps
+order: 1
+cover: gear, chart-increasing, repeat-button
+summary: LLM を使ったアプリを作り、出し、運用し続けるための営みの地図。MLOps との違い、開発から改善までのサイクル、版で管理する部品、評価、トレースと費用の監視、ガードレール、代表的なツールの種類を整理する。
+-->
+<p>LLM を使ったアプリは、作って出したら終わりではありません。プロンプトを直す、モデルを新しい版に替える、検索の対象の文書を入れ替える、といった変更が続き、そのたびに品質・費用・速さが変わります。この記事では、そうした変更を安全に回し続けるための営み（LLMOps）の全体像を、1 枚の地図として整理します。</p>
+
+<p>評価の方法そのものは「<a href="../llm-evaluation/">LLM アプリの評価の進め方</a>」、RAG の仕組みは「<a href="../vector-search-and-rag/">RAG の仕組みと全体像</a>」に分けて書いています。</p>
+
+<h2>LLMOps とは：LLM アプリを動かし続けるための営み</h2>
+
+<p>LLMOps は、LLM を使ったアプリを作り、評価し、本番に出し、監視し、改善するまでの一連の作業と、それを支える仕組みのことです。厳密な定義が決まった言葉ではなく、機械学習モデルの運用（MLOps）の考え方を LLM アプリに当てはめたものとして使われています。</p>
+
+<p>目指すのは、変更を入れたときに「よくなったのか、悪くなったのか」が分かり、悪くなったら戻せる状態です。そのために、何が変わったのかを記録し、品質を測り、本番の様子を見える状態にしておきます。</p>
+
+<h2>MLOps との違い</h2>
+
+<p>MLOps と目的は同じですが、LLM アプリでは扱う対象と難しさの種類が変わります。<strong>自分でモデルを学習しないことが多く、その代わりに「変わる部品」が増える</strong>のが大きな違いです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>従来の MLOps</th><th>LLMOps</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>モデル</th><td>自分のデータで学習して作る</td><td>提供元のモデルを API で呼ぶことが多く、学習はしないことが多い</td></tr>
+      <tr><th>変える部品</th><td>学習データ、特徴量、モデル</td><td>プロンプト、モデルの版、RAG の索引、ツール、設定値</td></tr>
+      <tr><th>正解</th><td>正解ラベルと比べて精度を出せることが多い</td><td>出力が確率的で、よい答えが 1 つに決まらないことが多い</td></tr>
+      <tr><th>費用と遅延</th><td>推論に使う計算資源で決まる</td><td>呼び出しごとの入力・出力のトークン数で決まる</td></tr>
+      <tr><th>品質が落ちる原因</th><td>入力データの傾向の変化（ドリフト）</td><td>それに加え、モデルの版の切り替えや提供終了、検索対象の文書の変化</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>正解が 1 つに決まらない</h3>
+
+<p>同じ質問でも、言い回しの違う正しい答えがいくつもあります。また、同じ入力でも毎回同じ出力になるとは限りません。そのため「正解と完全に一致するか」だけでは品質を測れず、別のモデルに採点させる方法や、人が読む評価を組み合わせます。</p>
+
+<h3>費用と遅延がトークンで決まる</h3>
+
+<p>API で呼ぶモデルの料金は、多くの場合、入力と出力のトークン数に単価を掛けたものです。出力のトークンは入力より単価が高いことが多く、出力が長いほど応答も遅くなります。プロンプトに長い資料を入れる RAG では、入力のトークン数が費用の大部分を占めることもあります。</p>
+
+<h2>開発から運用までのサイクル</h2>
+
+<p>LLMOps の作業は、次の 5 つの段階を繰り返す輪として捉えると整理しやすくなります。本番で見つけた問題が、次の改善と評価データの材料になるのがポイントです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 392" width="400" role="img" aria-label="作る、評価する、出す、監視する、改善するの 5 段階が上から順につながり、改善から作るへ戻る矢印で輪になっている" font-family="sans-serif">
+    <defs>
+      <marker id="llmops-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="320" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="170" y="34" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">① 作る</text>
+    <text x="170" y="54" text-anchor="middle" font-size="13" fill="#65717b">プロンプト・モデル・索引・ツールを組む</text>
+
+    <rect x="10" y="90" width="320" height="56" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="170" y="114" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">② 評価する</text>
+    <text x="170" y="134" text-anchor="middle" font-size="13" fill="#65717b">評価データで前の版と比べる</text>
+
+    <rect x="10" y="170" width="320" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="170" y="194" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">③ 出す</text>
+    <text x="170" y="214" text-anchor="middle" font-size="13" fill="#65717b">版を記録して本番へ。戻せるようにする</text>
+
+    <rect x="10" y="250" width="320" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="170" y="274" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">④ 監視する</text>
+    <text x="170" y="294" text-anchor="middle" font-size="13" fill="#65717b">トレース・費用・遅延・フィードバック</text>
+
+    <rect x="10" y="330" width="320" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="170" y="354" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">⑤ 改善する</text>
+    <text x="170" y="374" text-anchor="middle" font-size="13" fill="#65717b">失敗例を評価データに足し、直す</text>
+
+    <g stroke="#1a1a1a" stroke-width="1.5" fill="none">
+      <line x1="170" y1="67" x2="170" y2="87" marker-end="url(#llmops-arrow)"/>
+      <line x1="170" y1="147" x2="170" y2="167" marker-end="url(#llmops-arrow)"/>
+      <line x1="170" y1="227" x2="170" y2="247" marker-end="url(#llmops-arrow)"/>
+      <line x1="170" y1="307" x2="170" y2="327" marker-end="url(#llmops-arrow)"/>
+      <path d="M332 358 L370 358 L370 38 L335 38" marker-end="url(#llmops-arrow)"/>
+    </g>
+  </svg>
+  <figcaption>LLMOps のサイクル。本番の監視で見つけた失敗が、次の改善と評価データの材料になる。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>段階</th><th>主な作業</th><th>この記事の節</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>作る</th><td>プロンプトを書く、モデルを選ぶ、RAG の索引やツールを用意する</td><td>管理する対象</td></tr>
+      <tr><th>評価する</th><td>評価データで品質を測り、前の版と比べる</td><td>評価</td></tr>
+      <tr><th>出す</th><td>どの版の組み合わせを出したかを記録し、問題があれば前の版に戻す</td><td>管理する対象</td></tr>
+      <tr><th>監視する</th><td>トレースを残し、トークン数・費用・遅延・利用者の反応を見る</td><td>本番での観測</td></tr>
+      <tr><th>改善する</th><td>失敗した例を調べて直し、その例を評価データに加える</td><td>評価、本番での観測</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>管理する対象：変わる部品を版で押さえる</h2>
+
+<p>LLM アプリの振る舞いは、コードだけでなく、プロンプト・モデルの版・索引・設定値の組み合わせで決まります。どれか 1 つが変わるだけで回答が変わるので、それぞれに版を付け、<strong>「どの版の組み合わせで動いていたか」を 1 つの組として記録</strong>します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 352" width="400" role="img" aria-label="プロンプト、モデルの版、RAG の索引、設定値の 4 つの部品が、1 つのリリースの記録にまとまり、評価結果とトレースに結び付く" font-family="sans-serif">
+    <defs>
+      <marker id="llmops-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="300" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="37" font-size="14" font-weight="700" fill="#1a1a1a">プロンプト</text>
+    <text x="296" y="37" text-anchor="end" font-size="13" fill="#65717b">版 7</text>
+    <rect x="10" y="64" width="300" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="91" font-size="14" font-weight="700" fill="#1a1a1a">モデルの版</text>
+    <text x="296" y="91" text-anchor="end" font-size="13" fill="#65717b">日付付きの ID</text>
+    <rect x="10" y="118" width="300" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="145" font-size="14" font-weight="700" fill="#1a1a1a">RAG の索引</text>
+    <text x="296" y="145" text-anchor="end" font-size="13" fill="#65717b">11 月 30 日に作成</text>
+    <rect x="10" y="172" width="300" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="199" font-size="14" font-weight="700" fill="#1a1a1a">設定値</text>
+    <text x="296" y="199" text-anchor="end" font-size="13" fill="#65717b">温度・上位 N 件など</text>
+
+    <path d="M312 32 L340 32 L340 194 L312 194" stroke="#1a1a1a" stroke-width="1.5" fill="none"/>
+    <line x1="340" y1="113" x2="360" y2="113" stroke="#1a1a1a" stroke-width="1.5"/>
+    <path d="M360 113 L360 240 L170 240 L170 254" stroke="#1a1a1a" stroke-width="1.5" fill="none" marker-end="url(#llmops-arrow2)"/>
+
+    <rect x="10" y="258" width="320" height="52" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="170" y="281" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">リリースの記録（例：リリース 12）</text>
+    <text x="170" y="300" text-anchor="middle" font-size="13" fill="#65717b">4 つの版の組をまとめて残す</text>
+    <text x="170" y="336" text-anchor="middle" font-size="13" fill="#65717b">評価結果とトレースに、この記録を付けておく</text>
+  </svg>
+  <figcaption>部品ごとの版を 1 つの組として記録しておくと、品質が変わったときに何が原因かをたどれ、前の組に戻せる。版の値は説明用の架空のもの。</figcaption>
+</figure>
+
+<h3>プロンプト：コードから切り離して版を付ける</h3>
+
+<p>プロンプトはアプリの振る舞いを大きく左右する、いわば設定でもありコードでもある部品です。コードの中に直接書くと、少し直すたびにアプリを配り直すことになり、どの版でどんな結果だったかも追いにくくなります。</p>
+
+<p>そこで、プロンプトをテンプレートとして別に保存し、版を付けて管理する方法がよく使われます。アプリは「名前と版（または本番用の目印）」を指定してプロンプトを取りに行きます。Git でファイルとして管理するやり方も、専用のプロンプト管理の機能を使うやり方もあります。Amazon Bedrock の Prompt Management については「<a href="../bedrock-guardrails-evaluation/">Amazon Bedrock Guardrails と評価</a>」で触れています。</p>
+
+<h3>モデルの版：固定して、切り替えは評価してから</h3>
+
+<p>モデルの提供元は、日付などの入った版の ID と、新しい版を指し続ける別名（エイリアス）の両方を用意していることがあります。別名を使うと、提供元が中身を新しい版に替えたときに、自分は何も変えていないのに回答が変わります。本番では版の ID を固定し、新しい版への切り替えは評価で比べてから行います。</p>
+
+<p>固定した版も、いつまでも使えるわけではありません。提供元は古い版を順に提供終了にしていきます。たとえば Amazon Bedrock は Active・Legacy・EOL（提供終了）という状態で、OpenAI の API は active・deprecated・retired という状態でモデルの段階を示しています。予告の期間は提供元やモデルによって違うので、使っている版の提供終了日を確かめ、切り替えの評価を前もって済ませておきます。</p>
+
+<h3>RAG の索引：文書と作り方の両方が変わる</h3>
+
+<p>RAG では、検索の対象の文書を索引に入れておき、質問のたびに検索します。文書の追加・更新・削除で索引の中身は日々変わり、チャンクの切り方や埋め込みモデルを変えると、同じ文書でも検索の結果が変わります。</p>
+
+<p>索引には「いつ、どの文書を、どの切り方と埋め込みモデルで入れたか」を記録しておきます。埋め込みモデルを替えるときは、登録と検索で同じモデルを使う必要があるため、索引を作り直します。RAG 固有の評価は「<a href="../rag-evaluation/">RAG の評価</a>」にまとめています。</p>
+
+<h3>設定値：小さな数字も版の一部</h3>
+
+<p>温度などの生成のパラメータ、出力の最大トークン数、検索で取る件数、使えるツールの一覧も、回答を左右します。これらもコードや設定ファイルとして版管理し、リリースの記録に含めます。</p>
+
+<h2>評価：変更のたびに測る</h2>
+
+<p>評価は、変更が品質をよくしたのか悪くしたのかを判断する材料です。代表的な質問と期待する答えの集まり（評価データセット）を用意し、変更のたびに同じデータで測って前の版と比べます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>いつ</th><th>何をするか</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>オフライン評価</th><td>出す前</td><td>評価データセットで測る。CI に組み込んで、品質が下がる変更を止める</td></tr>
+      <tr><th>オンライン評価</th><td>出した後</td><td>本番の入出力の一部を採点したり、利用者の反応を集めたりする</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>評価データの作り方や回帰テストは「<a href="../llm-evaluation/">LLM アプリの評価の進め方</a>」に、採点のしかた（正解と比べる指標、LLM-as-a-Judge、人による評価）は「<a href="../llm-evaluation-scoring/">LLM の出力の採点方法</a>」に詳しく書いています。LLMOps の地図の上では、評価は「出す前の関所」と「出した後の健康診断」の 2 か所にあると覚えておけば十分です。</p>
+
+<h2>本番での観測：何が起きたかを後から追えるようにする</h2>
+
+<p>本番では、利用者の質問は想定より幅広く、評価データにない失敗が必ず起きます。後から「なぜこの答えになったのか」を調べられるよう、処理の中身を記録しておくのが観測（オブザーバビリティ）です。</p>
+
+<h3>トレース：1 回の処理を分解して記録する</h3>
+
+<p>トレースは、利用者の 1 回のリクエストの中で起きた処理を、段階ごとに記録したものです。1 つ 1 つの段階はスパンと呼ばれ、LLM の呼び出し、埋め込み、検索、ツールの呼び出しがそれぞれ 1 つのスパンになります。スパンには、かかった時間のほか、使ったモデル、トークン数、入力と出力の中身などを属性として付けます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="質問 1 件のトレース。LLM で検索クエリを作る、埋め込み、検索、LLM で回答を作るの 4 つのスパンが時間の順に並び、回答を作るスパンがいちばん長い" font-family="sans-serif">
+    <text x="10" y="20" font-size="14" font-weight="700" fill="#1a1a1a">トレース：質問 1 件</text>
+    <text x="390" y="20" text-anchor="end" font-size="13" fill="#65717b">合計 2.4 秒</text>
+    <rect x="10" y="28" width="380" height="16" rx="3" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+
+    <text x="10" y="76" font-size="13" font-weight="700" fill="#1a1a1a">LLM：検索クエリを作る</text>
+    <text x="390" y="76" text-anchor="end" font-size="13" fill="#65717b">入力 350 / 出力 20</text>
+    <rect x="10" y="84" width="63" height="16" rx="3" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+
+    <text x="10" y="132" font-size="13" font-weight="700" fill="#1a1a1a">埋め込み</text>
+    <text x="390" y="132" text-anchor="end" font-size="13" fill="#65717b">入力 20</text>
+    <rect x="73" y="140" width="16" height="16" rx="3" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+
+    <text x="10" y="188" font-size="13" font-weight="700" fill="#1a1a1a">検索</text>
+    <text x="390" y="188" text-anchor="end" font-size="13" fill="#65717b">上位 5 件</text>
+    <rect x="89" y="196" width="32" height="16" rx="3" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+
+    <text x="10" y="244" font-size="13" font-weight="700" fill="#1a1a1a">LLM：回答を作る</text>
+    <text x="390" y="244" text-anchor="end" font-size="13" fill="#65717b">入力 2,100 / 出力 300</text>
+    <rect x="121" y="252" width="269" height="16" rx="3" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+
+    <text x="10" y="286" font-size="13" fill="#65717b">横棒の位置と長さ＝始まった時刻とかかった時間</text>
+  </svg>
+  <figcaption>RAG アプリのトレースの例。右の数字はトークン数。どこで時間とトークンを使ったかが一目で分かる。数値は説明用の架空のもの。</figcaption>
+</figure>
+
+<p>この例では、時間の大半を回答を作る LLM の呼び出しが使っています。回答がおかしいときは、検索のスパンを開いて「どの文書が渡されたか」を見れば、検索の問題か生成の問題かを切り分けられます。エージェントのように LLM とツールの呼び出しが何往復もする処理では、トレースがないと何が起きたかをほぼ追えません。</p>
+
+<h3>トークン数・費用・遅延を監視する</h3>
+
+<p>トレースに付けたトークン数を集計すると、費用の推移が分かります。モデルの単価を掛ければ、リクエスト 1 件あたり、機能ごと、利用者ごとの費用を出せます。プロンプトを変えたら入力が倍になっていた、といった変化に早く気付けます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>見る値</th><th>意味</th><th>気付けること</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>入力・出力のトークン数</th><td>呼び出しごとのトークン数</td><td>プロンプトや検索結果が長くなりすぎていないか</td></tr>
+      <tr><th>費用</th><td>トークン数 × 単価の合計</td><td>予算を超えそうか、どの機能が費用を使っているか</td></tr>
+      <tr><th>遅延</th><td>リクエスト全体と、スパンごとの所要時間</td><td>どの段階が遅いか</td></tr>
+      <tr><th>最初のトークンまでの時間</th><td>ストリーミングで最初の文字が届くまでの時間</td><td>利用者が「待たされている」と感じるか</td></tr>
+      <tr><th>エラー・制限</th><td>失敗、タイムアウト、呼び出し回数の制限に当たった数</td><td>提供元の障害や、上限の引き上げが要るか</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>平均だけでなく、遅い方から数えた値（95 パーセンタイルなど）も見ます。LLM の応答時間は出力の長さで大きくばらつくので、平均では一部の利用者の待ち時間が隠れます。</p>
+
+<h3>利用者のフィードバックを集める</h3>
+
+<p>回答に付けた「役に立った・立たなかった」のボタンや、回答を書き直された・すぐ質問し直された、といった利用者の反応も、品質を知る手がかりです。フィードバックはトレースに結び付けて記録し、評価の低かったトレースを開いて原因を調べます。</p>
+
+<p>原因の分かった失敗例は、期待する答えを付けて評価データセットに足します。こうすると、同じ失敗を次の変更で再び起こしていないかを、出す前の評価で確かめられます。これがサイクルの「改善する」から「評価する」へのつながりです。</p>
+
+<h3>OpenTelemetry の GenAI セマンティック規約</h3>
+
+<p>OpenTelemetry は、トレース・メトリクス・ログを集めるための標準の仕様と SDK です。その中で、LLM の呼び出しをトレースに記録するときの属性の名前をそろえる「GenAI セマンティック規約」が作られています。名前がそろうと、どのライブラリで記録したトレースでも、同じ観測のツールで見られるようになります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>例</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><th><code>gen_ai.operation.name</code></th><td>処理の種類。<code>chat</code>、<code>embeddings</code>、<code>retrieval</code>、<code>execute_tool</code>、<code>invoke_agent</code> など</td></tr>
+      <tr><th><code>gen_ai.request.model</code></th><td>呼び出しで指定したモデル</td></tr>
+      <tr><th><code>gen_ai.usage.input_tokens</code></th><td>入力のトークン数</td></tr>
+      <tr><th><code>gen_ai.usage.output_tokens</code></th><td>出力のトークン数</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>2026 年 12 月時点で、この規約の状態は Development（開発中）で、まだ安定版ではありません。文書は OpenTelemetry の本体の規約から、GenAI 専用のリポジトリ（<code>open-telemetry/semantic-conventions-genai</code>）に移されています。名前や必須かどうかは変わる可能性があるので、使うときは最新の文書を確かめます。</p>
+
+<div class="note warn">
+  <p>プロンプトや回答の中身をトレースに残すと、利用者が入力した個人情報や機密もそのまま記録されます。GenAI セマンティック規約の開発中の文書でも、中身は既定では記録せず、明示的に有効にしたときだけ記録する形が求められています。記録するなら、保存期間、見られる人、伏せ字にする範囲を先に決めておきます。</p>
+</div>
+
+<h2>ガードレール：入出力を検査する層</h2>
+
+<p>ガードレールは、モデルへの入力とモデルからの出力を、決めたルールで検査するしくみです。有害な表現、扱わせたくない話題、個人情報、プロンプトインジェクションなどを見つけ、止めたり伏せ字にしたりします。</p>
+
+<p>LLMOps の地図の上では、ガードレールは本番の処理の中に置く「守り」の層です。評価が「出す前と出した後に品質を測る」ものなのに対し、ガードレールは「1 件ごとにその場で止める」ものです。ガードレールが何をどれだけ止めたかもトレースに記録し、止めすぎ・見逃しがないかを監視の対象にします。</p>
+
+<p>具体的なしくみとして、Amazon Bedrock Guardrails のポリシーの種類と使い方を「<a href="../bedrock-guardrails-evaluation/">Amazon Bedrock Guardrails と評価</a>」にまとめています。</p>
+
+<h2>代表的なツールの種類と役割</h2>
+
+<p>LLMOps のツールは、大きく「観測（トレース）を中心に、評価やプロンプト管理まで持つプラットフォーム」と、「評価を手元や CI で回すためのツール」に分かれます。どれも OpenTelemetry など標準の形式でトレースを受け取る方向に寄ってきています。</p>
+
+<p>以下は 2026 年 12 月時点で、各プロジェクトの公式リポジトリの README と公式ドキュメントで確かめた範囲の整理です。機能や提供の形は変わりやすいので、選ぶときは最新の公式ドキュメントを見てください。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>ツール</th><th>種類</th><th>主な役割</th><th>提供の形</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Langfuse</th><td>観測のプラットフォーム</td><td>トレース、プロンプト管理、評価（LLM-as-a-Judge、利用者のフィードバック、データセットと実験）、使用量と費用の把握。OpenTelemetry で受け取れる</td><td>オープンソース（MIT。一部の企業向け機能は別ライセンス）。クラウド版と自分で動かす形がある</td></tr>
+      <tr><th>LangSmith</th><td>観測のプラットフォーム</td><td>トレースと監視、評価、プロンプトの作成と管理。OpenTelemetry のデータを受け取れる</td><td>LangChain 社のサービス。クラウドのほか、Enterprise プランで自分の環境に置ける</td></tr>
+      <tr><th>MLflow</th><td>ML と LLM の両方を扱うプラットフォーム</td><td>トレース、評価、プロンプトの登録と版管理、モデルの呼び出しをまとめる AI Gateway。従来の実験管理やモデルの登録も持つ</td><td>オープンソース（Apache 2.0）。自分で動かせる</td></tr>
+      <tr><th>Arize Phoenix</th><td>観測と実験のプラットフォーム</td><td>OpenTelemetry ベースのトレース、評価、版付きのデータセット、実験、プロンプト管理</td><td>ソースコード公開（Elastic License 2.0）。自分で動かす。管理型のサービスは別製品</td></tr>
+      <tr><th>promptfoo</th><td>評価とレッドチーミングのツール</td><td>プロンプトやモデルを設定ファイルの評価データで比べる、CI で自動実行する、攻撃的な入力で弱点を探す</td><td>オープンソース（MIT）のコマンドラインツール。手元で動く</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>選ぶときは、まず「トレースをどこに集めるか」を決めるのが近道です。観測のプラットフォームを 1 つ決めれば、プロンプト管理と評価もその上で始められます。評価を CI に組み込む部分だけ promptfoo のような専用ツールを使う、という組み合わせもあります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>LLMOps は、LLM アプリを作り、評価し、出し、監視し、改善するサイクルを回し続けるための営みと仕組み</li>
+  <li>MLOps との違いは、学習しない代わりに変わる部品（プロンプト・モデルの版・索引・設定値）が多く、正解が 1 つでなく、費用と遅延がトークンで決まること</li>
+  <li>部品ごとに版を付け、本番で動いた組み合わせを 1 つの記録として残す。モデルは版を固定し、切り替えは評価してから</li>
+  <li>評価は出す前の関所と、出した後の健康診断の 2 か所。詳しくは評価の記事へ</li>
+  <li>本番ではトレースで 1 回の処理を分解して記録し、トークン数・費用・遅延・フィードバックを監視する。中身の記録は個人情報に注意する</li>
+  <li>ガードレールは本番の処理の中で 1 件ずつ検査する層。何を止めたかも監視する</li>
+</ul>
+
+<p>この記事のツールと規約の状態は 2026 年 12 月時点のものです。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://opentelemetry.io/docs/specs/semconv/gen-ai/">OpenTelemetry：Semantic conventions for generative AI systems</a></li>
+  <li><a href="https://opentelemetry.io/docs/specs/semconv/gen-ai/gen-ai-spans/">OpenTelemetry：Semantic conventions for generative client AI spans</a></li>
+  <li><a href="https://github.com/open-telemetry/semantic-conventions-genai">open-telemetry/semantic-conventions-genai（GitHub）</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/model-lifecycle.html">Amazon Bedrock：Model lifecycle</a></li>
+  <li><a href="https://developers.openai.com/api/docs/deprecations">OpenAI API：Deprecations</a></li>
+  <li><a href="https://github.com/langfuse/langfuse">Langfuse（GitHub）</a></li>
+  <li><a href="https://docs.langchain.com/langsmith/observability">LangSmith：Observability</a></li>
+  <li><a href="https://github.com/mlflow/mlflow">MLflow（GitHub）</a></li>
+  <li><a href="https://github.com/Arize-ai/phoenix">Arize Phoenix（GitHub）</a></li>
+  <li><a href="https://github.com/promptfoo/promptfoo">promptfoo（GitHub）</a></li>
+</ul>

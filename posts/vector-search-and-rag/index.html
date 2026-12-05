@@ -1,11 +1,13 @@
 <!--
-title: ベクトル検索と RAG の仕組み
+title: RAG の仕組みと全体像
 date: 2026-12-05
-tags: [rag, vector-search, opensearch, duckdb, llm]
+tags: [rag, llm, vector-search]
+series: RAG
+order: 1
 cover: magnifying-glass-tilted-left, books, robot
-summary: RAG の流れ、チャンクの切り方、キーワード・ベクトル・ハイブリッド検索の違い、検索の置き場所の種類（OpenSearch、DuckDB など）を整理し、OpenSearch を詳しく見る。
+summary: RAG の登録と検索・回答の流れ、ファインチューニングや長いコンテキストとの使い分け、品質を左右する場所を整理し、チャンク分割・検索方式・置き場所・評価の各記事へ案内する。
 -->
-<p>RAG は、LLM に答えさせる前に文書を検索し、見つかった部分を根拠として渡す方式です。この記事では、RAG の流れ、チャンクの切り方、検索の 3 つの方式、検索の置き場所の種類を順に整理し、最後に OpenSearch を詳しく見ます。RAG の品質は検索で決まるので、記事の大半は検索の話です。</p>
+<p>RAG は、LLM に答えさせる前に文書を検索し、見つかった部分を根拠として渡す方式です。この記事では、RAG の流れと、ほかの方法との使い分け、品質を左右する場所を整理します。各段階の詳しい話は別の記事に分けていて、最後の一覧から読めます。</p>
 
 <h2>RAG の仕組み</h2>
 
@@ -77,7 +79,7 @@ summary: RAG の流れ、チャンクの切り方、キーワード・ベクト�
     </thead>
     <tbody>
       <tr><th rowspan="4">登録</th><td>抽出</td><td>Word・Excel・PDF などから文字（と画像）を取り出す</td></tr>
-      <tr><td>チャンク分割</td><td>文書を検索の単位（チャンク）に区切る。くわしくは次の節</td></tr>
+      <tr><td>チャンク分割</td><td>文書を検索の単位（チャンク）に区切る</td></tr>
       <tr><td>埋め込み</td><td>チャンクの本文を埋め込みモデルに通し、意味を表す数値の並び（ベクトル）にする</td></tr>
       <tr><td>索引に入れる</td><td>本文・ベクトル・メタデータ（ファイル名、URL、ページなど）を 1 件として検索エンジンに入れる</td></tr>
       <tr><th rowspan="4">検索・回答</th><td>検索クエリを作る</td><td>会話の流れから、検索に使う言葉を LLM が作る。「さっきの件」のような言い方を、検索で引ける言葉に直す</td></tr>
@@ -88,465 +90,67 @@ summary: RAG の流れ、チャンクの切り方、キーワード・ベクト�
   </table>
 </div>
 
-<p>エージェント型の構成では、エージェントが「検索ツール」を呼んで結果だけを受け取り、回答は自分で作る形もあります。この場合、検索の基盤に求めるのは表の「検索」までです。</p>
 
-<h2>チャンク：文書を検索の単位に切る</h2>
+<h2>RAG を使う場面：ほかの方法との違い</h2>
 
-<p>チャンクは、文書を検索しやすくするために小さく切り分けた断片です。LLM は文書を丸ごと読むのではなく、質問に近いチャンクだけを受け取り、それをもとに回答します。</p>
-
-<p>切り分けずに文書全体を 1 つのベクトルにすると、中のどの話題も平均されて「ぼやけた 1 点」になり、どの質問にも近くならず、検索で当たりにくくなります。</p>
-
-<h3>具体例：30 ページのマニュアル</h3>
-
-<p>設備の保全マニュアル（全 30 ページ）を、節ごとに切り分けた例です。型番や数値は説明用の架空のものです。</p>
-
-<figure>
-  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="30 ページのマニュアルを 3 つのチャンクに分け、質問に近いチャンク 1 だけが検索で選ばれる様子" font-family="sans-serif">
-    <defs>
-      <marker id="chunk-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-        <path d="M0 0 L10 5 L0 10 z" fill="#3ea8ff"/>
-      </marker>
-    </defs>
-    <rect x="150" y="8" width="240" height="40" rx="20" fill="#ffffff" stroke="#3ea8ff" stroke-width="1.5"/>
-    <text x="270" y="33" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">質問：P-101 の圧力が低いときは？</text>
-    <line x1="270" y1="49" x2="270" y2="76" stroke="#3ea8ff" stroke-width="2" marker-end="url(#chunk-arrow)"/>
-    <text x="280" y="67" font-size="11.5" fill="#65717b">いちばん近い</text>
-
-    <rect x="10" y="140" width="110" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
-    <text x="65" y="170" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">マニュアル</text>
-    <text x="65" y="190" text-anchor="middle" font-size="11.5" fill="#65717b">全 30 ページ</text>
-    <g stroke="#8f9faa" stroke-width="1.5" fill="none">
-      <path d="M120 175 L135 175 L135 106 L150 106"/>
-      <path d="M135 175 L150 175"/>
-      <path d="M135 175 L135 244 L150 244"/>
-    </g>
-
-    <rect x="150" y="80" width="240" height="52" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
-    <text x="164" y="102" font-size="13" font-weight="700" fill="#1a1a1a">チャンク 1</text>
-    <text x="164" y="121" font-size="12" fill="#65717b">3.1 ポンプ P-101 の日常点検</text>
-    <rect x="150" y="149" width="240" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
-    <text x="164" y="171" font-size="13" font-weight="700" fill="#1a1a1a">チャンク 2</text>
-    <text x="164" y="190" font-size="12" fill="#65717b">3.2 ポンプ P-101 の分解手順</text>
-    <rect x="150" y="218" width="240" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
-    <text x="164" y="240" font-size="13" font-weight="700" fill="#1a1a1a">チャンク 3</text>
-    <text x="164" y="259" font-size="12" fill="#65717b">4.1 熱交換器 E-201 の洗浄周期</text>
-  </svg>
-  <figcaption>節ごとに切っておくと、質問に関係するチャンクだけが選ばれて LLM に渡る。</figcaption>
-</figure>
-
-<ul>
-  <li>チャンク 1：「3.1 ポンプ P-101 の日常点検：吐出圧が 0.5 MPa を下回った場合は…」</li>
-  <li>チャンク 2：「3.2 ポンプ P-101 の分解手順：① 電源遮断 ② …」</li>
-  <li>チャンク 3：「4.1 熱交換器 E-201 の洗浄周期は…」</li>
-</ul>
-
-<p>「P-101 の圧力が低いときは？」と質問すると、日常点検の話をしているチャンク 1 がいちばん近くなり、これが LLM に渡されます。分解手順や熱交換器の話は渡されないので、回答がぶれません。</p>
-
-<h3>分け方の種類</h3>
+<p>LLM に自分たちの文書の内容を答えさせる方法は、RAG のほかにもあります。どれも「LLM が知らないことを知らせる」方法ですが、得意なことが違います。</p>
 
 <div class="table-wrap">
   <table>
     <thead>
-      <tr><th>分け方</th><th>やり方</th><th>特徴</th></tr>
+      <tr><th>方法</th><th>やり方</th><th>向いている場面</th></tr>
     </thead>
     <tbody>
-      <tr><th>固定長</th><td>500 文字ごとなど、決めた長さで切る</td><td>実装は簡単。文の途中で切れることがある</td></tr>
-      <tr><th>オーバーラップ付き</th><td>500 文字ずつ、前後 100 文字を重ねて切る</td><td>境目で文脈が途切れるのを和らげる。重ねた分だけ件数が増える</td></tr>
-      <tr><th>構造ベース</th><td>見出し、段落、表、ページ、スライドの単位で切る</td><td>マニュアルや規程のように構造がはっきりした文書でよく効く</td></tr>
-      <tr><th>意味ベース</th><td>文どうしの埋め込みの近さを見て、話題が変わる所で切る</td><td>構造のない長い文章に向く。切る処理に埋め込みの費用がかかる</td></tr>
+      <tr><th>RAG</th><td>質問のたびに文書を検索し、関係する部分だけをプロンプトに入れる</td><td>文書が多い、よく更新される、根拠の場所を示したい</td></tr>
+      <tr><th>長いコンテキストに入れる</th><td>文書をまるごとプロンプトに入れる</td><td>文書が少なく、コンテキストの上限に収まる。検索の作り込みが要らない代わりに、毎回のトークンの費用がかかる</td></tr>
+      <tr><th>ファインチューニング</th><td>自分のデータでモデルを追加で学習する</td><td>答え方の形式や口調、特定の作業のやり方を身に付けさせたい。事実を覚えさせて更新するのには向かない</td></tr>
     </tbody>
   </table>
 </div>
 
-<p>最初に試すなら構造ベースです。見出しや段落は、書いた人が話題の切れ目として付けたものなので、そのまま検索の単位に使えます。</p>
+<p>文書の中身に基づいて答えさせたいときは、まず RAG か長いコンテキストを考えます。文書が少ないうちは全部入れて試し、増えて収まらなくなったら RAG にする、という進め方もあります。</p>
 
-<h3>大きさの決め方</h3>
+<h2>品質を左右する場所</h2>
+
+<p>RAG の回答が悪いとき、原因の多くは LLM ではなく検索にあります。必要なチャンクが LLM に渡っていなければ、どんなに賢いモデルでも正しく答えられません。品質を左右するのは、主に次の場所です。</p>
 
 <div class="table-wrap">
   <table>
     <thead>
-      <tr><th>大きさ</th><th>起きること</th></tr>
+      <tr><th>場所</th><th>決めること</th><th>うまくいかないと</th></tr>
     </thead>
     <tbody>
-      <tr><th>小さすぎる（例：1 文）</th><td>「それ」「上記の場合」が何を指すのか分からなくなり、回答に必要な文脈が欠ける</td></tr>
-      <tr><th>大きすぎる（例：1 章まるごと）</th><td>関係のない内容が混ざって検索の精度が落ち、LLM に渡すトークンも無駄になる</td></tr>
+      <tr><th>抽出</th><td>PDF や表から文字をどう取り出すか</td><td>表の構造が崩れ、数値の意味が取れなくなる</td></tr>
+      <tr><th>チャンク分割</th><td>どこで、どの大きさで切るか</td><td>必要な文脈が欠けたり、関係のない内容が混ざったりする</td></tr>
+      <tr><th>埋め込み</th><td>どのモデルでベクトルにするか</td><td>日本語や専門用語の意味の近さを捉えられない</td></tr>
+      <tr><th>検索方式</th><td>キーワード・ベクトル・ハイブリッド、リランク</td><td>型番での検索や言い換えの質問で取りこぼす</td></tr>
+      <tr><th>回答の生成</th><td>プロンプト、渡す件数、根拠の示し方</td><td>渡した根拠から外れた回答（ハルシネーション）が出る</td></tr>
     </tbody>
   </table>
 </div>
 
-<p>日本語では 300〜1,000 文字くらいから始めることが多いです。これは出発点で、正解の大きさは文書と質問の種類で変わります。実際のデータで検索を試し、取りこぼしを見ながら調整します。</p>
+<p>どこが悪いのかは、検索と生成を分けて測ると分かります。測り方は「<a href="../rag-evaluation/">RAG の評価</a>」にまとめています。</p>
 
-<h3>チャンクの質を上げる工夫</h3>
-
-<ul>
-  <li><strong>見出しやメタデータを付ける</strong>：チャンクに文書名、章のタイトル、対象の名前を付けておくと、チャンク単体でも何の話か分かるようになり、検索で当たりやすくなります。上の例なら「保全マニュアル ＞ 3.1 ポンプ P-101 の日常点検」を本文の前に入れます。</li>
-  <li>先に Markdown に整える：Excel の帳票や Word の文書を見出し付きの Markdown に直しておくと、見出しの単位で切りやすくなります。</li>
-  <li>1 ファイル 1 テーマで書く：文書を書く側で、1 つのファイルに 1 つのテーマだけを書き、チャンクの上限に収まる長さにしておくと、1 テーマが 1 チャンクになります。</li>
-</ul>
-
-<div class="note warn">
-  <p>表を長さで区切ると、2 つ目以降のチャンクに見出しの行が入らず、数値の意味が取れなくなることがあります。表の多い資料は、区切られた結果を実物で確かめます。</p>
-</div>
-
-<h2>検索の 3 つの方式</h2>
+<h2>RAG の記事の一覧</h2>
 
 <div class="table-wrap">
   <table>
     <thead>
-      <tr><th></th><th>キーワード検索</th><th>ベクトル検索</th><th>ハイブリッド検索</th></tr>
+      <tr><th>記事</th><th>扱うこと</th></tr>
     </thead>
     <tbody>
-      <tr><th>比べるもの</th><td>単語が文書に含まれるか</td><td>質問のベクトルとチャンクのベクトルの近さ</td><td>両方の結果を 1 つの順位にまとめる</td></tr>
-      <tr><th>索引</th><td>転置インデックス</td><td>ベクトルの索引（HNSW など）</td><td>両方</td></tr>
-      <tr><th>順位の付け方</th><td>BM25</td><td>コサイン類似度など</td><td>RRF、スコアの正規化と重み付けなど</td></tr>
-      <tr><th>強いところ</th><td>型番、製品名、略語など、文字が一致しないと意味がないもの</td><td>言い換え、表記ゆれ、文章での質問</td><td>両方の強みを取れる</td></tr>
-      <tr><th>弱いところ</th><td>言い換えに弱い。「動かない」と「起動に失敗する」は別の言葉として扱われる</td><td>完全一致に弱い。型番で探して、似た文脈の別の型番が上に来ることがある</td><td>2 回検索するので少し遅く、埋め込みの費用もかかる</td></tr>
+      <tr><th><a href="../rag-chunking/">チャンク分割</a></th><td>文書を切る理由、分け方の種類、大きさ、親子チャンクなどの工夫</td></tr>
+      <tr><th><a href="../embedding-vector-search/">埋め込みとベクトル検索の仕組み</a></th><td>埋め込みモデル、近さの測り方、モデルの選び方、ANN と HNSW</td></tr>
+      <tr><th><a href="../keyword-hybrid-search/">キーワード検索とハイブリッド検索</a></th><td>転置インデックス、BM25、日本語の単語の分け方、RRF、リランク</td></tr>
+      <tr><th><a href="../vector-store-choices/">検索の置き場所の選び方</a></th><td>JSON と索引の違い、全文検索エンジン・ベクトル DB・DuckDB などの選び方</td></tr>
+      <tr><th><a href="../opensearch-basics/">OpenSearch 入門</a></th><td>マッピング、3 種類の検索クエリ、HNSW の調整値</td></tr>
+      <tr><th><a href="../rag-evaluation/">RAG の評価</a></th><td>検索の指標と生成の指標、比べる実験の進め方</td></tr>
+      <tr><th><a href="../bedrock-knowledge-bases/">Amazon Bedrock Knowledge Bases</a></th><td>登録から検索までをまとめて受け持つマネージドの RAG</td></tr>
     </tbody>
   </table>
 </div>
 
-<p>実際の質問には、型番や固有の名前（完全一致が要るもの）と、状況の説明（言い換えが多いもの）が混ざります。どちらか一方では取りこぼすので、ハイブリッド検索が基本の選択肢になります。</p>
-
-<h3>キーワード検索の仕組み</h3>
-
-<p>キーワード検索は、登録のときに本文を単語（トークン）に分け、「単語 → その単語を含む文書」の対応表を作っておきます。これが転置インデックスです。検索のときは質問も同じ規則で単語に分け、表を引いて文書を集めます。</p>
-
-<p>日本語は単語の間に空白がないので、分け方の規則（アナライザー）が要ります。代表的な方式は 2 つです。</p>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>方式</th><th>分け方</th><th>例：「ポンプの圧力が低下した」</th><th>向き・不向き</th></tr>
-    </thead>
-    <tbody>
-      <tr><th>形態素解析</th><td>辞書で品詞を判定して単語に分け、活用を原形に戻し、助詞などを捨てる</td><td>ポンプ / 圧力 / 低下 / する</td><td>単語の単位で正確に一致する。辞書にない専門用語は細かく切れることがある</td></tr>
-      <tr><th>n-gram（2 文字ずつ）</th><td>文字を 2 文字ずつずらして切り出す</td><td>ポン / ンプ / プの / の圧 / 圧力 / …</td><td>辞書に頼らないので、どんな語でも部分一致で引っかかる。関係のない文書も当たりやすい</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<p>2 つを両方使い、形態素解析の一致を重く、n-gram の一致を軽く採点して足し合わせる構成もあります。正確な一致を優先しつつ、辞書にない語も拾えます。全角・半角などの表記の違いは、登録と検索の前に正規化（Unicode の NFKC など）でそろえます。</p>
-
-<p>集めた文書の順位は、BM25 という計算式で付けるのが一般的です。検索の言葉が文書に多く出てくるほど高く、どの文書にも出てくるありふれた言葉ほど低く、長い文書ほど少し割り引きます。OpenSearch と Elasticsearch の既定の方式です。</p>
-
-<div class="note warn">
-  <p>ハイフンなどの記号を含む型番は、アナライザーによって記号の位置で分割されることがあります。似た番号の別の文書も同じように当たるので、型番での検索は実際のデータで試して確かめます。</p>
-</div>
-
-<h3>ベクトル検索の仕組み</h3>
-
-<p>埋め込みモデルは、意味の近い文章ほど近いベクトルになるように学習されています。「圧力が規定値を下回った」と「圧が低めに外れた」は、使っている言葉は違っても近いベクトルになります。</p>
-
-<ul>
-  <li><strong>近さの測り方</strong>：2 つのベクトルの向きがどれだけそろっているか（コサイン類似度）で測ることが多いです。1 は同じ向き、0 は無関係です。長さが 1 にそろえてあるベクトル（OpenAI の埋め込みなど）では、コサイン類似度・内積・ユークリッド距離のどれで並べても同じ順になります。</li>
-  <li>近傍探索：チャンクが数十万件あると、質問のベクトルと全件を比べるのは時間がかかります。そこで HNSW などの近似最近傍探索（ANN）の索引を作り、近いものを少ない比較で探します。厳密な上位とわずかにずれることがあります。</li>
-  <li>モデルへの依存：ベクトルは、作った埋め込みモデルの中でしか意味を持ちません。次元数が同じでも、別のモデルのベクトルどうしを比べても意味のある結果になりません。モデルを変えるときは、全件のベクトルを作り直します。</li>
-</ul>
-
-<h3>ハイブリッド検索の順位のまとめ方</h3>
-
-<p>キーワード検索の BM25 のスコア（上限がなく、数十になることもある）と、ベクトル検索の類似度（おおむね 0〜1）は尺度が違うので、そのままでは足せません。まとめ方には次の方式があります。</p>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>方式</th><th>やり方</th><th>特徴</th></tr>
-    </thead>
-    <tbody>
-      <tr><th>RRF</th><td>スコアを使わず順位だけを使う。文書ごとに、各検索での順位 r から 1 / (60 + r) を求めて足し、合計で並べる</td><td>尺度の違いを気にしなくてよく、調整もほぼ要らない。両方で上位の文書が強くなり、片方にしか出ない文書は下がりやすい</td></tr>
-      <tr><th>正規化 + 重み付け</th><td>それぞれのスコアを 0〜1 に直し、重み（例：キーワード 0.3、ベクトル 0.7）を付けて足す</td><td>重みで寄せ方を調整できる。重みを決めるには評価が要る</td></tr>
-      <tr><th>交互に並べる</th><td>キーワード検索の 1 位、ベクトル検索の 1 位、キーワードの 2 位、…と交互に並べ、同じチャンクは 1 つにまとめる</td><td>両方の上位が同じ数だけ必ず入る。片方だけで当たった文書も落ちない。並びの順位そのものには意味がない</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<p>RRF の計算例です。文書 A がキーワード検索で 1 位、ベクトル検索で 3 位なら 1/61 + 1/63 ≒ 0.0323。文書 B がベクトル検索でだけ 1 位なら 1/61 ≒ 0.0164 で、A が上に来ます。</p>
-
-<p>上位 N 件を LLM がまとめて読む使い方では、並び順よりも「必要な文書が N 件の中に入っているか」が大事です。型番の完全一致のように片方だけで当たる文書を落としたくないなら、交互に並べる方式も選択肢になります。</p>
-
-<h3>検索の精度を上げる工夫</h3>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>工夫</th><th>中身</th></tr>
-    </thead>
-    <tbody>
-      <tr><th>メタデータでの絞り込み</th><td>製品、種類、部門などの欄で検索の対象を先に絞る</td></tr>
-      <tr><th>クエリの書き換え</th><td>会話の文脈から、検索に向いた言葉を LLM が作る</td></tr>
-      <tr><th>リランク</th><td>多めに取った候補を、質問と候補の組で精密に採点するモデル（クロスエンコーダー）で並べ直す</td></tr>
-      <tr><th>同義語の辞書</th><td>略語と正式名のような言い換えを、キーワード検索の辞書に登録する</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<p>どれを入れるかは、評価用の質問を用意して、取りこぼしの出方を見てから決めます。最初から全部入れる必要はありません。</p>
-
-<h2>検索の置き場所：データをどこに置いて検索するか</h2>
-
-<p>ここまでの検索を実際に動かすには、チャンクとベクトルを置いて検索できる場所が要ります。OpenSearch はその 1 つで、ほかにも選択肢があります。先に全体を見てから、OpenSearch を詳しく見ます。</p>
-
-<h3>データが通る 4 つの段階</h3>
-
-<p>「JSON で持つか、ベクトル DB に入れるか」と迷うことがありますが、この 2 つは同じものを比べる言葉ではありません。JSON はデータの書き方（受け渡しの形式）で、ベクトル DB はデータを置いて検索する場所です。RAG のデータは次の段階を通ります。</p>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>段階</th><th>形</th><th>人が読めるか</th></tr>
-    </thead>
-    <tbody>
-      <tr><th>① 原本</th><td>Word、Excel、PDF、Markdown</td><td>読める</td></tr>
-      <tr><th>② 整えた文書</th><td>1 ファイル 1 テーマに書き直した Markdown や Word</td><td>読める。人も AI も直せる</td></tr>
-      <tr><th>③ チャンク</th><td>JSON（本文 + メタデータ + ベクトル）。登録の処理の中で作られる</td><td>本文は読める。ベクトルは数値の並びで、人には意味が読めない</td></tr>
-      <tr><th>④ 索引</th><td>検索エンジンの内部の形（転置インデックス、HNSW のグラフ）</td><td>読めない。検索 API で引く</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<p>③ のチャンク 1 件は、たとえば次のような JSON です。欄の名前は例です。</p>
-
-<pre data-file="チャンク 1 件の例"><code class="language-json">{
-  "title": "保全マニュアル.docx",
-  "heading": "3.1 ポンプ P-101 の日常点検",
-  "content": "吐出圧が 0.5 MPa を下回った場合は …",
-  "content_vector": [0.0123, -0.0456, 0.0078, "… 1536 個"],
-  "url": "https://example.com/docs/maintenance-manual.docx",
-  "page": 12,
-  "category": "点検"
-}</code></pre>
-
-<p>JSON は ③ で運ぶときの形で、検索できるのは ④ に入ってからです。</p>
-
-<h3>JSON のファイルだけで検索するとどうなるか</h3>
-
-<p>チャンクとベクトルを JSON のファイルにしてストレージに置くこと自体はできます。ただしファイルのままでは検索できないので、使うたびにプログラムが全件を読み込み、質問のベクトルと全件の類似度を計算することになります。</p>
-
-<ul>
-  <li>数千件程度なら全件の計算でも十分速いので、試作では使われます。</li>
-  <li>キーワード検索（転置インデックス、BM25、日本語の単語の分け方）は自分で作ることになります。</li>
-  <li>閲覧権限の確認、差分の更新、同時の検索も自分で作ることになります。</li>
-</ul>
-
-<p>そのため本番の RAG では、ファイルは保管と受け渡し用、検索は専用の置き場所、と分けるのが普通です。</p>
-
-<h3>置き場所の種類</h3>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>種類</th><th>例</th><th>キーワード検索</th><th>特徴</th></tr>
-    </thead>
-    <tbody>
-      <tr><th>全文検索エンジン + ベクトル</th><td>OpenSearch、Elasticsearch、Azure AI Search</td><td>強い</td><td>日本語の単語の分け方、BM25、絞り込みがそろっている。ハイブリッド検索の標準的な選択肢</td></tr>
-      <tr><th>ベクトル専用 DB</th><td>Pinecone、Qdrant、Weaviate、Milvus</td><td>製品による</td><td>ベクトル検索の性能と規模に強い。日本語のキーワード検索は製品ごとに確かめる</td></tr>
-      <tr><th>RDB の拡張</th><td>PostgreSQL + pgvector</td><td>PostgreSQL の全文検索（日本語は拡張が要る）</td><td>業務データと同じ DB で、SQL で結合して絞り込める</td></tr>
-      <tr><th>組み込み型の DB</th><td>DuckDB、SQLite + 拡張</td><td>拡張で対応</td><td>サーバーを立てず、アプリやスクリプトの中で動く。試作、評価、手元での分析に向く</td></tr>
-      <tr><th>オブジェクトストレージ型</th><td>Amazon S3 Vectors</td><td>なし</td><td>安い。ベクトル検索だけ</td></tr>
-      <tr><th>マネージドの RAG</th><td>Amazon Bedrock Knowledge Bases など</td><td>裏の置き場所による</td><td>抽出、分割、埋め込み、索引をまとめて受け持つ。置き場所は上のどれかを選ぶ</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<p>各製品の機能は更新が速いので、この表は 2026 年 12 月時点の大まかな分類です。選ぶときは公式ドキュメントで確かめます。</p>
-
-<h3>DuckDB：サーバーを立てずに試す</h3>
-
-<p>DuckDB は、アプリやスクリプトの中に組み込んで使う分析用のデータベースです。サーバーを立てる必要がなく、Python なら <code>pip install duckdb</code> だけで使えます。Parquet や CSV、JSON のファイルを SQL で直接読めるのが特徴です。</p>
-
-<p>ベクトルは固定長の配列（<code>FLOAT[1536]</code> など）として列に持てます。類似度の関数が本体に入っているので、全件を比べる検索は SQL だけで書けます。</p>
-
-<pre data-file="DuckDB で全件を比べるベクトル検索"><code class="language-sql">-- チャンクの表。v が埋め込みのベクトル（例では 3 次元）
-CREATE TABLE chunks (id INTEGER, body VARCHAR, v FLOAT[3]);
-
--- 質問のベクトルに近い順に上位 5 件
-SELECT id, body,
-       array_cosine_similarity(v, [1, 0, 0]::FLOAT[3]) AS score
-FROM chunks
-ORDER BY score DESC
-LIMIT 5;</code></pre>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>機能</th><th>DuckDB での扱い</th></tr>
-    </thead>
-    <tbody>
-      <tr><th>全件を比べるベクトル検索</th><td>本体の関数（<code>array_cosine_similarity</code>、<code>array_distance</code> など）でできる</td></tr>
-      <tr><th>近傍探索の索引（HNSW）</th><td><code>vss</code> 拡張を入れて使う</td></tr>
-      <tr><th>キーワード検索（BM25）</th><td><code>fts</code> 拡張を入れて使う。日本語の形態素解析は入っていないので、先に単語に分けておくなどの工夫が要る</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<div class="note warn">
-  <p>確かめた範囲：本体の関数での検索は DuckDB 2.0.1 で動かして確認しました。<code>vss</code> と <code>fts</code> は別に入れる拡張であることまで確認し、拡張そのものの動作は試せていません。使うときは公式ドキュメントで制限を確かめます。</p>
-</div>
-
-<p>DuckDB が向くのは、試作、検索方式の比較や評価、手元での分析です。1 つのプロセスの中で動く作りなので、大勢が同時に検索したり、複数の処理が同時に書き込んだりするサービスの置き場所には、検索エンジンやサーバー型の DB のほうが向きます。</p>
-
-<h3>選び方の目安</h3>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>状況</th><th>まず考える候補</th></tr>
-    </thead>
-    <tbody>
-      <tr><th>仕組みを試したい、数千〜数万件で評価したい</th><td>DuckDB などの組み込み型、または JSON の全件比較</td></tr>
-      <tr><th>型番や固有名での検索が多く、日本語のキーワード検索が要る</th><td>全文検索エンジン + ベクトル（OpenSearch など）</td></tr>
-      <tr><th>すでに PostgreSQL があり、業務データと一緒に絞り込みたい</th><td>pgvector</td></tr>
-      <tr><th>ベクトル検索だけでよく、件数がとても多い</th><td>ベクトル専用 DB、オブジェクトストレージ型</td></tr>
-      <tr><th>基盤を自分で運用したくない</th><td>マネージドの RAG</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<h3>ほかのシステムと共有するときの単位</h3>
-
-<p>ベクトルは埋め込みモデルに依存するので、ベクトル入りの JSON を渡しても、相手が別のモデルを使っていればそのままでは使えません。相手は自分のモデルでベクトルを作り直すことになります。</p>
-
-<p>したがって、共有の単位は ① 原本と ② 整えた文書（人が読める文書）にするのがよいです。索引（③④）は置き場所ごとに持ち、いつでも作り直せるものとして扱います。置き場所を乗り換えるときも、①② があれば作り直せます。</p>
-
-<h2>OpenSearch を詳しく見る</h2>
-
-<p>OpenSearch は、オープンソースの検索・分析エンジンです。2021 年に Elasticsearch のライセンスが変わったとき、AWS が Elasticsearch 7.10 から分岐して作りました。ライセンスは Apache License 2.0 で、2024 年からは Linux Foundation の OpenSearch Software Foundation が開発を主導しています。</p>
-
-<p>内部の検索ライブラリは Elasticsearch と同じ Apache Lucene で、問い合わせの書き方（Query DSL）もよく似ています。AWS のマネージドサービスとして Amazon OpenSearch Service と、サーバーの台数を意識しない Amazon OpenSearch Serverless があります。</p>
-
-<p>RAG の置き場所として選ばれやすい理由は、キーワード検索とベクトル検索を 1 つのエンジンで持てることです。同じドキュメントに本文とベクトルを入れ、同じ絞り込み条件をどちらの検索にも使えます。</p>
-
-<h3>基本の用語</h3>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>用語</th><th>意味</th></tr>
-    </thead>
-    <tbody>
-      <tr><th>インデックス</th><td>文書を入れる単位。RDB の表に当たる</td></tr>
-      <tr><th>エイリアス</th><td>インデックスの別名。指す先を切り替えられるので、新しいインデックスを作ってから向きを変える入れ替えに使う</td></tr>
-      <tr><th>ドキュメント</th><td>1 件のデータ。JSON で表す。RAG では 1 チャンクを 1 ドキュメントにすることが多い</td></tr>
-      <tr><th>マッピング</th><td>ドキュメントの欄と型の定義。RDB のスキーマに当たる</td></tr>
-      <tr><th>アナライザー</th><td>text 型の欄を単語に分ける規則。日本語の形態素解析には kuromoji が使える</td></tr>
-      <tr><th>シャード・レプリカ</th><td>インデックスを分割して複数のサーバーに置く単位と、その複製</td></tr>
-      <tr><th>Query DSL</th><td>検索の条件を JSON で書く書き方</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<h3>インデックスを作る</h3>
-
-<p>本文を入れる text 型の欄と、ベクトルを入れる <code>knn_vector</code> 型の欄を、同じインデックスに定義します。ベクトル検索を使うには、設定で <code>index.knn</code> を有効にします。</p>
-
-<pre data-file="PUT /docs"><code class="language-json">{
-  "settings": { "index.knn": true },
-  "mappings": {
-    "properties": {
-      "content": { "type": "text", "analyzer": "kuromoji" },
-      "content_vector": {
-        "type": "knn_vector",
-        "dimension": 1536,
-        "method": { "name": "hnsw", "engine": "lucene", "space_type": "cosinesimil" }
-      },
-      "category": { "type": "keyword" }
-    }
-  }
-}</code></pre>
-
-<ul>
-  <li><code>content</code>：キーワード検索の対象です。<code>kuromoji</code> アナライザーは日本語用のプラグインで提供されます。</li>
-  <li><code>content_vector</code>：<code>dimension</code> は埋め込みモデルの次元数に合わせます。<code>method</code> で近傍探索の方式（HNSW など）、実装のエンジン（Lucene、Faiss）、近さの測り方を選びます。</li>
-  <li><code>category</code>：絞り込みに使う欄です。keyword 型は単語に分けず、値そのもので一致を見ます。</li>
-</ul>
-
-<h3>キーワード検索のクエリ</h3>
-
-<p>Query DSL では、<code>bool</code> の中に条件を組み合わせます。<code>must</code> は必須で採点に使う条件、<code>should</code> は当たれば加点する条件、<code>filter</code> は絞り込むだけで採点しない条件です。</p>
-
-<pre data-file="GET /docs/_search"><code class="language-json">{
-  "size": 5,
-  "query": {
-    "bool": {
-      "must": [{ "match": { "content": "ポンプ 圧力 低い" } }],
-      "filter": [{ "term": { "category": "点検" } }]
-    }
-  }
-}</code></pre>
-
-<h3>ベクトル検索のクエリ</h3>
-
-<p>質問をアプリの側で埋め込みモデルに通し、できたベクトルを <code>knn</code> クエリで渡します。<code>k</code> は取り出す件数です。<code>filter</code> を付けると、絞り込んだ範囲の中で近いものを探します。</p>
-
-<pre data-file="GET /docs/_search"><code class="language-json">{
-  "size": 5,
-  "query": {
-    "knn": {
-      "content_vector": {
-        "vector": [0.0123, -0.0456, "… 1536 個"],
-        "k": 5,
-        "filter": { "term": { "category": "点検" } }
-      }
-    }
-  }
-}</code></pre>
-
-<p>OpenSearch の側から外部の埋め込みモデルを呼ぶ機能（ML Commons、neural search）もあります。アプリの側でベクトルを作って渡す形のほうが、仕組みは単純です。</p>
-
-<h3>ハイブリッド検索のクエリ</h3>
-
-<p>OpenSearch 2.10 から、<code>hybrid</code> クエリと検索パイプラインで、2 つの検索の結果を 1 つにまとめられます。まず、スコアの直し方と重みを決めたパイプラインを作ります。</p>
-
-<pre data-file="PUT /_search/pipeline/hybrid-pipeline"><code class="language-json">{
-  "phase_results_processors": [
-    {
-      "normalization-processor": {
-        "normalization": { "technique": "min_max" },
-        "combination": {
-          "technique": "arithmetic_mean",
-          "parameters": { "weights": [0.3, 0.7] }
-        }
-      }
-    }
-  ]
-}</code></pre>
-
-<p>検索のときに、このパイプラインを指定して <code>hybrid</code> クエリを送ります。<code>queries</code> の並び順が、重みの並び順（キーワード 0.3、ベクトル 0.7）に対応します。</p>
-
-<pre data-file="GET /docs/_search?search_pipeline=hybrid-pipeline"><code class="language-json">{
-  "size": 5,
-  "query": {
-    "hybrid": {
-      "queries": [
-        { "match": { "content": "ポンプ 圧力 低い" } },
-        { "knn": { "content_vector": { "vector": [0.0123, "… 1536 個"], "k": 5 } } }
-      ]
-    }
-  }
-}</code></pre>
-
-<p>2.19 からは、正規化の代わりに RRF でまとめるパイプラインも選べます。標準機能を使わず、キーワード検索とベクトル検索を別々に呼んでアプリの側でまとめる作りも可能で、交互に並べる方式などはこの形で実装します。</p>
-
-<div class="note warn">
-  <p>この節のクエリは、OpenSearch のドキュメントの書き方に沿って組み立てた例で、この記事のために実際のクラスターでは動かしていません。バージョンによって書き方や使える値が変わるので、使う環境のバージョンのドキュメントで確かめます。</p>
-</div>
-
-<h3>HNSW の調整値</h3>
-
-<div class="table-wrap">
-  <table>
-    <thead>
-      <tr><th>値</th><th>意味</th><th>大きくすると</th></tr>
-    </thead>
-    <tbody>
-      <tr><th><code>m</code></th><td>グラフの 1 点から張るつながりの数</td><td>精度が上がる。メモリを多く使う</td></tr>
-      <tr><th><code>ef_construction</code></th><td>索引を作るときに調べる候補の数</td><td>索引の質が上がる。登録が遅くなる</td></tr>
-      <tr><th><code>ef_search</code></th><td>検索のときに調べる候補の数</td><td>取りこぼしが減る。検索が遅くなる</td></tr>
-    </tbody>
-  </table>
-</div>
-
-<p>最初は既定値のままで始め、取りこぼしが問題になってから調整すれば十分です。</p>
+<p>LLM アプリの評価の一般論は「<a href="../llm-evaluation/">LLM アプリの評価の進め方</a>」と「<a href="../llm-evaluation-scoring/">LLM の出力の採点方法</a>」、作って運用し続けるための全体の地図は「<a href="../llmops-overview/">LLMOps の全体像</a>」にあります。</p>
 
 <h2>用語</h2>
 
@@ -568,7 +172,6 @@ LIMIT 5;</code></pre>
       <tr><th>n-gram</th><td>文字を n 文字ずつずらして切り出す分け方</td></tr>
       <tr><th>RRF</th><td>Reciprocal Rank Fusion。複数の検索結果を、順位だけを使って 1 つの順位にまとめる方式</td></tr>
       <tr><th>リランク</th><td>検索で多めに取った候補を、精密に採点するモデルで並べ直すこと</td></tr>
-      <tr><th>NDJSON</th><td>JSON を 1 行 1 件で並べた形式。OpenSearch の Bulk API で使う</td></tr>
     </tbody>
   </table>
 </div>
@@ -577,18 +180,13 @@ LIMIT 5;</code></pre>
 
 <ul>
   <li>RAG は、文書を検索して見つかった部分を LLM に渡す方式で、「登録」と「検索・回答」の 2 つの処理に分かれます。</li>
-  <li>文書はチャンクに切って登録します。まずは見出しや段落などの構造で切り、大きさは実際のデータで調整します。</li>
-  <li>型番のような文字の一致はキーワード検索、言い換えの多い文章での質問はベクトル検索が得意です。両方を組み合わせるハイブリッド検索が基本の選択肢になります。</li>
-  <li>検索の置き場所には種類があります。試すだけなら DuckDB などの組み込み型、日本語のキーワード検索も要る本番なら OpenSearch などの全文検索エンジンが候補です。</li>
-  <li>ベクトルと索引は作り直せるものとして扱い、共有や保管の単位は人が読める文書にします。</li>
+  <li>文書が多い、よく更新される、根拠を示したいときに向きます。答え方を身に付けさせたいならファインチューニングが向きます。</li>
+  <li>回答の質は検索で決まることが多く、抽出・チャンク分割・埋め込み・検索方式のどこが悪いかを、評価で切り分けます。</li>
 </ul>
 
 <h2>参考リンク</h2>
 
 <ul class="links">
-  <li><a href="https://docs.opensearch.org/" rel="noopener">OpenSearch ドキュメント</a>：k-NN、hybrid クエリ、検索パイプライン</li>
-  <li><a href="https://github.com/opensearch-project/OpenSearch" rel="noopener">opensearch-project/OpenSearch</a>：OpenSearch のソース</li>
+  <li><a href="https://arxiv.org/abs/2005.11401" rel="noopener">Lewis ほか「Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks」</a>：RAG という名前を付けた 2020 年の論文</li>
   <li><a href="https://platform.openai.com/docs/guides/embeddings" rel="noopener">OpenAI Embeddings ガイド</a>：埋め込みモデルと次元数</li>
-  <li><a href="https://github.com/pgvector/pgvector" rel="noopener">pgvector/pgvector</a>：PostgreSQL のベクトル検索拡張</li>
-  <li><a href="https://duckdb.org/docs/" rel="noopener">DuckDB ドキュメント</a>：配列の関数、vss 拡張、fts 拡張</li>
 </ul>

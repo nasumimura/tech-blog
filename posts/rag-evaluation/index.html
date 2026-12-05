@@ -1,0 +1,474 @@
+<!--
+title: RAG の評価：検索と生成を分けて測る
+date: 2026-12-05
+tags: [rag, llmops, evaluation]
+series: RAG
+order: 7
+cover: straight-ruler, magnifying-glass-tilted-left, bar-chart
+summary: RAG の品質を「検索」と「生成」に分けて測る方法。評価データの作り方、Recall@k・MRR・nDCG などの検索の指標、忠実性などの生成の指標、チャンクの大きさや検索方式を比べる実験の進め方、本番での見方まで。
+-->
+<p>RAG の回答が悪いとき、原因は大きく 2 つに分かれます。検索で必要なチャンクを取れていないのか、取れているのに生成で外したのかです。この記事では、RAG の品質をこの 2 つに分けて数字で測る方法を整理します。チャンクの大きさ、ハイブリッド検索の重み、リランクの有無といった設定を、感覚ではなく評価の結果で決めるための土台です。</p>
+
+<p>RAG の仕組みそのものは「<a href="../vector-search-and-rag/">RAG の仕組みと全体像</a>」に、評価データの一般論は「<a href="../llm-evaluation/">LLM アプリの評価の進め方</a>」に、LLM による採点（LLM-as-a-Judge）の偏りは「<a href="../llm-evaluation-scoring/">LLM の出力の採点方法</a>」にまとめています。ここでは RAG 特有の話に絞ります。</p>
+
+<style>
+.rge-math { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+</style>
+
+<h2>なぜ検索と生成を分けて測るのか</h2>
+
+<p>RAG は「検索してから生成する」2 段の処理です。最後の回答だけを見て「正しい・正しくない」を数えても、どちらの段で失敗したのかは分かりません。直す場所が分からないまま、チャンクの大きさを変えたりプロンプトを変えたりすることになります。</p>
+
+<p>そこで、検索の結果（上位 k 件のチャンク）と、生成の結果（回答）を別々に採点します。検索は「正解のチャンク」と比べ、生成は「渡したチャンク」と「正解の回答」と比べます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 350" width="400" role="img" aria-label="質問から検索、上位 k 件のチャンク、生成、回答へと進む流れ。上位 k 件のチャンクを正解のチャンクと比べるのが検索の評価、回答を渡したチャンクや正解の回答と比べるのが生成の評価" font-family="sans-serif">
+    <defs>
+      <marker id="rge-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="200" height="44" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="110" y="38" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">質問</text>
+    <line x1="110" y1="56" x2="110" y2="74" stroke="#1a1a1a" stroke-width="2" marker-end="url(#rge-arrow)"/>
+    <rect x="10" y="78" width="200" height="44" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="110" y="106" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">検索</text>
+    <line x1="110" y1="124" x2="110" y2="142" stroke="#1a1a1a" stroke-width="2" marker-end="url(#rge-arrow)"/>
+    <rect x="10" y="146" width="200" height="52" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="110" y="168" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">上位 k 件のチャンク</text>
+    <text x="110" y="188" text-anchor="middle" font-size="13" fill="#65717b">LLM に渡す根拠</text>
+    <line x1="110" y1="200" x2="110" y2="218" stroke="#1a1a1a" stroke-width="2" marker-end="url(#rge-arrow)"/>
+    <rect x="10" y="222" width="200" height="44" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="110" y="250" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">生成（LLM）</text>
+    <line x1="110" y1="268" x2="110" y2="286" stroke="#1a1a1a" stroke-width="2" marker-end="url(#rge-arrow)"/>
+    <rect x="10" y="290" width="200" height="52" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="110" y="312" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">回答</text>
+    <text x="110" y="332" text-anchor="middle" font-size="13" fill="#65717b">引用付き</text>
+
+    <line x1="212" y1="172" x2="228" y2="172" stroke="#3ea8ff" stroke-width="2" stroke-dasharray="4 3"/>
+    <rect x="230" y="132" width="160" height="80" rx="10" fill="#ffffff" stroke="#3ea8ff" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="310" y="156" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">検索の評価</text>
+    <text x="310" y="178" text-anchor="middle" font-size="13" fill="#1a1a1a">正解のチャンクと比べる</text>
+    <text x="310" y="200" text-anchor="middle" font-size="13" fill="#65717b">Recall@k、MRR など</text>
+
+    <line x1="212" y1="316" x2="228" y2="316" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="4 3"/>
+    <rect x="230" y="262" width="160" height="80" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="310" y="286" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">生成の評価</text>
+    <text x="310" y="308" text-anchor="middle" font-size="13" fill="#1a1a1a">チャンク・正解と比べる</text>
+    <text x="310" y="330" text-anchor="middle" font-size="13" fill="#65717b">忠実性など</text>
+  </svg>
+  <figcaption>検索の出口（上位 k 件）と生成の出口（回答）で、それぞれ別の物差しを当てる。</figcaption>
+</figure>
+
+<h3>結果の組み合わせで直す場所が決まる</h3>
+
+<p>検索と生成を分けて採点すると、1 件ごとの失敗を次の 4 つに分類できます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>検索</th><th>生成</th><th>状態</th><th>直す場所</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>取れた</td><td>正しく答えた</td><td>問題なし</td><td>—</td></tr>
+      <tr><td>取れた</td><td>外した、資料にないことを足した</td><td>生成の問題</td><td>プロンプト、モデル、渡すチャンクの数や並べ方</td></tr>
+      <tr><td>取れなかった</td><td>「資料に見当たらない」と答えた</td><td>検索の問題</td><td>チャンクの切り方、検索方式、k、リランク、検索クエリの作り方</td></tr>
+      <tr><td>取れなかった</td><td>もっともらしく答えた</td><td>両方の問題</td><td>検索を直し、根拠がないときは答えないようにプロンプトを直す</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>最後の行がいちばん危険です。根拠なしに答えているので、利用者には誤りだと分かりません。</p>
+
+<h2>評価データを作る</h2>
+
+<p>評価には、質問と、その質問の「正解」の組を集めたデータが要ります。RAG では正解を 2 種類持つのが特徴です。</p>
+
+<h3>1 件の形：質問・正解の回答・正解の根拠</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>項目</th><th>中身</th><th>使う指標</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>質問</th><td>利用者が実際に聞きそうな文</td><td>すべて</td></tr>
+      <tr><th>正解の回答</th><td>人が確かめた、あるべき回答</td><td>正解との一致、コンテキストの再現率</td></tr>
+      <tr><th>正解の根拠</th><td>答えが書いてある文書と箇所（章、ページ、該当の文）</td><td>Recall@k、MRR、nDCG など検索の指標</td></tr>
+      <tr><th>答えられるか</th><td>答えが文書の中にあるかどうか</td><td>「答えられない」と言えたかの判定</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>JSON Lines で持つと、1 行 1 件で扱いやすくなります。文書名や数値は説明用の架空のものです。</p>
+
+<pre data-file="eval/questions.jsonl"><code class="language-json">{"id": "q001", "question": "P-101 の吐出圧が低いときは何を確認する？", "reference_answer": "吐出圧が 0.5 MPa を下回った場合は、吸込側のストレーナーの詰まりを確認する。改善しない場合は運転を止めて保全担当に連絡する。", "reference_sources": [{"doc": "pump-maintenance-manual.pdf", "section": "3.1 日常点検", "quote": "吐出圧が 0.5 MPa を下回った場合は"}], "answerable": true}
+{"id": "q002", "question": "P-101 の吐出圧の正常範囲は？", "reference_answer": "0.5〜0.8 MPa。", "reference_sources": [{"doc": "pump-maintenance-manual.pdf", "section": "5.2 判定基準", "quote": "吐出圧 0.5〜0.8 MPa"}], "answerable": true}
+{"id": "q003", "question": "P-101 の購入価格はいくら？", "reference_answer": "資料には記載がない。", "reference_sources": [], "answerable": false}</code></pre>
+
+<h3>正解の根拠は「チャンクの ID」ではなく「文書と箇所」で持つ</h3>
+
+<p>チャンクの大きさや切り方を比べたいときに、正解を「チャンク 12 番」のように ID で持っていると、切り方を変えた途端に ID がずれて使えなくなります。</p>
+
+<p>正解は文書名と箇所（章や該当の文）で持っておき、採点のときに「取れたチャンクが、その箇所を含んでいるか」で判定します。こうすると、<strong>同じ評価データのまま、切り方の違う索引どうしを比べられます</strong>。</p>
+
+<h3>LLM で質問を作る方法と注意</h3>
+
+<p>質問を人が 1 件ずつ書くのは手間がかかるので、文書のチャンクを LLM に渡して「このチャンクで答えられる質問と、その答え」を作らせる方法がよく使われます。作った元のチャンクが、そのまま正解の根拠になります。Ragas にもこの機能があり、1 つのチャンクで答えられる質問（single-hop）と、複数のチャンクを組み合わせないと答えられない質問（multi-hop）を作り分けられます。</p>
+
+<p>ただし、作った質問には次の偏りが出やすいので、人が目を通して直します。</p>
+
+<ul>
+  <li>文書の言葉をそのまま使った質問になりやすい。実際の利用者は「圧が上がらない」のように言い換えるので、キーワード検索に有利な、甘い評価になる</li>
+  <li>1 つのチャンクだけで答えられる質問に偏る。複数の箇所を読まないと答えられない質問は意識して足す</li>
+  <li>質問として不自然なもの、答えが 1 つに決まらないものが混ざる</li>
+</ul>
+
+<p>可能なら、問い合わせの記録など、実際に寄せられた質問を混ぜます。作った質問だけで高い点が出ても、本番の質問で同じ点が出るとは限りません。</p>
+
+<h3>答えが文書に無い質問も入れる</h3>
+
+<p>「資料には書かれていない」と答えるべき質問も、評価データに入れておきます。上の例の q003 がそれです。答えられる質問だけで評価すると、何でももっともらしく答えてしまう設定のほうが高い点になってしまいます。</p>
+
+<p>答えられない質問では、検索の指標は計算せず、「答えられないと言えたか」の割合を別に数えます。</p>
+
+<h3>何件あればよいか</h3>
+
+<p>件数に決まった答えはありません。目安として、100 件の評価データでは 1 件の違いが 1 ポイントの差になります。数ポイントの差で設定を決めるなら、差が出た質問を実際に開いて、たまたまではないかを確かめます。</p>
+
+<h2>検索の指標</h2>
+
+<p>検索の指標は、情報検索の分野で昔から使われているものです。ここでは次の例で計算します。正解の根拠は C1 と C7 の 2 つで、検索は上位 5 件をこの順で返しました。</p>
+
+<figure>
+  <svg viewBox="0 0 400 316" width="400" role="img" aria-label="検索結果の上位 5 件。1 位 C3、2 位 C1（正解）、3 位 C5、4 位 C7（正解）、5 位 C9。3 位と 4 位の間に k = 3 の区切り線" font-family="sans-serif">
+    <text x="10" y="22" font-size="14" font-weight="700" fill="#1a1a1a">質問：P-101 の吐出圧が低いときは？</text>
+    <text x="10" y="46" font-size="13" fill="#65717b">正解の根拠：C1（日常点検）と C7（判定基準）</text>
+
+    <rect x="10" y="62" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="87" font-size="14" font-weight="700" fill="#1a1a1a">1 位</text>
+    <text x="74" y="87" font-size="14" fill="#1a1a1a">C3 分解手順</text>
+
+    <rect x="10" y="110" width="380" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="135" font-size="14" font-weight="700" fill="#1a1a1a">2 位</text>
+    <text x="74" y="135" font-size="14" fill="#1a1a1a">C1 日常点検</text>
+    <text x="376" y="135" text-anchor="end" font-size="13" font-weight="700" fill="#1a1a1a">正解</text>
+
+    <rect x="10" y="158" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="183" font-size="14" font-weight="700" fill="#1a1a1a">3 位</text>
+    <text x="74" y="183" font-size="14" fill="#1a1a1a">C5 部品の交換周期</text>
+
+    <line x1="10" y1="212" x2="320" y2="212" stroke="#3ea8ff" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="390" y="217" text-anchor="end" font-size="13" font-weight="700" fill="#1a1a1a">k = 3</text>
+
+    <rect x="10" y="226" width="380" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="251" font-size="14" font-weight="700" fill="#1a1a1a">4 位</text>
+    <text x="74" y="251" font-size="14" fill="#1a1a1a">C7 圧力の判定基準</text>
+    <text x="376" y="251" text-anchor="end" font-size="13" font-weight="700" fill="#1a1a1a">正解</text>
+
+    <rect x="10" y="274" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="299" font-size="14" font-weight="700" fill="#1a1a1a">5 位</text>
+    <text x="74" y="299" font-size="14" fill="#1a1a1a">C9 熱交換器の洗浄</text>
+  </svg>
+  <figcaption>計算の例に使う検索結果。正解は 2 位と 4 位にある。</figcaption>
+</figure>
+
+<h3>Recall@k と Hit rate：上位 k 件に正解が入ったか</h3>
+
+<p>Recall@k は、正解の根拠のうち、上位 k 件に入った割合です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>指標</th><th>式</th><th>例の値</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Recall@3</th><td class="rge-math">上位 3 件に入った正解の数 ÷ 正解の数</td><td>1 ÷ 2 = 0.5</td></tr>
+      <tr><th>Recall@5</th><td class="rge-math">上位 5 件に入った正解の数 ÷ 正解の数</td><td>2 ÷ 2 = 1.0</td></tr>
+      <tr><th>Hit rate@3</th><td class="rge-math">上位 3 件に正解が 1 つでも入れば 1、なければ 0</td><td>1</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Hit rate は「1 つでも当たったか」だけを見ます。正解の根拠が 1 つだけの質問では、Recall@k と Hit rate@k は同じ値になります。どちらも質問ごとに計算し、全質問で平均します。</p>
+
+<h3>Precision@k：上位 k 件のうち正解の割合</h3>
+
+<p>Precision@k は、上位 k 件のうち正解がいくつ入っているかの割合です。例では Precision@3 = 1 ÷ 3 ≒ 0.33、Precision@5 = 2 ÷ 5 = 0.4 です。</p>
+
+<p>値が低いほど、LLM に関係のないチャンクを多く渡していることになります。トークンの無駄になり、関係のない内容に回答が引きずられる原因にもなります。</p>
+
+<h3>MRR：最初の正解が何位に来たか</h3>
+
+<p>MRR（Mean Reciprocal Rank）は、最初の正解の順位の逆数を、全質問で平均したものです。例では最初の正解が 2 位なので、この質問の値は 1 ÷ 2 = 0.5 です。</p>
+
+<p>3 つの質問で最初の正解がそれぞれ 1 位、2 位、見つからず、なら MRR = (1 + 0.5 + 0) ÷ 3 = 0.5 です。1 件目だけを見せる検索画面のように、1 位が当たるかどうかが大事な場面で効く指標です。</p>
+
+<h3>nDCG：順位の高さで重み付けする</h3>
+
+<p>nDCG（normalized Discounted Cumulative Gain）は、上位にある正解ほど高く数える指標です。順位 i の正解に 1 ÷ log<sub>2</sub>(i + 1) の点を与えて足し（DCG）、理想の並び（正解がすべて先頭）の場合の値で割ります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>計算</th><th>例の値</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>DCG@5</th><td>2 位：1 ÷ log<sub>2</sub>3 ≒ 0.631、4 位：1 ÷ log<sub>2</sub>5 ≒ 0.431、合計 ≒ 1.062</td></tr>
+      <tr><th>理想の DCG@5</th><td>1 位：1 ÷ log<sub>2</sub>2 = 1、2 位：≒ 0.631、合計 ≒ 1.631</td></tr>
+      <tr><th>nDCG@5</th><td>1.062 ÷ 1.631 ≒ 0.65</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>正解を「とても関係がある = 2、少し関係がある = 1」のように段階で付けた場合も扱えます。その場合は点の付け方（関係の度合いをそのまま使うか、2<sup>度合い</sup> − 1 にするか）に流儀が 2 つあるので、比べるときはそろえます。</p>
+
+<h3>RAG では Recall@k を中心に見る</h3>
+
+<p>検索エンジンの画面では、人は上から順に読むので、順位を重視する MRR や nDCG が大事です。RAG では、上位 k 件を LLM がまとめて読みます。k 件の中に入っていれば、1 位でも 5 位でも回答に使える可能性があります。</p>
+
+<p>そのため RAG では、<strong>まず Recall@k（LLM に渡す k での値）を見る</strong>のが基本です。入っていないものは、生成がどれだけ優秀でも使えません。MRR や nDCG は、リランクの効果を見るときや、k を小さくしたいときの補助に使います。</p>
+
+<p>検索の指標は LLM を使わずに計算できるので、速く、何度でも回せます。</p>
+
+<pre data-file="eval/retrieval_metrics.py"><code class="language-python">def recall_at_k(retrieved: list[str], relevant: set[str], k: int) -&gt; float:
+    """上位 k 件に入った正解の割合"""
+    hits = sum(1 for doc in retrieved[:k] if doc in relevant)
+    return hits / len(relevant)
+
+def reciprocal_rank(retrieved: list[str], relevant: set[str]) -&gt; float:
+    """最初の正解の順位の逆数（見つからなければ 0）"""
+    for rank, doc in enumerate(retrieved, start=1):
+        if doc in relevant:
+            return 1 / rank
+    return 0.0
+
+retrieved = ["C3", "C1", "C5", "C7", "C9"]
+relevant = {"C1", "C7"}
+print(recall_at_k(retrieved, relevant, 3))  # 0.5
+print(recall_at_k(retrieved, relevant, 5))  # 1.0
+print(reciprocal_rank(retrieved, relevant))  # 0.5</code></pre>
+
+<p>上の「文書と箇所で正解を持つ」やり方では、<code>doc in relevant</code> の部分を「チャンクの本文に正解の箇所が含まれるか」の判定に置き換えます。</p>
+
+<h2>生成の指標</h2>
+
+<p>生成の指標は、回答の文章を相手にするので、多くは LLM に判定させます。ここでは、RAG の評価ライブラリ Ragas の公式ドキュメントにある定義を元に、仕組みを説明します（2026 年 12 月時点）。</p>
+
+<h3>忠実性：回答が渡したチャンクに支えられているか</h3>
+
+<p>忠実性（faithfulness）は、回答の中の主張のうち、渡したチャンクで裏付けられるものの割合です。グラウンディング（groundedness）とも呼ばれます。計算は 3 段階です。</p>
+
+<ol>
+  <li>LLM が回答を、それ以上分けられない主張に分ける</li>
+  <li>主張ごとに、渡したチャンクから導けるかを LLM が判定する</li>
+  <li>裏付けのある主張の数 ÷ 主張の数</li>
+</ol>
+
+<figure>
+  <svg viewBox="0 0 400 488" width="400" role="img" aria-label="渡したチャンクと回答。回答を 3 つの主張に分け、2 つは根拠あり、1 つは根拠なしと判定され、忠実性は 3 分の 2" font-family="sans-serif">
+    <defs>
+      <marker id="rge-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="106" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">渡したチャンク</text>
+    <text x="24" y="58" font-size="13" fill="#1a1a1a">吐出圧が 0.5 MPa を下回ったら</text>
+    <text x="24" y="80" font-size="13" fill="#1a1a1a">ストレーナーの詰まりを確認する。</text>
+    <text x="24" y="102" font-size="13" fill="#1a1a1a">改善しなければ停止して連絡する。</text>
+
+    <rect x="10" y="128" width="380" height="106" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="24" y="152" font-size="14" font-weight="700" fill="#1a1a1a">回答</text>
+    <text x="24" y="176" font-size="13" fill="#1a1a1a">0.5 MPa を下回ったらストレーナーを確認。</text>
+    <text x="24" y="198" font-size="13" fill="#1a1a1a">改善しなければ停止して連絡。</text>
+    <text x="24" y="220" font-size="13" fill="#1a1a1a">インペラの摩耗も考えられる。</text>
+
+    <line x1="145" y1="236" x2="145" y2="260" stroke="#1a1a1a" stroke-width="2" marker-end="url(#rge-arrow2)"/>
+    <text x="160" y="254" font-size="13" fill="#65717b">LLM が主張に分けて判定</text>
+
+    <rect x="10" y="266" width="270" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="22" y="291" font-size="13" fill="#1a1a1a">① 0.5 MPa 未満でストレーナー確認</text>
+    <text x="300" y="291" font-size="13" font-weight="700" fill="#1a1a1a">根拠あり</text>
+    <rect x="10" y="314" width="270" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="22" y="339" font-size="13" fill="#1a1a1a">② 改善しなければ停止して連絡</text>
+    <text x="300" y="339" font-size="13" font-weight="700" fill="#1a1a1a">根拠あり</text>
+    <rect x="10" y="362" width="270" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="22" y="387" font-size="13" fill="#1a1a1a">③ インペラの摩耗も考えられる</text>
+    <text x="300" y="387" font-size="13" font-weight="700" fill="#65717b">根拠なし</text>
+
+    <line x1="145" y1="404" x2="145" y2="428" stroke="#1a1a1a" stroke-width="2" marker-end="url(#rge-arrow2)"/>
+    <rect x="10" y="432" width="270" height="46" rx="10" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="145" y="461" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">忠実性 = 2 ÷ 3 ≒ 0.67</text>
+  </svg>
+  <figcaption>忠実性の計算。③ は一般には正しいかもしれないが、渡したチャンクには書かれていないので「根拠なし」になる。</figcaption>
+</figure>
+
+<p>忠実性が測っているのは「正しいか」ではなく「渡した資料に書いてあるか」です。③ のように一般論としては正しい内容でも、資料にないことを足せば点が下がります。RAG では、資料の外の知識で答えると根拠を示せないので、これを減点するのが狙いです。</p>
+
+<p>忠実性は正解の回答がなくても計算できます。本番の質問と回答のログにもそのまま当てられます。</p>
+
+<h3>回答の関連性：質問に答えているか</h3>
+
+<p>回答の関連性（answer relevancy / response relevancy）は、回答が質問に対する答えになっているかを測ります。事実として正しいかは見ません。Ragas では次のように計算します。</p>
+
+<ol>
+  <li>LLM が回答だけを読んで、「この回答はどんな質問への答えか」を推測し、質問を複数作る（既定は 3 個）</li>
+  <li>作った質問と元の質問を埋め込みモデルでベクトルにし、コサイン類似度を求めて平均する</li>
+</ol>
+
+<p>質問からずれた回答や、余計な話が多い回答、一部にしか答えていない回答では、推測した質問が元の質問から離れるので点が下がります。</p>
+
+<h3>正解との一致：あるべき回答と合っているか</h3>
+
+<p>正解との一致（answer correctness）は、回答を正解の回答と比べます。Ragas では、両方を主張に分けて、次の 3 つを数えます。</p>
+
+<ul>
+  <li>TP：正解にも回答にもある主張</li>
+  <li>FP：回答にだけある主張（余計なこと、間違ったこと）</li>
+  <li>FN：正解にだけある主張（言い漏らし）</li>
+</ul>
+
+<p>これから F1 = TP ÷ (TP + 0.5 × (FP + FN)) を求め、回答と正解の意味の近さ（埋め込みの類似度）と重み付きで平均します。正解が「0.5〜0.8 MPa」で、回答が「0.5〜1.0 MPa です。運転中に測ります」なら、範囲の主張は値が違うので回答側が FP、正解側が FN に数えられます。「運転中に測る」も正解にない主張なので FP です。TP が 0 になり、点は大きく下がります。</p>
+
+<p>正解の回答が要るので、評価データでしか計算できません。そのかわり、忠実性では見つからない「資料どおりだが質問への答えとしては足りない」回答を拾えます。</p>
+
+<h3>コンテキストの適合率と再現率：LLM で判定する検索の指標</h3>
+
+<p>Ragas には、検索の結果を LLM に判定させる指標もあります。正解のチャンクを用意していなくても、正解の回答があれば検索を採点できるのが利点です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>指標</th><th>何を測るか</th><th>計算のしかた</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>コンテキストの再現率（context recall）</th><td>正解の回答に必要な情報が、取れたチャンクにそろっているか</td><td>正解の回答を主張に分け、取れたチャンクで裏付けられる主張の割合を求める</td></tr>
+      <tr><th>コンテキストの適合率（context precision）</th><td>関係のあるチャンクが上位に来ているか</td><td>各チャンクが関係あるかを LLM が判定し、関係のあるチャンクの位置での Precision@k を平均する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>コンテキストの適合率は、名前は適合率ですが順位も見ています。関係のないチャンクが 1 位、関係のあるチャンクが 2 位なら 0.5、逆なら 1.0 です。</p>
+
+<p>正解のチャンクを持っているなら、前の節の Recall@k のように LLM を使わずに計算するほうが、速く、結果もぶれません。Ragas にも、正解のチャンクや ID と文字列で比べる、LLM を使わない版があります。</p>
+
+<h3>LLM で採点するときの注意</h3>
+
+<p>生成の指標は LLM の判定に頼るので、判定役のモデルやプロンプトを変えると値が変わります。比べる実験の間は判定役をそろえ、一部の結果は人が読んで、判定が妥当かを確かめます。採点役の LLM の偏りと対策は「<a href="../llm-evaluation-scoring/">LLM の出力の採点方法</a>」にまとめています。</p>
+
+<p>日本語の文書で使う場合、判定のプロンプトは英語で書かれていることが多いので、主張の分け方などが期待どおりに動くかを数件で確かめてから使います。</p>
+
+<h2>評価で比べる実験の進め方</h2>
+
+<p>評価データと指標がそろったら、設定を変えて比べます。チャンクの大きさ、検索方式（ベクトル、キーワード、ハイブリッドとその重み）、k、リランクの有無などです。</p>
+
+<h3>1 回に 1 つだけ変える</h3>
+
+<p>2 つ以上を同時に変えると、良くなっても悪くなっても、どちらの効果か分かりません。基準の設定を決め、1 回に 1 つだけ変えて、良くなったものを採用してから次を変えます。</p>
+
+<ul>
+  <li>評価データ、判定役の LLM、生成のモデルとプロンプトは固定する</li>
+  <li>設定ごとに、どの索引・どのパラメーターで動かしたかを結果と一緒に残す</li>
+  <li>検索の設定を変えているときは、まず検索の指標だけで絞り込み、良さそうなものだけ生成まで回す（LLM の費用と時間を節約できる）</li>
+</ul>
+
+<h3>結果の表の例</h3>
+
+<p>次の表は、進め方を説明するための<strong>架空の数値</strong>です。上から順に、前の行で採用した設定から 1 つだけ変えています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>設定（変えたところ）</th><th>Recall@5</th><th>MRR</th><th>忠実性</th><th>正解との一致</th><th>判断</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>基準：500 文字、ベクトル検索、k = 5</td><td>0.72</td><td>0.58</td><td>0.88</td><td>0.70</td><td>—</td></tr>
+      <tr><td>チャンクを 1,000 文字に</td><td>0.76</td><td>0.60</td><td>0.86</td><td>0.71</td><td>保留</td></tr>
+      <tr><td>ハイブリッド検索（RRF）に</td><td>0.84</td><td>0.66</td><td>0.89</td><td>0.77</td><td>採用</td></tr>
+      <tr><td>リランクを追加（候補 30 件 → 5 件）</td><td>0.90</td><td>0.79</td><td>0.90</td><td>0.80</td><td>採用</td></tr>
+      <tr><td>k を 10 に</td><td>0.94</td><td>0.79</td><td>0.87</td><td>0.80</td><td>不採用</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>読み方の例です。</p>
+
+<ul>
+  <li>チャンクを大きくすると、k が同じでも LLM に渡す文字数が倍になる。Recall@5 が少し上がっても、それが大きさの効果か渡す量の効果かは分からないので、渡す文字数をそろえた比較（1,000 文字なら k を半分にする）もしてから決める</li>
+  <li>ハイブリッド検索で Recall が大きく上がったなら、型番のような完全一致が要る質問を、ベクトル検索だけでは取りこぼしていた可能性が高い。差が出た質問を開いて確かめる</li>
+  <li>リランクは Recall@5 と MRR の両方を上げた。そのかわり 1 回の検索が遅くなり費用も増えるので、応答時間も一緒に記録しておく</li>
+  <li>k を増やすと Recall は上がるが、関係のないチャンクも増えて忠実性が下がることがある。トークンの費用も増える</li>
+</ul>
+
+<p>合計の数字だけで決めず、良くなった質問と悪くなった質問を数件ずつ読むと、なぜ変わったかが分かり、次に試すことも見えてきます。チャンクの切り方は「<a href="../rag-chunking/">チャンク分割</a>」、検索方式と重みは「<a href="../keyword-hybrid-search/">キーワード検索とハイブリッド検索</a>」と「<a href="../embedding-vector-search/">埋め込みとベクトル検索</a>」で扱っています。</p>
+
+<h2>本番での見方</h2>
+
+<p>本番では正解の回答がないので、評価データと同じ指標はそのまま使えません。代わりに、正解がなくても取れる信号を見ます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>見るもの</th><th>分かること</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>引用の有無</th><td>回答が根拠のチャンクを示しているか。引用のない回答が増えたら、検索か生成のどちらかが崩れている</td></tr>
+      <tr><th>忠実性（一部をサンプリング）</th><td>正解がなくても計算できる。ログの一部に定期的に当てて、資料にないことを言う回答が増えていないかを見る</td></tr>
+      <tr><th>「答えられない」の割合</th><td>急に増えたら、文書の取り込み漏れや検索の不具合を疑う。0 に近すぎる場合は、根拠がなくても答えている恐れがある</td></tr>
+      <tr><th>利用者のフィードバック</th><td>良い・悪いのボタンなど。押す人は一部で、不満のあるときに偏りやすいので、割合よりも「悪い」が付いた回答の中身を読むのに使う</td></tr>
+      <tr><th>検索結果のログ</th><td>検索クエリ、取れたチャンクとスコアを残す。スコアがどれも低い質問、毎回同じ文書ばかり出る質問は、文書が足りないか検索が合っていない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>本番で見つけた失敗は、正解を付けて評価データに足します。こうすると、評価データが実際の質問に近づき、同じ失敗の再発も回帰テストで見つけられます。ログには利用者の入力が残るので、評価データに移すときは個人情報などを取り除きます。運用全体の中での位置づけは「<a href="../llmops-overview/">LLMOps の全体像</a>」にまとめています。</p>
+
+<h2>RAG の評価に使えるツール</h2>
+
+<p>2026 年 12 月時点で、公式ドキュメントで確かめられた範囲です。名前や指標の構成は変わりやすいので、使う前にその時点のドキュメントを見ます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>ツール</th><th>形</th><th>主な指標・機能</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Ragas</th><td>オープンソースの Python ライブラリ</td><td>忠実性、回答の関連性、正解との一致、コンテキストの適合率・再現率など。文書から評価用の質問を作る機能もある</td></tr>
+      <tr><th>Amazon Bedrock の RAG 評価</th><td>AWS のマネージドな評価ジョブ</td><td>「検索のみ」と「検索と生成」の 2 種類のジョブ。検索のみではコンテキストの関連性とカバレッジ、検索と生成では正しさ、完全性、忠実性、引用の適合率・カバレッジなどを LLM が採点する。Bedrock の外で動かしている RAG の結果を持ち込むこともできる</td></tr>
+      <tr><th>TruLens の RAG Triad</th><td>オープンソースのライブラリが示す 3 つの観点</td><td>コンテキストの関連性（取れたチャンクが質問に関係あるか）、グラウンディング（回答がチャンクに支えられているか）、回答の関連性（質問に答えているか）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>呼び方は違っても、中身はおおむね共通しています。「取れたチャンクは質問に合っているか」「回答はチャンクに支えられているか」「回答は質問に答えているか」の 3 つに、正解があるときは「正解と合っているか」が加わります。Ragas の API はバージョンによって書き方が変わっているので、使う版のドキュメントに合わせます。</p>
+
+<p>Bedrock 側の機能は「<a href="../bedrock-knowledge-bases/">Amazon Bedrock Knowledge Bases</a>」と「<a href="../bedrock-guardrails-evaluation/">Amazon Bedrock Guardrails と評価</a>」でも触れています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>RAG の評価は検索と生成に分ける。どちらで失敗したかで直す場所が違う</li>
+  <li>評価データは「質問・正解の回答・正解の根拠」の組。根拠はチャンクの ID ではなく文書と箇所で持つと、切り方を変えても使い回せる</li>
+  <li>答えが文書にない質問も入れて、「答えられない」と言えるかを測る</li>
+  <li>検索は Recall@k を中心に見る。MRR と nDCG は順位の質、Precision@k は余計なチャンクの多さを表す</li>
+  <li>生成は、忠実性（資料に書いてあるか）、回答の関連性（質問に答えているか）、正解との一致（あるべき回答と合っているか）で見る。多くは LLM が主張ごとに判定する</li>
+  <li>設定は 1 回に 1 つだけ変えて比べ、差が出た質問を実際に読む</li>
+  <li>本番では引用、「答えられない」の割合、フィードバック、検索ログを見て、失敗を評価データに足していく</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://arxiv.org/abs/2309.15217">Ragas: Automated Evaluation of Retrieval Augmented Generation（論文）</a></li>
+  <li><a href="https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/">Ragas：Faithfulness</a></li>
+  <li><a href="https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/answer_relevance/">Ragas：Response Relevancy</a></li>
+  <li><a href="https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/answer_correctness/">Ragas：Answer Correctness</a></li>
+  <li><a href="https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_precision/">Ragas：Context Precision</a></li>
+  <li><a href="https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_recall/">Ragas：Context Recall</a></li>
+  <li><a href="https://docs.ragas.io/en/stable/concepts/test_data_generation/rag/">Ragas：RAG の評価データの生成</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/evaluation-kb.html">Amazon Bedrock：RAG の評価</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-evaluation-metrics.html">Amazon Bedrock：RAG の評価の指標</a></li>
+  <li><a href="https://www.trulens.org/getting_started/core_concepts/rag_triad/">TruLens：RAG Triad</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Discounted_cumulative_gain">Discounted cumulative gain（Wikipedia）</a></li>
+</ul>

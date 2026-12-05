@@ -1,0 +1,185 @@
+<!--
+title: RAG の検索の置き場所の選び方
+date: 2026-12-05
+tags: [rag, vector-search, duckdb, opensearch]
+series: RAG
+order: 5
+cover: file-cabinet, card-index-dividers
+summary: RAG のチャンクとベクトルをどこに置いて検索するか。データが通る 4 つの段階、JSON のファイルだけで検索する場合の限界、全文検索エンジン・ベクトル専用 DB・pgvector・DuckDB などの種類と選び方を整理する。
+-->
+<p>RAG の検索を実際に動かすには、チャンクとベクトルを置いて検索できる場所が要ります。全文検索エンジン、ベクトル専用 DB、RDB の拡張、組み込み型の DB など選択肢は多く、向いている場面が違います。この記事では、データが通る段階を整理してから、置き場所の種類と選び方をまとめます。</p>
+
+<p>RAG の全体の流れと関連記事の一覧は「<a href="../vector-search-and-rag/">RAG の仕組みと全体像</a>」にまとめています。</p>
+
+<h2>データが通る 4 つの段階</h2>
+
+<p>「JSON で持つか、ベクトル DB に入れるか」と迷うことがありますが、この 2 つは同じものを比べる言葉ではありません。JSON はデータの書き方（受け渡しの形式）で、ベクトル DB はデータを置いて検索する場所です。RAG のデータは次の段階を通ります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="データの 4 つの段階。原本、整えた文書、チャンク（JSON）、索引の順に変わる。原本と整えた文書は人が読めて共有の単位になり、チャンクと索引は作り直せるもの。" font-family="sans-serif">
+    <defs>
+      <marker id="vstore-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="250" height="50" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="135" y="41" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">① 原本</text>
+    <line x1="135" y1="62" x2="135" y2="78" stroke="#1a1a1a" stroke-width="2" marker-end="url(#vstore-arrow)"/>
+    <rect x="10" y="82" width="250" height="50" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="135" y="113" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">② 整えた文書</text>
+    <line x1="135" y1="134" x2="135" y2="150" stroke="#1a1a1a" stroke-width="2" marker-end="url(#vstore-arrow)"/>
+    <rect x="10" y="154" width="250" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="135" y="185" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">③ チャンク（JSON）</text>
+    <line x1="135" y1="206" x2="135" y2="222" stroke="#1a1a1a" stroke-width="2" marker-end="url(#vstore-arrow)"/>
+    <rect x="10" y="226" width="250" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="135" y="257" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">④ 索引</text>
+    <path d="M272 14 h10 v114 h-10" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="290" y="64" font-size="13" fill="#1a1a1a">人が読める</text>
+    <text x="290" y="84" font-size="13" fill="#1a1a1a">共有と保管の</text>
+    <text x="290" y="102" font-size="13" fill="#1a1a1a">単位</text>
+    <path d="M272 158 h10 v114 h-10" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="290" y="198" font-size="13" fill="#65717b">モデルや</text>
+    <text x="290" y="218" font-size="13" fill="#65717b">置き場所ごとに</text>
+    <text x="290" y="238" font-size="13" fill="#65717b">作り直せる</text>
+  </svg>
+  <figcaption>データが通る 4 つの段階。検索できるのは ④ に入ってから。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>段階</th><th>形</th><th>人が読めるか</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>① 原本</th><td>Word、Excel、PDF、Markdown</td><td>読める</td></tr>
+      <tr><th>② 整えた文書</th><td>1 ファイル 1 テーマに書き直した Markdown や Word</td><td>読める。人も AI も直せる</td></tr>
+      <tr><th>③ チャンク</th><td>JSON（本文 + メタデータ + ベクトル）。登録の処理の中で作られる</td><td>本文は読める。ベクトルは数値の並びで、人には意味が読めない</td></tr>
+      <tr><th>④ 索引</th><td>検索エンジンの内部の形（転置インデックス、HNSW のグラフ）</td><td>読めない。検索 API で引く</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>③ のチャンク 1 件は、たとえば次のような JSON です。欄の名前は例です。</p>
+
+<pre data-file="チャンク 1 件の例"><code class="language-json">{
+  "title": "保全マニュアル.docx",
+  "heading": "3.1 ポンプ P-101 の日常点検",
+  "content": "吐出圧が 0.5 MPa を下回った場合は …",
+  "content_vector": [0.0123, -0.0456, 0.0078, "… 1536 個"],
+  "url": "https://example.com/docs/maintenance-manual.docx",
+  "page": 12,
+  "category": "点検"
+}</code></pre>
+
+<p>JSON は ③ で運ぶときの形で、検索できるのは ④ に入ってからです。</p>
+
+<h2>JSON のファイルだけで検索するとどうなるか</h2>
+
+<p>チャンクとベクトルを JSON のファイルにしてストレージに置くこと自体はできます。ただしファイルのままでは検索できないので、使うたびにプログラムが全件を読み込み、質問のベクトルと全件の類似度を計算することになります。</p>
+
+<ul>
+  <li>数千件程度なら全件の計算でも十分速いので、試作では使われます。</li>
+  <li>キーワード検索（転置インデックス、BM25、日本語の単語の分け方）は自分で作ることになります。</li>
+  <li>閲覧権限の確認、差分の更新、同時の検索も自分で作ることになります。</li>
+</ul>
+
+<p>そのため本番の RAG では、ファイルは保管と受け渡し用、検索は専用の置き場所、と分けるのが普通です。</p>
+
+<h2>置き場所の種類</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>例</th><th>キーワード検索</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>全文検索エンジン + ベクトル</th><td>OpenSearch、Elasticsearch、Azure AI Search</td><td>強い</td><td>日本語の単語の分け方、BM25、絞り込みがそろっている。ハイブリッド検索の標準的な選択肢</td></tr>
+      <tr><th>ベクトル専用 DB</th><td>Pinecone、Qdrant、Weaviate、Milvus</td><td>製品による</td><td>ベクトル検索の性能と規模に強い。日本語のキーワード検索は製品ごとに確かめる</td></tr>
+      <tr><th>RDB の拡張</th><td>PostgreSQL + pgvector</td><td>PostgreSQL の全文検索（日本語は拡張が要る）</td><td>業務データと同じ DB で、SQL で結合して絞り込める</td></tr>
+      <tr><th>組み込み型の DB</th><td>DuckDB、SQLite + 拡張</td><td>拡張で対応</td><td>サーバーを立てず、アプリやスクリプトの中で動く。試作、評価、手元での分析に向く</td></tr>
+      <tr><th>オブジェクトストレージ型</th><td>Amazon S3 Vectors</td><td>なし</td><td>安い。ベクトル検索だけ</td></tr>
+      <tr><th>マネージドの RAG</th><td>Amazon Bedrock Knowledge Bases など</td><td>裏の置き場所による</td><td>抽出、分割、埋め込み、索引をまとめて受け持つ。置き場所は上のどれかを選ぶ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>各製品の機能は更新が速いので、この表は 2026 年 12 月時点の大まかな分類です。選ぶときは公式ドキュメントで確かめます。</p>
+
+<h2>DuckDB：サーバーを立てずに試す</h2>
+
+<p>DuckDB は、アプリやスクリプトの中に組み込んで使う分析用のデータベースです。サーバーを立てる必要がなく、Python なら <code>pip install duckdb</code> だけで使えます。Parquet や CSV、JSON のファイルを SQL で直接読めるのが特徴です。</p>
+
+<p>ベクトルは固定長の配列（<code>FLOAT[1536]</code> など）として列に持てます。類似度の関数が本体に入っているので、全件を比べる検索は SQL だけで書けます。</p>
+
+<pre data-file="DuckDB で全件を比べるベクトル検索"><code class="language-sql">-- チャンクの表。v が埋め込みのベクトル（例では 3 次元）
+CREATE TABLE chunks (id INTEGER, body VARCHAR, v FLOAT[3]);
+
+-- 質問のベクトルに近い順に上位 5 件
+SELECT id, body,
+       array_cosine_similarity(v, [1, 0, 0]::FLOAT[3]) AS score
+FROM chunks
+ORDER BY score DESC
+LIMIT 5;</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>機能</th><th>DuckDB での扱い</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>全件を比べるベクトル検索</th><td>本体の関数（<code>array_cosine_similarity</code>、<code>array_distance</code> など）でできる</td></tr>
+      <tr><th>近傍探索の索引（HNSW）</th><td><code>vss</code> 拡張を入れて使う</td></tr>
+      <tr><th>キーワード検索（BM25）</th><td><code>fts</code> 拡張を入れて使う。日本語の形態素解析は入っていないので、先に単語に分けておくなどの工夫が要る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note warn">
+  <p>確かめた範囲：本体の関数での検索は DuckDB 2.0.1 で動かして確認しました。<code>vss</code> と <code>fts</code> は別に入れる拡張であることまで確認し、拡張そのものの動作は試せていません。使うときは公式ドキュメントで制限を確かめます。</p>
+</div>
+
+<p>DuckDB が向くのは、試作、検索方式の比較や評価、手元での分析です。1 つのプロセスの中で動く作りなので、大勢が同時に検索したり、複数の処理が同時に書き込んだりするサービスの置き場所には、検索エンジンやサーバー型の DB のほうが向きます。</p>
+
+<h2>選び方の目安</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>状況</th><th>まず考える候補</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>仕組みを試したい、数千〜数万件で評価したい</th><td>DuckDB などの組み込み型、または JSON の全件比較</td></tr>
+      <tr><th>型番や固有名での検索が多く、日本語のキーワード検索が要る</th><td>全文検索エンジン + ベクトル（OpenSearch など）</td></tr>
+      <tr><th>すでに PostgreSQL があり、業務データと一緒に絞り込みたい</th><td>pgvector</td></tr>
+      <tr><th>ベクトル検索だけでよく、件数がとても多い</th><td>ベクトル専用 DB、オブジェクトストレージ型</td></tr>
+      <tr><th>基盤を自分で運用したくない</th><td>マネージドの RAG</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>ほかのシステムと共有するときの単位</h2>
+
+<p>ベクトルは埋め込みモデルに依存するので、ベクトル入りの JSON を渡しても、相手が別のモデルを使っていればそのままでは使えません。相手は自分のモデルでベクトルを作り直すことになります。</p>
+
+<p>したがって、共有の単位は ① 原本と ② 整えた文書（人が読める文書）にするのがよいです。索引（③④）は置き場所ごとに持ち、いつでも作り直せるものとして扱います。置き場所を乗り換えるときも、①② があれば作り直せます。</p>
+
+
+<p>全文検索エンジンの代表として、OpenSearch の使い方を「<a href="../opensearch-basics/">OpenSearch 入門</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>JSON はデータの受け渡しの形式で、検索できるのは検索エンジンなどの索引に入ってからです。</li>
+  <li>ファイルのままの全件比較は数千件の試作なら使えますが、キーワード検索や権限、更新は自分で作ることになります。</li>
+  <li>試すだけなら DuckDB などの組み込み型、日本語のキーワード検索も要る本番なら OpenSearch などの全文検索エンジンが候補です。</li>
+  <li>ベクトルと索引は作り直せるものとして扱い、共有や保管の単位は人が読める文書にします。</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://duckdb.org/docs/" rel="noopener">DuckDB ドキュメント</a>：配列の関数、vss 拡張、fts 拡張</li>
+  <li><a href="https://github.com/pgvector/pgvector" rel="noopener">pgvector/pgvector</a>：PostgreSQL のベクトル検索拡張</li>
+  <li><a href="https://docs.opensearch.org/" rel="noopener">OpenSearch ドキュメント</a>：k-NN、hybrid クエリ、検索パイプライン</li>
+  <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors.html" rel="noopener">Amazon S3 Vectors（AWS）</a>：オブジェクトストレージ型のベクトルの置き場所</li>
+</ul>

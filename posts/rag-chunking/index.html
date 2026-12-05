@@ -1,0 +1,170 @@
+<!--
+title: RAG のチャンク分割：文書を検索の単位に切る
+date: 2026-12-05
+tags: [rag, llm]
+series: RAG
+order: 2
+cover: scissors, page-facing-up
+summary: RAG で文書をチャンクに切る理由、固定長・オーバーラップ・構造ベース・意味ベースの分け方、大きさの決め方、見出しの付与や親子チャンクなど質を上げる工夫を整理する。
+-->
+<p>RAG では、文書をそのまま検索するのではなく、チャンクと呼ぶ小さな単位に切ってから登録します。どこで切るかで、検索で当たるかどうかと、LLM に渡る文脈の質が決まります。この記事では、切る理由、分け方の種類、大きさの決め方、質を上げる工夫を順に整理します。</p>
+
+<p>RAG の全体の流れと関連記事の一覧は「<a href="../vector-search-and-rag/">RAG の仕組みと全体像</a>」にまとめています。</p>
+
+<h2>チャンクとは：なぜ文書を切るのか</h2>
+
+<p>チャンクは、文書を検索しやすくするために小さく切り分けた断片です。LLM は文書を丸ごと読むのではなく、質問に近いチャンクだけを受け取り、それをもとに回答します。</p>
+
+<p>切り分けずに文書全体を 1 つのベクトルにすると、中のどの話題も平均されて「ぼやけた 1 点」になり、どの質問にも近くならず、検索で当たりにくくなります。</p>
+
+<h2>具体例：30 ページのマニュアルを切る</h2>
+
+<p>設備の保全マニュアル（全 30 ページ）を、節ごとに切り分けた例です。型番や数値は説明用の架空のものです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="30 ページのマニュアルを 3 つのチャンクに分け、質問に近いチャンク 1 だけが検索で選ばれる様子" font-family="sans-serif">
+    <defs>
+      <marker id="chunk-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#3ea8ff"/>
+      </marker>
+    </defs>
+    <rect x="150" y="8" width="240" height="40" rx="20" fill="#ffffff" stroke="#3ea8ff" stroke-width="1.5"/>
+    <text x="270" y="33" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">質問：P-101 の圧力が低いときは？</text>
+    <line x1="270" y1="49" x2="270" y2="76" stroke="#3ea8ff" stroke-width="2" marker-end="url(#chunk-arrow)"/>
+    <text x="280" y="67" font-size="11.5" fill="#65717b">いちばん近い</text>
+
+    <rect x="10" y="140" width="110" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="65" y="170" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">マニュアル</text>
+    <text x="65" y="190" text-anchor="middle" font-size="11.5" fill="#65717b">全 30 ページ</text>
+    <g stroke="#8f9faa" stroke-width="1.5" fill="none">
+      <path d="M120 175 L135 175 L135 106 L150 106"/>
+      <path d="M135 175 L150 175"/>
+      <path d="M135 175 L135 244 L150 244"/>
+    </g>
+
+    <rect x="150" y="80" width="240" height="52" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="164" y="102" font-size="13" font-weight="700" fill="#1a1a1a">チャンク 1</text>
+    <text x="164" y="121" font-size="12" fill="#65717b">3.1 ポンプ P-101 の日常点検</text>
+    <rect x="150" y="149" width="240" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="164" y="171" font-size="13" font-weight="700" fill="#1a1a1a">チャンク 2</text>
+    <text x="164" y="190" font-size="12" fill="#65717b">3.2 ポンプ P-101 の分解手順</text>
+    <rect x="150" y="218" width="240" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="164" y="240" font-size="13" font-weight="700" fill="#1a1a1a">チャンク 3</text>
+    <text x="164" y="259" font-size="12" fill="#65717b">4.1 熱交換器 E-201 の洗浄周期</text>
+  </svg>
+  <figcaption>節ごとに切っておくと、質問に関係するチャンクだけが選ばれて LLM に渡る。</figcaption>
+</figure>
+
+<ul>
+  <li>チャンク 1：「3.1 ポンプ P-101 の日常点検：吐出圧が 0.5 MPa を下回った場合は…」</li>
+  <li>チャンク 2：「3.2 ポンプ P-101 の分解手順：① 電源遮断 ② …」</li>
+  <li>チャンク 3：「4.1 熱交換器 E-201 の洗浄周期は…」</li>
+</ul>
+
+<p>「P-101 の圧力が低いときは？」と質問すると、日常点検の話をしているチャンク 1 がいちばん近くなり、これが LLM に渡されます。分解手順や熱交換器の話は渡されないので、回答がぶれません。</p>
+
+<h2>分け方の種類</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>分け方</th><th>やり方</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>固定長</th><td>500 文字ごとなど、決めた長さで切る</td><td>実装は簡単。文の途中で切れることがある</td></tr>
+      <tr><th>オーバーラップ付き</th><td>500 文字ずつ、前後 100 文字を重ねて切る</td><td>境目で文脈が途切れるのを和らげる。重ねた分だけ件数が増える</td></tr>
+      <tr><th>構造ベース</th><td>見出し、段落、表、ページ、スライドの単位で切る</td><td>マニュアルや規程のように構造がはっきりした文書でよく効く</td></tr>
+      <tr><th>意味ベース</th><td>文どうしの埋め込みの近さを見て、話題が変わる所で切る</td><td>構造のない長い文章に向く。切る処理に埋め込みの費用がかかる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>最初に試すなら構造ベースです。見出しや段落は、書いた人が話題の切れ目として付けたものなので、そのまま検索の単位に使えます。</p>
+
+<h2>大きさの決め方</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>大きさ</th><th>起きること</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>小さすぎる（例：1 文）</th><td>「それ」「上記の場合」が何を指すのか分からなくなり、回答に必要な文脈が欠ける</td></tr>
+      <tr><th>大きすぎる（例：1 章まるごと）</th><td>関係のない内容が混ざって検索の精度が落ち、LLM に渡すトークンも無駄になる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>日本語では 300〜1,000 文字くらいから始めることが多いです。これは出発点で、正解の大きさは文書と質問の種類で変わります。実際のデータで検索を試し、取りこぼしを見ながら調整します。</p>
+
+
+<p>大きさや分け方を変えたときに良くなったかどうかは、評価用の質問で検索の取りこぼしを数えて確かめます。測り方は「<a href="../rag-evaluation/">RAG の評価</a>」にまとめています。</p>
+
+<h2>チャンクの質を上げる工夫</h2>
+
+<p>切り方を決めたあとも、チャンクに情報を足したり、検索と回答で使う単位を変えたりして、質を上げられます。</p>
+
+<h3>チャンク単体で意味が分かるようにする</h3>
+
+<ul>
+  <li><strong>見出しやメタデータを付ける</strong>：チャンクに文書名、章のタイトル、対象の名前を付けておくと、チャンク単体でも何の話か分かるようになり、検索で当たりやすくなります。上の例なら「保全マニュアル ＞ 3.1 ポンプ P-101 の日常点検」を本文の前に入れます。</li>
+  <li>LLM に文脈を書かせて足す：文書全体とチャンクを LLM に渡し、「このチャンクは文書の中で何の話か」を 1〜2 文で書かせて本文の前に足す方法もあります。Anthropic はこれを Contextual Retrieval として紹介しています。チャンクの数だけ LLM を呼ぶので、登録の費用は増えます。</li>
+</ul>
+
+<h3>検索は小さく、渡すときは大きく</h3>
+
+<p>小さいチャンクは検索で当たりやすく、大きいチャンクは回答に必要な文脈を多く含みます。この 2 つを両立させるのが親子チャンクです。文書を大きな「親」に切り、それをさらに小さな「子」に切って、検索は子で行い、LLM には子を含む親を渡します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 268" width="400" role="img" aria-label="親チャンクの中に 3 つの子チャンクがある。検索は子で行い、質問に一番近い子 2 が当たる。LLM には子 2 を含む親チャンクを丸ごと渡す。" font-family="sans-serif">
+    <defs>
+      <marker id="chunkpc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="164" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">親チャンク</text>
+    <text x="110" y="34" font-size="13" fill="#65717b">例：1 つの節（2,000 文字）</text>
+    <rect x="30" y="48" width="340" height="32" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="44" y="69" font-size="13" fill="#1a1a1a">子 1（300 文字）</text>
+    <rect x="30" y="88" width="340" height="32" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="44" y="109" font-size="13" font-weight="700" fill="#1a1a1a">子 2（300 文字）</text>
+    <text x="356" y="109" text-anchor="end" font-size="13" fill="#1a1a1a">① 検索で当たる</text>
+    <rect x="30" y="128" width="340" height="32" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="44" y="149" font-size="13" fill="#1a1a1a">子 3（300 文字）</text>
+    <line x1="200" y1="176" x2="200" y2="206" stroke="#1a1a1a" stroke-width="2" marker-end="url(#chunkpc-arrow)"/>
+    <rect x="10" y="212" width="380" height="46" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="240" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">② LLM には親を丸ごと渡す</text>
+  </svg>
+  <figcaption>親子チャンク。当たりやすさは子の小ささで、文脈の量は親の大きさで確保する。</figcaption>
+</figure>
+
+<p>Amazon Bedrock Knowledge Bases の階層チャンク（hierarchical chunking）や、LangChain の ParentDocumentRetriever がこの方式です。</p>
+
+<h3>文書の側を整える</h3>
+
+<ul>
+  <li>先に Markdown に整える：Excel の帳票や Word の文書を見出し付きの Markdown に直しておくと、見出しの単位で切りやすくなります。</li>
+  <li>1 ファイル 1 テーマで書く：文書を書く側で、1 つのファイルに 1 つのテーマだけを書き、チャンクの上限に収まる長さにしておくと、1 テーマが 1 チャンクになります。</li>
+</ul>
+
+<div class="note warn">
+  <p>表を長さで区切ると、2 つ目以降のチャンクに見出しの行が入らず、数値の意味が取れなくなることがあります。表の多い資料は、区切られた結果を実物で確かめます。</p>
+</div>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>文書全体を 1 つのベクトルにすると話題が平均されて検索で当たらないので、チャンクに切って登録します。</li>
+  <li>最初は見出しや段落などの構造で切ります。書いた人が付けた話題の切れ目をそのまま使えます。</li>
+  <li>日本語では 300〜1,000 文字くらいから始め、評価用の質問で取りこぼしを見ながら調整します。</li>
+  <li>見出しを付ける、文脈を足す、親子チャンクにする、といった工夫で、チャンク単体の分かりやすさと渡す文脈の量を両立させます。</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.anthropic.com/news/contextual-retrieval" rel="noopener">Introducing Contextual Retrieval（Anthropic）</a>：チャンクに文脈を足す方法</li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/kb-chunking.html" rel="noopener">How content chunking works for knowledge bases（AWS）</a>：固定長・階層・意味ベースのチャンク分割</li>
+  <li><a href="https://python.langchain.com/docs/how_to/parent_document_retriever/" rel="noopener">How to use the Parent Document Retriever（LangChain）</a>：親子チャンクの実装例</li>
+</ul>

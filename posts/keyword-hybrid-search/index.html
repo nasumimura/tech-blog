@@ -1,0 +1,190 @@
+<!--
+title: キーワード検索とハイブリッド検索
+date: 2026-12-05
+tags: [rag, vector-search, full-text-search]
+series: RAG
+order: 4
+cover: magnifying-glass-tilted-left, link
+summary: キーワード・ベクトル・ハイブリッドの 3 つの検索方式の違い、転置インデックスと BM25、日本語の単語の分け方、RRF などで結果をまとめる方法、リランクなど精度を上げる工夫を整理する。
+-->
+<p>RAG の検索には、言葉の一致で探すキーワード検索と、意味の近さで探すベクトル検索があります。実際の質問には両方の性質が混ざるので、2 つを組み合わせるハイブリッド検索が基本の選択肢になります。この記事では、3 つの方式の違い、キーワード検索の仕組み、結果のまとめ方、精度を上げる工夫を整理します。</p>
+
+<p>RAG の全体の流れと関連記事の一覧は「<a href="../vector-search-and-rag/">RAG の仕組みと全体像</a>」に、ベクトル検索の中身は「<a href="../embedding-vector-search/">埋め込みとベクトル検索の仕組み</a>」にまとめています。</p>
+
+<h2>検索の 3 つの方式</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>キーワード検索</th><th>ベクトル検索</th><th>ハイブリッド検索</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>比べるもの</th><td>単語が文書に含まれるか</td><td>質問のベクトルとチャンクのベクトルの近さ</td><td>両方の結果を 1 つの順位にまとめる</td></tr>
+      <tr><th>索引</th><td>転置インデックス</td><td>ベクトルの索引（HNSW など）</td><td>両方</td></tr>
+      <tr><th>順位の付け方</th><td>BM25</td><td>コサイン類似度など</td><td>RRF、スコアの正規化と重み付けなど</td></tr>
+      <tr><th>強いところ</th><td>型番、製品名、略語など、文字が一致しないと意味がないもの</td><td>言い換え、表記ゆれ、文章での質問</td><td>両方の強みを取れる</td></tr>
+      <tr><th>弱いところ</th><td>言い換えに弱い。「動かない」と「起動に失敗する」は別の言葉として扱われる</td><td>完全一致に弱い。型番で探して、似た文脈の別の型番が上に来ることがある</td><td>2 回検索するので少し遅く、埋め込みの費用もかかる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>実際の質問には、型番や固有の名前（完全一致が要るもの）と、状況の説明（言い換えが多いもの）が混ざります。どちらか一方では取りこぼすので、ハイブリッド検索が基本の選択肢になります。</p>
+
+<h2>キーワード検索の仕組み</h2>
+
+<p>キーワード検索は、登録のときに本文を単語（トークン）に分け、「単語 → その単語を含む文書」の対応表を作っておきます。これが転置インデックスです。検索のときは質問も同じ規則で単語に分け、表を引いて文書を集めます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 352" width="400" role="img" aria-label="3 つの文書を単語に分け、単語ごとにその単語を含む文書の番号を並べた表を作る。圧力の行には文書 1 と 3 が並ぶ。" font-family="sans-serif">
+    <defs>
+      <marker id="kwh-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="104" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="40" font-size="13" fill="#1a1a1a">文書 1「ポンプの圧力が低下した」</text>
+    <text x="24" y="68" font-size="13" fill="#1a1a1a">文書 2「ポンプの分解手順」</text>
+    <text x="24" y="96" font-size="13" fill="#1a1a1a">文書 3「熱交換器の圧力試験」</text>
+    <line x1="200" y1="116" x2="200" y2="146" stroke="#1a1a1a" stroke-width="2" marker-end="url(#kwh-arrow)"/>
+    <text x="212" y="136" font-size="13" fill="#65717b">単語に分けて表にする</text>
+    <rect x="10" y="152" width="380" height="190" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="30" y="178" font-size="13" font-weight="700" fill="#65717b">単語</text>
+    <text x="180" y="178" font-size="13" font-weight="700" fill="#65717b">含む文書</text>
+    <line x1="20" y1="188" x2="380" y2="188" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="30" y="212" font-size="14" fill="#1a1a1a">ポンプ</text>
+    <text x="180" y="212" font-size="14" fill="#1a1a1a">1, 2</text>
+    <rect x="20" y="222" width="360" height="30" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="30" y="242" font-size="14" font-weight="700" fill="#1a1a1a">圧力</text>
+    <text x="180" y="242" font-size="14" font-weight="700" fill="#1a1a1a">1, 3</text>
+    <text x="30" y="274" font-size="14" fill="#1a1a1a">低下</text>
+    <text x="180" y="274" font-size="14" fill="#1a1a1a">1</text>
+    <text x="30" y="302" font-size="14" fill="#1a1a1a">分解</text>
+    <text x="180" y="302" font-size="14" fill="#1a1a1a">2</text>
+    <text x="30" y="330" font-size="14" fill="#1a1a1a">熱交換器</text>
+    <text x="180" y="330" font-size="14" fill="#1a1a1a">3</text>
+  </svg>
+  <figcaption>転置インデックス。「圧力」で検索すると、表の 1 行を引くだけで文書 1 と 3 が見つかる。</figcaption>
+</figure>
+
+<h3>日本語の単語の分け方</h3>
+
+<p>日本語は単語の間に空白がないので、分け方の規則（アナライザー）が要ります。代表的な方式は 2 つです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>分け方</th><th>例：「ポンプの圧力が低下した」</th><th>向き・不向き</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>形態素解析</th><td>辞書で品詞を判定して単語に分け、活用を原形に戻し、助詞などを捨てる</td><td>ポンプ / 圧力 / 低下 / する</td><td>単語の単位で正確に一致する。辞書にない専門用語は細かく切れることがある</td></tr>
+      <tr><th>n-gram（2 文字ずつ）</th><td>文字を 2 文字ずつずらして切り出す</td><td>ポン / ンプ / プの / の圧 / 圧力 / …</td><td>辞書に頼らないので、どんな語でも部分一致で引っかかる。関係のない文書も当たりやすい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>2 つを両方使い、形態素解析の一致を重く、n-gram の一致を軽く採点して足し合わせる構成もあります。正確な一致を優先しつつ、辞書にない語も拾えます。全角・半角などの表記の違いは、登録と検索の前に正規化（Unicode の NFKC など）でそろえます。</p>
+
+<h3>BM25：順位の付け方</h3>
+
+<p>集めた文書の順位は、BM25 という計算式で付けるのが一般的です。検索の言葉が文書に多く出てくるほど高く、どの文書にも出てくるありふれた言葉ほど低く、長い文書ほど少し割り引きます。OpenSearch と Elasticsearch の既定の方式です。</p>
+
+<div class="note warn">
+  <p>ハイフンなどの記号を含む型番は、アナライザーによって記号の位置で分割されることがあります。似た番号の別の文書も同じように当たるので、型番での検索は実際のデータで試して確かめます。</p>
+</div>
+
+<h2>ハイブリッド検索：2 つの結果を 1 つにまとめる</h2>
+
+<p>ハイブリッド検索は、同じ質問でキーワード検索とベクトル検索を両方行い、結果を 1 つの順位にまとめる方式です。必要なら、まとめた候補をリランクで並べ直してから LLM に渡します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 352" width="400" role="img" aria-label="質問からキーワード検索とベクトル検索を両方行い、結果を RRF などで 1 つの順位にまとめ、必要ならリランクで並べ直して、上位 N 件を LLM に渡す。" font-family="sans-serif">
+    <defs>
+      <marker id="kwh-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="110" y="10" width="180" height="40" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">質問</text>
+    <line x1="170" y1="52" x2="105" y2="80" stroke="#1a1a1a" stroke-width="2" marker-end="url(#kwh-arrow2)"/>
+    <line x1="230" y1="52" x2="295" y2="80" stroke="#1a1a1a" stroke-width="2" marker-end="url(#kwh-arrow2)"/>
+    <rect x="10" y="84" width="180" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="108" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">キーワード検索</text>
+    <text x="100" y="128" text-anchor="middle" font-size="13" fill="#65717b">BM25 の順位</text>
+    <rect x="210" y="84" width="180" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="108" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ベクトル検索</text>
+    <text x="300" y="128" text-anchor="middle" font-size="13" fill="#65717b">類似度の順位</text>
+    <line x1="105" y1="142" x2="170" y2="170" stroke="#1a1a1a" stroke-width="2" marker-end="url(#kwh-arrow2)"/>
+    <line x1="295" y1="142" x2="230" y2="170" stroke="#1a1a1a" stroke-width="2" marker-end="url(#kwh-arrow2)"/>
+    <rect x="60" y="174" width="280" height="56" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="198" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1 つの順位にまとめる</text>
+    <text x="200" y="218" text-anchor="middle" font-size="13" fill="#65717b">RRF、正規化と重み付けなど</text>
+    <line x1="200" y1="232" x2="200" y2="254" stroke="#1a1a1a" stroke-width="2" marker-end="url(#kwh-arrow2)"/>
+    <rect x="60" y="258" width="280" height="40" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="200" y="283" text-anchor="middle" font-size="14" fill="#1a1a1a">リランク（必要なら）</text>
+    <line x1="200" y1="300" x2="200" y2="318" stroke="#1a1a1a" stroke-width="2" marker-end="url(#kwh-arrow2)"/>
+    <text x="200" y="342" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">上位 N 件を LLM へ</text>
+  </svg>
+  <figcaption>ハイブリッド検索の流れ。2 つの検索の結果を 1 つの順位にまとめるところが要になる。</figcaption>
+</figure>
+
+<h3>順位のまとめ方</h3>
+
+<p>キーワード検索の BM25 のスコア（上限がなく、数十になることもある）と、ベクトル検索の類似度（おおむね 0〜1）は尺度が違うので、そのままでは足せません。まとめ方には次の方式があります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>やり方</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>RRF</th><td>スコアを使わず順位だけを使う。文書ごとに、各検索での順位 r から 1 / (60 + r) を求めて足し、合計で並べる</td><td>尺度の違いを気にしなくてよく、調整もほぼ要らない。両方で上位の文書が強くなり、片方にしか出ない文書は下がりやすい</td></tr>
+      <tr><th>正規化 + 重み付け</th><td>それぞれのスコアを 0〜1 に直し、重み（例：キーワード 0.3、ベクトル 0.7）を付けて足す</td><td>重みで寄せ方を調整できる。重みを決めるには評価が要る</td></tr>
+      <tr><th>交互に並べる</th><td>キーワード検索の 1 位、ベクトル検索の 1 位、キーワードの 2 位、…と交互に並べ、同じチャンクは 1 つにまとめる</td><td>両方の上位が同じ数だけ必ず入る。片方だけで当たった文書も落ちない。並びの順位そのものには意味がない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>RRF の計算例です。文書 A がキーワード検索で 1 位、ベクトル検索で 3 位なら 1/61 + 1/63 ≒ 0.0323。文書 B がベクトル検索でだけ 1 位なら 1/61 ≒ 0.0164 で、A が上に来ます。</p>
+
+<p>上位 N 件を LLM がまとめて読む使い方では、並び順よりも「必要な文書が N 件の中に入っているか」が大事です。型番の完全一致のように片方だけで当たる文書を落としたくないなら、交互に並べる方式も選択肢になります。</p>
+
+<h2>検索の精度を上げる工夫</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>工夫</th><th>中身</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>メタデータでの絞り込み</th><td>製品、種類、部門などの欄で検索の対象を先に絞る</td></tr>
+      <tr><th>クエリの書き換え</th><td>会話の文脈から、検索に向いた言葉を LLM が作る</td></tr>
+      <tr><th>リランク</th><td>多めに取った候補を、質問と候補の組で精密に採点するモデル（クロスエンコーダー）で並べ直す</td></tr>
+      <tr><th>同義語の辞書</th><td>略語と正式名のような言い換えを、キーワード検索の辞書に登録する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>リランク：候補を精密に並べ直す</h3>
+
+<p>ベクトル検索では、質問と文書を別々にベクトルにしてから近さを比べます（バイエンコーダー）。文書のベクトルは前もって作っておけるので速い反面、質問と文書の細かな対応までは見ていません。</p>
+
+<p>リランクに使うクロスエンコーダーは、質問と文書を 1 組にしてモデルに入れ、関連の強さを直接採点します。精度は高いものの、候補ごとにモデルを動かすので、全件には使えません。そこで、ハイブリッド検索で 50 件ほど取り、リランクで上位 5〜10 件に絞る、という 2 段構えにします。</p>
+
+<p>どの工夫を入れるかは、評価用の質問で取りこぼしの出方を見てから決めます。測り方は「<a href="../rag-evaluation/">RAG の評価</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>型番のような文字の一致はキーワード検索、言い換えの多い文章での質問はベクトル検索が得意です。</li>
+  <li>キーワード検索は転置インデックスで文書を集め、BM25 で順位を付けます。日本語では単語の分け方（形態素解析や n-gram）が要ります。</li>
+  <li>ハイブリッド検索は 2 つの結果を RRF などで 1 つの順位にまとめます。尺度の違うスコアは、そのままでは足せません。</li>
+  <li>多めに取った候補をリランクで並べ直すと、LLM に渡す上位の質が上がります。</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://plg.uwaterloo.ca/~gvcormac/cormacksigir09-rrf.pdf" rel="noopener">Cormack, Clarke, Büttcher「Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods」</a>：RRF の論文</li>
+  <li><a href="https://docs.opensearch.org/latest/analyzers/language-analyzers/kuromoji/" rel="noopener">OpenSearch：Kuromoji analyzer</a>：kuromoji による日本語の単語の分け方</li>
+  <li><a href="https://sbert.net/examples/applications/retrieve_rerank/README.html" rel="noopener">Sentence Transformers：Retrieve &amp; Re-Rank</a>：バイエンコーダーで候補を取り、クロスエンコーダーで並べ直す</li>
+</ul>
