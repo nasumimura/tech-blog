@@ -1,0 +1,254 @@
+<!--
+title: フロントエンドの bundle とは何か：バンドラーがやっていること
+date: 2026-12-05
+tags: [frontend, javascript, bundler]
+cover: package, puzzle-piece, link
+summary: フロントエンドでいう bundle（バンドル）とは何か、なぜまとめるのか、バンドラーが依存グラフ・tree shaking・code splitting などで何をしているのかを図でまとめたメモ。
+-->
+<p>フロントエンドの開発では「bundle（バンドル）」「バンドラー」「バンドルサイズ」という言葉がよく出てきます。この記事では、bundle が何で、なぜ作るのか、作るときに何が起きているのかを整理します。</p>
+
+<p>先に結論を言うと、bundle とは<strong>たくさんのソースファイルと依存パッケージを、ブラウザに配りやすい少数のファイルにまとめたもの</strong>です。まとめる道具をバンドラーと呼び、まとめるついでに変換・不要コードの削除・圧縮・分割も行います。</p>
+
+<h2>bundle とは：多数のファイルを少数のファイルにまとめたもの</h2>
+
+<p>アプリを書くときは、機能ごとにファイルを分け、<code>import</code> でつなぎます。さらに npm で入れたライブラリも <code>node_modules</code> の中に何百ファイルもあります。これをそのままブラウザに配るのではなく、つながりをたどって少数の JavaScript・CSS ファイルにまとめたものが bundle です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="src の複数ファイルと node_modules のライブラリがバンドラーを通って、dist の少数のファイルになる" font-family="sans-serif">
+    <text x="10" y="22" font-size="14" font-weight="700" fill="#1a1a1a">書くとき（ソース）</text>
+    <rect x="10" y="32" width="185" height="96" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="22" y="54" font-size="13" font-weight="700" fill="#1a1a1a">src/</text>
+    <text x="22" y="74" font-size="13" fill="#1a1a1a">main.ts</text>
+    <text x="22" y="93" font-size="13" fill="#1a1a1a">App.tsx　cart.ts</text>
+    <text x="22" y="112" font-size="13" fill="#1a1a1a">style.css　…</text>
+    <rect x="205" y="32" width="185" height="96" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="217" y="54" font-size="13" font-weight="700" fill="#1a1a1a">node_modules/</text>
+    <text x="217" y="74" font-size="13" fill="#1a1a1a">ライブラリ A</text>
+    <text x="217" y="93" font-size="13" fill="#1a1a1a">ライブラリ B</text>
+    <text x="217" y="112" font-size="13" fill="#65717b">（数百〜数千ファイル）</text>
+    <path d="M200 134 V156" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 150 L200 160 L207 150" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="60" y="164" width="280" height="54" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="187" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">バンドラー</text>
+    <text x="200" y="207" text-anchor="middle" font-size="13" fill="#65717b">たどる・変換・削る・圧縮・分割</text>
+    <path d="M200 224 V246" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 240 L200 250 L207 240" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="10" y="268" font-size="14" font-weight="700" fill="#1a1a1a">配るとき（bundle）</text>
+    <rect x="10" y="278" width="380" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="22" y="299" font-size="13" fill="#1a1a1a">dist/assets/index-3f2a9c.js</text>
+    <text x="22" y="315" font-size="13" fill="#1a1a1a">dist/assets/index-b81d04.css</text>
+  </svg>
+  <figcaption>書くときはファイルを細かく分け、配るときはバンドラーで少数のファイルにまとめる。</figcaption>
+</figure>
+
+<p>言葉の使い分けは次のとおりです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>言葉</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>bundle（バンドル）</td><td>まとめた結果のファイル。「バンドルする」は動詞として「まとめる」</td></tr>
+      <tr><td>バンドラー</td><td>まとめる道具。webpack、Rollup、esbuild、Rolldown など</td></tr>
+      <tr><td>エントリー（entry）</td><td>依存をたどり始める起点のファイル。例: <code>src/main.ts</code></td></tr>
+      <tr><td>チャンク（chunk）</td><td>bundle を分割したときの 1 つ 1 つのファイル</td></tr>
+      <tr><td>バンドルサイズ</td><td>出力されたファイルの大きさ。ブラウザがダウンロードする量に直結する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>なぜまとめるのか</h2>
+
+<p>ブラウザは 2018 年ごろから主要なものが ES Modules（<code>&lt;script type="module"&gt;</code> と <code>import</code>）に対応しており、まとめなくても動かすこと自体はできます。それでもバンドルするのは、主に次の 3 つの理由からです。</p>
+
+<h3>理由 1：ブラウザは書いたままのコードを読めないことがある</h3>
+
+<p>TypeScript や JSX はブラウザがそのまま実行できないので、JavaScript への変換が要ります。また <code>import { x } from "some-lib"</code> のようなパッケージ名だけの指定（bare specifier）は、ブラウザには <code>node_modules</code> のどのファイルを指すのか分かりません。import maps で対応表を書く方法もありますが、依存が多いと手で管理しきれないため、バンドラーに解決を任せるのが一般的です。</p>
+
+<h3>理由 2：import の連鎖で取得が何往復にもなる</h3>
+
+<p>まとめずに配ると、ブラウザは 1 つ目のファイルを読んで初めて、次に何を <code>import</code> しているかが分かります。依存が深いと「取得して読む → 次を取得する」の往復が段数分だけ続きます。このような待ちの連鎖をウォーターフォールと呼びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="バンドルしない場合は main.js、App.js、cart.js、ライブラリと 4 往復かかる。バンドルした場合は 1 往復で済む" font-family="sans-serif">
+    <text x="10" y="22" font-size="14" font-weight="700" fill="#1a1a1a">まとめない場合</text>
+    <rect x="10" y="34" width="120" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="70" y="54" text-anchor="middle" font-size="13" fill="#1a1a1a">main.js</text>
+    <rect x="70" y="72" width="120" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="130" y="92" text-anchor="middle" font-size="13" fill="#1a1a1a">App.js</text>
+    <rect x="130" y="110" width="120" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="190" y="130" text-anchor="middle" font-size="13" fill="#1a1a1a">cart.js</text>
+    <rect x="190" y="148" width="120" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="250" y="168" text-anchor="middle" font-size="13" fill="#1a1a1a">ライブラリ</text>
+    <text x="390" y="168" text-anchor="end" font-size="13" fill="#65717b">4 往復</text>
+    <text x="10" y="216" font-size="14" font-weight="700" fill="#1a1a1a">まとめた場合</text>
+    <rect x="10" y="228" width="120" height="30" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="70" y="248" text-anchor="middle" font-size="13" fill="#1a1a1a">index.js</text>
+    <text x="390" y="248" text-anchor="end" font-size="13" fill="#65717b">1 往復</text>
+    <path d="M10 282 H390" stroke="#65717b" stroke-width="1.5"/>
+    <path d="M382 277 L390 282 L382 287" fill="none" stroke="#65717b" stroke-width="1.5"/>
+    <text x="200" y="298" text-anchor="middle" font-size="13" fill="#65717b">時間</text>
+  </svg>
+  <figcaption>まとめないと、読んでから次を取りに行くので取得が階段状に並ぶ。まとめれば 1 回で済む。</figcaption>
+</figure>
+
+<p>HTTP/2 以降は 1 本の接続で複数のファイルを並行して運べるため、ファイル数が多いこと自体の負担は HTTP/1.1 の頃より小さくなりました（「<a href="../http-versions-quic-https/">HTTP/1.1・HTTP/2・HTTP/3 の違い</a>」を参照）。ただし「読むまで次が分からない」という段数の問題は残るので、本番ではバンドルするのが今も主流です。</p>
+
+<h3>理由 3：配る前に小さく・速くできる</h3>
+
+<p>全体の依存関係を見渡せるのはビルドのときだけです。この機会に、使っていないコードを削り、空白や長い変数名を詰め、キャッシュしやすいファイル名を付けておけば、利用者のダウンロード量と待ち時間を減らせます。これが次の節で見る、バンドラーの仕事の大半です。</p>
+
+<h2>バンドラーがやっていること</h2>
+
+<p>バンドラーの処理は、おおまかに「たどる → 変換する → 削る → まとめて分ける → 出力する」の順に進みます。</p>
+
+<h3>依存グラフを作る</h3>
+
+<p>エントリーのファイルから <code>import</code> を順にたどり、どのファイルがどのファイルを使っているかの図（依存グラフ）を作ります。グラフに載らなかったファイルは、<code>src/</code> にあっても bundle には入りません。</p>
+
+<figure>
+  <svg viewBox="0 0 400 318" width="400" role="img" aria-label="main.ts から App.tsx と format.ts をたどる。App.tsx は動的 import で Settings.tsx を読み、これは別チャンクになる。format.ts の未使用の関数は削られる" font-family="sans-serif">
+    <rect x="130" y="10" width="140" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">main.ts（entry）</text>
+    <path d="M200 50 V72" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 66 L200 76 L207 66" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="130" y="80" width="140" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="105" text-anchor="middle" font-size="14" fill="#1a1a1a">App.tsx</text>
+    <path d="M200 120 V142" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 136 L200 146 L207 136" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="80" y="150" width="240" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="172" text-anchor="middle" font-size="14" fill="#1a1a1a">format.ts</text>
+    <text x="200" y="192" text-anchor="middle" font-size="13" fill="#1a1a1a">formatPrice()　使う</text>
+    <text x="200" y="208" text-anchor="middle" font-size="13" fill="#65717b" text-decoration="line-through">formatDate()　使わない</text>
+    <path d="M200 214 V236" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="5 4"/>
+    <path d="M193 230 L200 240 L207 230" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="230" font-size="13" fill="#65717b">App.tsx が import()</text>
+    <rect x="100" y="244" width="200" height="64" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5" stroke-dasharray="6 4"/>
+    <text x="200" y="270" text-anchor="middle" font-size="14" fill="#1a1a1a">Settings.tsx</text>
+    <text x="200" y="290" text-anchor="middle" font-size="13" fill="#65717b">別のチャンクになる</text>
+  </svg>
+  <figcaption>エントリーから import をたどって依存グラフを作る。使われない関数は削られ、<code>import()</code> の先は別のファイルに分かれる（縦に一列で描いているが、Settings.tsx を <code>import()</code> しているのは App.tsx）。</figcaption>
+</figure>
+
+<h3>変換する</h3>
+
+<p>TypeScript の型注釈を外す、JSX を関数呼び出しに直す、といった変換を各ファイルに行います。CSS や画像も <code>import</code> できるように扱い、CSS は別ファイルにまとめ、画像はファイル名を付け直して出力に含めます。この「1 種類のファイルをどう変換するか」は、ツールによってローダーやプラグインと呼ばれる仕組みで差し替えられます。</p>
+
+<h3>使っていないコードを削る（tree shaking）</h3>
+
+<p>依存グラフ上で、<code>export</code> されているのにどこからも <code>import</code> されていない関数などを bundle から落とすことを tree shaking と呼びます。木を揺すって枯れ葉を落とす、というたとえです。</p>
+
+<pre data-file="src/format.ts"><code class="language-ts">export function formatPrice(n: number) {
+  return n.toLocaleString() + " 円";
+}
+
+// どこからも import されなければ bundle に入らない
+export function formatDate(d: Date) {
+  return d.toISOString().slice(0, 10);
+}</code></pre>
+
+<p>tree shaking ができるのは、ES Modules の <code>import</code> / <code>export</code> がファイルの先頭で静的に書かれ、実行しなくても何を使うかが分かるからです。CommonJS の <code>require()</code> は実行時に決まるため、同じようには削れません。また、読み込むだけで何かを起こす（副作用のある）コードは、使われていなくても残されることがあります。</p>
+
+<h3>圧縮する（minify）</h3>
+
+<p>空白・改行・コメントを取り除き、ローカル変数名を <code>a</code> や <code>b</code> のように短くして、動作を変えずにサイズを減らします。これを minify（ミニファイ）と呼びます。サーバーが配るときにかける gzip や Brotli の圧縮とは別の段階で、両方を重ねて使います。</p>
+
+<h3>分割する（code splitting）</h3>
+
+<p>全部を 1 ファイルにすると、最初の画面に要らないコードまで最初に読むことになります。そこで <code>import()</code>（動的 import）で読み込んでいる箇所を境目に、別のチャンクとして切り出します。切り出したチャンクは、その機能が初めて使われたときに取得されます。</p>
+
+<pre data-file="src/App.tsx"><code class="language-ts">// 設定画面を開いたときに初めて取得される
+async function openSettings() {
+  const { Settings } = await import("./Settings");
+  render(Settings);
+}</code></pre>
+
+<p>複数のチャンクから使われるライブラリを共通のチャンクにまとめ直す、といった調整もバンドラーが行います。</p>
+
+<h3>ファイル名にハッシュを付けて出力する</h3>
+
+<p>出力ファイルには <code>index-3f2a9c.js</code> のように、中身から計算したハッシュを名前に入れるのが一般的です。中身が変わると名前も変わるので、サーバーは「このファイルは長期間キャッシュしてよい」と指示でき、更新したときだけ新しい名前のファイルが取得されます。HTML がその名前を参照するように、バンドラーが書き換えます。</p>
+
+<p>あわせて、圧縮後のコードと元のソースの位置を対応づける source map（<code>.map</code> ファイル）も出力できます。ブラウザの開発者ツールは、これを使ってエラー位置を元のソースで表示します。</p>
+
+<h2>開発時と本番時で配り方が違う</h2>
+
+<p>変更のたびに全体をバンドルし直すと、大きなアプリでは待ち時間が長くなります。そのため最近のビルドツールは、開発時と本番時で配り方を変えています。Vite を例にすると次のとおりです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 252" width="400" role="img" aria-label="開発時は開発サーバーがソースを 1 ファイルずつ変換して ES Modules のまま配る。本番時はバンドラーでまとめて dist に出力し、静的ファイルとして配る" font-family="sans-serif">
+    <text x="10" y="22" font-size="14" font-weight="700" fill="#1a1a1a">開発時（npm run dev）</text>
+    <rect x="10" y="32" width="380" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="56" font-size="13" fill="#1a1a1a">開発サーバーが、要求されたファイルだけを</text>
+    <text x="24" y="76" font-size="13" fill="#1a1a1a">その場で変換し、ES Modules のまま配る</text>
+    <text x="24" y="98" font-size="13" fill="#65717b">依存パッケージだけ事前にまとめておく</text>
+    <text x="10" y="148" font-size="14" font-weight="700" fill="#1a1a1a">本番時（npm run build）</text>
+    <rect x="10" y="158" width="380" height="84" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="182" font-size="13" fill="#1a1a1a">バンドラーで全体をまとめ、tree shaking・</text>
+    <text x="24" y="202" font-size="13" fill="#1a1a1a">minify・code splitting をして dist/ に出力</text>
+    <text x="24" y="226" font-size="13" fill="#65717b">出力は静的ファイルとしてどこにでも置ける</text>
+  </svg>
+  <figcaption>開発時は速く反映すること、本番時は利用者に速く届くことを優先している。</figcaption>
+</figure>
+
+<p>開発時に依存パッケージだけを事前にまとめる（pre-bundling）のは、ライブラリによっては内部が数百ファイルに分かれていて、まとめないと前述のウォーターフォールが起きるためです。また CommonJS で書かれたパッケージを ES Modules の形に直す目的もあります。</p>
+
+<div class="note">開発時は動くのに本番ビルドだけ動かない、ということが起きるのは、この 2 つの配り方が違うためです。気になる挙動は <code>npm run build</code> のあと <code>npm run preview</code> などで本番の出力を確かめます。</div>
+
+<h2>主なバンドラーとビルドツール</h2>
+
+<p>2026 年 12 月時点でよく名前を見るものをまとめます。バンドラーそのものと、バンドラーを内部で使って開発サーバーなども提供するビルドツールは、分けて考えると整理しやすくなります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>名前</th><th>種類</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>webpack</td><td>バンドラー</td><td>長く広く使われてきた。ローダーとプラグインで何でも設定できる反面、設定が多い</td></tr>
+      <tr><td>Rollup</td><td>バンドラー</td><td>ES Modules を前提に設計され、tree shaking に強い。ライブラリの配布用ビルドでよく使われる</td></tr>
+      <tr><td>esbuild</td><td>バンドラー</td><td>Go で書かれていて非常に速い。変換だけの用途でもほかのツールの内部で使われる</td></tr>
+      <tr><td>Rolldown</td><td>バンドラー</td><td>Rust 製で、Rollup と互換の API を持つ。2026 年 5 月に 1.0 が出た</td></tr>
+      <tr><td>Vite</td><td>ビルドツール</td><td>上の「開発時と本番時」の形を広めた。Vite 8（2026 年 3 月）から本番ビルドに Rolldown を使う。それ以前は esbuild と Rollup を組み合わせていた</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>React や Vue などのフレームワークのプロジェクト作成ツールを使うと、こうしたツールが最初から組み込まれた状態で始まります。自分で一からバンドラーを設定する場面は、以前より少なくなっています。</p>
+
+<h2>バンドルサイズを小さく保つ</h2>
+
+<p>bundle が大きいと、ダウンロードだけでなく JavaScript の解析と実行にも時間がかかり、特に性能の低い端末で最初の表示が遅くなります。小さく保つための基本は次のとおりです。</p>
+
+<ul>
+  <li>どの依存がどれだけ場所を取っているかを、bundle の中身を可視化するツールで確かめる</li>
+  <li>最初の画面に要らない機能は <code>import()</code> で分割し、後から読み込む</li>
+  <li>大きなライブラリの一部だけを使っているなら、必要な関数だけを <code>import</code> する書き方や、軽い代替を検討する</li>
+  <li>ES Modules 形式で配布されているパッケージを選ぶと、tree shaking が効きやすい</li>
+</ul>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>bundle は、多数のソースファイルと依存パッケージを、ブラウザに配る少数のファイルにまとめたもの。まとめる道具がバンドラー</li>
+  <li>まとめる理由は、ブラウザが読めない形（TypeScript、JSX、パッケージ名だけの import）を解決するため、import の連鎖による往復を減らすため、配る前に小さくするため</li>
+  <li>バンドラーはエントリーから依存グラフを作り、変換・tree shaking・minify・code splitting・ハッシュ付きの出力を行う</li>
+  <li>最近のビルドツールは、開発時は ES Modules のまま配って速く反映し、本番時だけバンドルする</li>
+</ul>
+
+<p>ツールの名前や内部で使うバンドラーは入れ替わりが速い分野です。表の内容は 2026 年 12 月時点のものです。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developer.mozilla.org/ja/docs/Web/JavaScript/Guide/Modules">MDN: JavaScript モジュール</a>（ES Modules、動的 import、import maps）</li>
+  <li><a href="https://webpack.js.org/concepts/">webpack: Concepts</a>（entry、output、loader、plugin）</li>
+  <li><a href="https://webpack.js.org/guides/tree-shaking/">webpack: Tree Shaking</a>（副作用と sideEffects）</li>
+  <li><a href="https://rollupjs.org/introduction/">Rollup: Introduction</a></li>
+  <li><a href="https://esbuild.github.io/">esbuild</a></li>
+  <li><a href="https://rolldown.rs/">Rolldown</a></li>
+  <li><a href="https://vite.dev/guide/why.html">Vite: Why Vite</a>（開発時と本番時の違い）</li>
+  <li><a href="https://vite.dev/guide/dep-pre-bundling.html">Vite: Dependency Pre-Bundling</a></li>
+  <li><a href="https://vite.dev/blog/announcing-vite8">Vite 8 の告知</a></li>
+</ul>
