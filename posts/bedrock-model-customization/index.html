@@ -1,0 +1,199 @@
+<!--
+title: Amazon Bedrock のモデルのカスタマイズ：ファインチューニング・蒸留・モデルの持ち込み
+date: 2026-12-05
+tags: [amazon-bedrock, aws, llm]
+cover: graduation-cap, brain, cloud
+summary: Amazon Bedrock でモデルそのものを自分の用途に合わせる方法の整理。プロンプトの工夫・RAG との使い分け、ファインチューニング、強化学習ファインチューニング、蒸留、Custom Model Import、Marketplace、カスタムモデルの動かし方まで。
+-->
+<p>モデルを自分の業務に合わせる方法は、プロンプトを工夫する、資料を検索して渡す（RAG）、そしてモデルそのものを追加で学習させる、の 3 つに大きく分かれます。この記事では 3 つ目の「モデルそのものを変える」方法について、Amazon Bedrock で何ができるかを整理します。先に結論を言うと、カスタマイズは最後の手段で、対象のモデルと使えるリージョンに強い制約があります。</p>
+
+<p>Bedrock 全体の地図は「<a href="../bedrock-overview/">Amazon Bedrock の全体像</a>」にまとめています。</p>
+
+<h2>先に考えること：カスタマイズは本当に必要か</h2>
+
+<p>モデルの追加学習には、学習データの準備、学習の費用、できたモデルを動かす費用、元のモデルが新しくなったときのやり直し、という負担があります。AWS の資料も、手間の少ない方法から順に試すことを勧めています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="モデルを用途に合わせる 3 つの方法。プロンプトの工夫、RAG、カスタマイズの順に手間と費用が増える" font-family="sans-serif">
+    <defs>
+      <marker id="bmc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="64" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="36" font-size="15" font-weight="700" fill="#1a1a1a">① プロンプトの工夫</text>
+    <text x="24" y="58" font-size="13" fill="#65717b">指示や例を書き足す。すぐ試せて、すぐ直せる</text>
+    <line x1="200" y1="76" x2="200" y2="98" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bmc-arrow)"/>
+    <text x="214" y="92" font-size="13" fill="#65717b">足りなければ</text>
+    <rect x="10" y="102" width="380" height="64" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="128" font-size="15" font-weight="700" fill="#1a1a1a">② RAG</text>
+    <text x="24" y="150" font-size="13" fill="#65717b">資料を検索して渡す。資料を替えれば答えも変わる</text>
+    <line x1="200" y1="168" x2="200" y2="190" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bmc-arrow)"/>
+    <text x="214" y="184" font-size="13" fill="#65717b">それでも足りなければ</text>
+    <rect x="10" y="194" width="380" height="64" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="220" font-size="15" font-weight="700" fill="#1a1a1a">③ モデルのカスタマイズ</text>
+    <text x="24" y="242" font-size="13" fill="#65717b">追加で学習させる。手間と費用が大きい</text>
+    <text x="200" y="286" text-anchor="middle" font-size="13" fill="#65717b">下に行くほど、手間・費用・やり直しの負担が増える</text>
+  </svg>
+  <figcaption>用途に合わせる 3 つの方法。上から順に試す。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>困っていること</th><th>向いている方法</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>指示どおりの形で返ってこない</th><td>まずプロンプトの工夫（指示の明確化、例を見せる）</td></tr>
+      <tr><th>社内の文書や最新の情報を知らない</th><td>RAG。<strong>頻繁に変わる知識を、学習で覚えさせるのは向かない</strong></td></tr>
+      <tr><th>特有の文体・形式・専門用語を、プロンプトでは安定して再現できない</th><td>ファインチューニング</td></tr>
+      <tr><th>大きいモデルなら十分だが、費用や速さが合わない</th><td>蒸留</td></tr>
+      <tr><th>手元に自分で学習させたモデルがある</th><td>Custom Model Import</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>RAG とファインチューニングは、どちらか一方を選ぶものではありません。文体や形式は学習で、知識は RAG で、と組み合わせることもあります。</p>
+
+<h2>Bedrock でできるカスタマイズの全体</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方法</th><th>与えるもの</th><th>得られるもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>ファインチューニング</th><td>入力と望ましい出力の組</td><td>特定の作業が得意になったモデル</td></tr>
+      <tr><th>強化学習ファインチューニング</th><td>入力と、出力の採点方法</td><td>採点の高い出力をするようになったモデル</td></tr>
+      <tr><th>蒸留</th><td>質問の集まり（回答は大きいモデルが作る）</td><td>大きいモデルに近い答えをする小さいモデル</td></tr>
+      <tr><th>Custom Model Import</th><td>自分で用意したモデルの重み</td><td>そのモデルを Bedrock の API で呼べる状態</td></tr>
+      <tr><th>Marketplace</th><td>—（カタログから選ぶ）</td><td>専門的なモデルを Bedrock の API で呼べる状態</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note warn">
+  <p>2026 年 12 月時点で、ファインチューニング、強化学習ファインチューニング、蒸留、Custom Model Import は、いずれも東京リージョンでは使えません。使えるのは米国のリージョンが中心です。データを国内だけで処理する必要がある場合、ここが最初の判断材料になります。</p>
+</div>
+
+<h2>ファインチューニング：お手本を見せて学習させる</h2>
+
+<p>「この入力には、この出力」というお手本の組をたくさん用意して、モデルに追加で学習させます。学習データを S3 に置いてジョブを作ると、学習済みのモデルが自分のアカウントの中にできます。元の基盤モデルは変わりません。</p>
+
+<h3>対象のモデルとリージョン</h3>
+
+<p>ファインチューニングできるモデルは限られています。対応表には、Amazon の Nova 系、Meta の Llama 系、Anthropic の Claude の一部（古い世代）などが載っています。最新の大型モデルは、基本的にファインチューニングの対象ではありません。リージョンは、Amazon のモデルが主に米国東部（バージニア北部）、Anthropic と Meta のモデルが米国西部（オレゴン）です。</p>
+
+<h3>継続事前学習</h3>
+
+<p>お手本の組ではなく、ラベルのない大量の文章を読ませて、分野の言葉づかいに慣れさせる方法です。対象のモデルは限られており、現在の対象は公式の対応表で確かめてください（今回の調査では、現行の対応表の内容を確認できませんでした）。</p>
+
+<h2>強化学習ファインチューニング：採点方法を与えて学習させる</h2>
+
+<p>ふつうのファインチューニングには「正解の出力」が必要です。しかし、正解を 1 つに決めにくい作業もあります。強化学習ファインチューニング（RFT）では、正解の代わりに<strong>出力を採点する方法</strong>を与えます。モデルは出力を試し、点数が高くなる方向に学習します。</p>
+
+<h3>採点のしかた</h3>
+
+<ul>
+  <li>コードで採点する：出力を受け取って 0 から 1 の点数を返す Lambda 関数を書く。形式が正しいか、計算が合っているか、のように機械的に判定できる基準に向く</li>
+  <li>モデルに採点させる：別のモデルに基準を伝えて採点させる。文章の質のように機械的に判定しにくい基準に向く</li>
+</ul>
+
+<h3>対象と始め方</h3>
+
+<p>対象のモデルは、Amazon の Nova 2 Lite と、一部のオープンウェイトのモデルです。リージョンは米国のみです。AWS は、まず 100〜200 件ほどの少ないデータで始め、採点方法が意図どおりに働くかを確かめてから増やすことを勧めています。</p>
+
+<p>採点方法の出来が、そのまま結果の出来になります。採点に抜け道があると、モデルは「中身はよくないが点数は高い」出力を覚えてしまいます。</p>
+
+<h2>蒸留：大きいモデルの答えで、小さいモデルを育てる</h2>
+
+<p>大きくて賢いモデル（教師）に質問の集まりを解かせ、その回答をお手本にして、小さくて速いモデル（生徒）を学習させる方法です。特定の用途に限れば、小さいモデルでも大きいモデルに近い答えを、安く速く返せるようになります。</p>
+
+<ul>
+  <li>用意するのは質問の集まりだけでよい。回答は教師のモデルが作る</li>
+  <li>教師と生徒は、同じ提供元のモデルの組み合わせに限られる</li>
+  <li>現在の対応表に載っているのは、Amazon の Nova 系と Meta の Llama 系。リージョンは米国のみ</li>
+  <li>Anthropic のモデルの蒸留は、現在は提供されていない</li>
+</ul>
+
+<h2>Custom Model Import：自分のモデルを持ち込む</h2>
+
+<p>別の場所で学習させたモデルの重みを、Bedrock に取り込んで、ほかのモデルと同じ API で呼べるようにする機能です。サーバーを自分で用意して動かす手間をなくせます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>項目</th><th>内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>取り込める形式</th><td>Hugging Face の safetensors 形式の重み。S3 などから取り込む</td></tr>
+      <tr><th>対応する種類</th><td>Llama、Mistral、Qwen など、決まった種類のモデル。埋め込みモデルは取り込めない</td></tr>
+      <tr><th>リージョン</th><td>米国と、欧州の一部</td></tr>
+      <tr><th>料金</th><td>取り込みは無料。モデルの保管料（月額）と、動いている間の料金（モデルの大きさに応じた単位 × 時間、5 分きざみ）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>呼び出しが 5 分間ないと、動かすための資源がゼロまで減ります。そのぶん料金は止まりますが、次の呼び出しでは起動を待つ時間（コールドスタート）が発生します。</p>
+
+<h2>Bedrock Marketplace：専門的なモデルを選んで置く</h2>
+
+<p>Bedrock が標準で提供するモデルのほかに、100 以上のモデルをカタログから選んで使えます。選んだモデルは専用のエンドポイント（裏側は Amazon SageMaker AI が管理するサーバー）に置かれ、Bedrock の API から呼びます。</p>
+
+<p>料金の形が、標準のモデルと違います。トークン数ではなく、サーバーの種類と台数に応じた時間あたりの料金がかかり、モデルによっては提供元へのソフトウェア料金が加わります。呼んでいない時間も料金がかかるので、使い終わったらエンドポイントを消します。</p>
+
+<h2>カスタマイズしたモデルの動かし方</h2>
+
+<p>学習させたモデルは、作っただけでは呼べません。動かし方を選びます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>動かし方</th><th>料金の形</th><th>使える場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>オンデマンドのデプロイ</th><td>使ったトークン数</td><td>一部のモデル（Nova 系の一部など）をカスタマイズした場合</td></tr>
+      <tr><th>Provisioned Throughput</th><td>確保した処理能力 × 時間。使っていなくてもかかる</td><td>上に当てはまらないカスタムモデル</td></tr>
+      <tr><th>Custom Model Import</th><td>動いている間の時間（5 分きざみ）</td><td>持ち込んだモデル</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>以前は「カスタムモデルを動かすには Provisioned Throughput が必須」でしたが、いまは一部のモデルでオンデマンドのデプロイが選べます。少ししか使わないなら、こちらのほうが費用を抑えられます。Provisioned Throughput については「<a href="../bedrock-inference-pricing/">Amazon Bedrock の推論の買い方と料金</a>」も参照してください。</p>
+
+<h2>カスタマイズを始める前の確認事項</h2>
+
+<ol>
+  <li>プロンプトの工夫と RAG で足りないことを、同じ質問の集まりで確かめたか（評価の方法は「<a href="../bedrock-guardrails-evaluation/">Amazon Bedrock Guardrails と評価</a>」を参照）</li>
+  <li>使いたいモデルが、その方法の対象になっているか</li>
+  <li>学習と推論を、対応しているリージョン（主に米国）で行ってよいデータか</li>
+  <li>学習の費用だけでなく、できたモデルを動かし続ける費用を見積もったか</li>
+  <li>元のモデルの新しい版が出たとき、学習をやり直す体制があるか</li>
+</ol>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>カスタマイズは、プロンプトの工夫と RAG で足りないときの手段。変わりやすい知識は RAG に任せる</li>
+  <li>ファインチューニングはお手本、強化学習ファインチューニングは採点方法、蒸留は大きいモデルの回答を使って学習させる</li>
+  <li>自分のモデルは Custom Model Import で持ち込める。専門的なモデルは Marketplace から選べる</li>
+  <li>対象のモデルは限られ、リージョンは米国が中心。東京では使えない</li>
+  <li>できたモデルを動かす費用の形（トークン数か、時間か）を先に確かめる</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点のものです。対象のモデルとリージョンは変わりやすいので、公式の対応表で確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/custom-model-supported.html">カスタマイズの対応モデルとリージョン</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/reinforcement-fine-tuning.html">強化学習ファインチューニング</a></li>
+  <li><a href="https://aws.amazon.com/blogs/machine-learning/reinforcement-fine-tuning-on-amazon-bedrock-best-practices/">強化学習ファインチューニングの進め方（AWS ブログ）</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/model-distillation-supported.html">蒸留の対応モデルとリージョン</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/model-customization-import-model.html">Custom Model Import</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/import-model-calculate-cost.html">Custom Model Import の料金の計算</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/amazon-bedrock-marketplace.html">Amazon Bedrock Marketplace</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/deploy-custom-model-on-demand.html">カスタムモデルのオンデマンドのデプロイ</a></li>
+  <li><a href="https://docs.aws.amazon.com/prescriptive-guidance/latest/retrieval-augmented-generation-options/rag-vs-fine-tuning.html">RAG とファインチューニングの比較（AWS 規範ガイダンス）</a></li>
+  <li><a href="https://aws.amazon.com/blogs/machine-learning/the-generative-ai-customization-spectrum-from-prompt-engineering-to-custom-models-on-aws/">プロンプトの工夫からカスタムモデルまで（AWS ブログ）</a></li>
+</ul>

@@ -1,0 +1,180 @@
+<!--
+title: Amazon Bedrock の全体像：6 つの層で見る地図
+date: 2026-12-05
+tags: [amazon-bedrock, aws, llm]
+cover: world-map, cloud, compass
+summary: Amazon Bedrock が何をするサービスなのかを、6 つの層に分けて見渡す地図。各層の役割、やりたいこと別の早見表、東京リージョンで使うときの注意、主なアップデートの年表をまとめ、詳しい記事への入口にする。
+-->
+<p>Amazon Bedrock は「いろいろな会社の AI モデルを API で呼べるサービス」として知られていますが、いまはそれだけではありません。料金の選び方、モデルの追加学習、入出力の検査、RAG、エージェントを動かす土台までを含む、サービスの集まりになっています。この記事では、全体を 6 つの層に分けて見渡し、詳しい記事への入口にします。</p>
+
+<h2>6 つの層</h2>
+
+<p>下の層ほど土台で、上の層ほどアプリを作る側に近くなります。上の層は、下の層を使って成り立っています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 412" width="400" role="img" aria-label="Amazon Bedrock の 6 つの層。下からモデルと API、推論の買い方、カスタマイズ、安全と品質、アプリ部品、AgentCore" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="58" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="15" font-weight="700" fill="#1a1a1a">⑥ AgentCore</text>
+    <text x="24" y="56" font-size="13" fill="#65717b">エージェントを本番で動かす</text>
+    <rect x="10" y="76" width="380" height="58" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="100" font-size="15" font-weight="700" fill="#1a1a1a">⑤ アプリ部品</text>
+    <text x="24" y="122" font-size="13" fill="#65717b">RAG（Knowledge Bases）、文書の読み取り、ワークフロー</text>
+    <rect x="10" y="142" width="380" height="58" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="166" font-size="15" font-weight="700" fill="#1a1a1a">④ 安全・品質</text>
+    <text x="24" y="188" font-size="13" fill="#65717b">入出力の検査（Guardrails）、評価、プロンプトの管理</text>
+    <rect x="10" y="208" width="380" height="58" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="232" font-size="15" font-weight="700" fill="#1a1a1a">③ カスタマイズ</text>
+    <text x="24" y="254" font-size="13" fill="#65717b">モデルを追加で学習させる、自分のモデルを持ち込む</text>
+    <rect x="10" y="274" width="380" height="58" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="298" font-size="15" font-weight="700" fill="#1a1a1a">② 推論の買い方</text>
+    <text x="24" y="320" font-size="13" fill="#65717b">処理場所、速さ、料金を選ぶ</text>
+    <rect x="10" y="340" width="380" height="58" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2.5"/>
+    <text x="24" y="364" font-size="15" font-weight="700" fill="#1a1a1a">① モデルと API</text>
+    <text x="24" y="386" font-size="13" fill="#65717b">すべての土台。モデルを指定して呼ぶ</text>
+  </svg>
+  <figcaption>Amazon Bedrock の 6 つの層。青い 2 つの層が、アプリを組み立てるときに直接さわることが多い部分。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>層</th><th>答えてくれる問い</th><th>詳しい記事</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>① モデルと API</th><td>どのモデルを、どう呼ぶのか</td><td><a href="../bedrock-model-api/">モデルと API の呼び方</a></td></tr>
+      <tr><th>② 推論の買い方</th><td>どこで処理され、いくらかかるのか</td><td><a href="../bedrock-inference-pricing/">推論の買い方と料金</a></td></tr>
+      <tr><th>③ カスタマイズ</th><td>モデルそのものを用途に合わせられるか</td><td><a href="../bedrock-model-customization/">モデルのカスタマイズ</a></td></tr>
+      <tr><th>④ 安全・品質</th><td>まずい入出力をどう防ぎ、品質をどう測るか</td><td><a href="../bedrock-guardrails-evaluation/">Guardrails と評価</a></td></tr>
+      <tr><th>⑤ アプリ部品</th><td>文書をもとに答えさせるにはどうするか</td><td><a href="../bedrock-knowledge-bases/">Knowledge Bases とアプリ部品</a></td></tr>
+      <tr><th>⑥ AgentCore</th><td>エージェントをどう動かし、どう制御するか</td><td><a href="../bedrock-agentcore/">AgentCore</a></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>各層をひとことずつ</h2>
+
+<h3>① モデルと API：すべての土台</h3>
+
+<p>Anthropic、OpenAI、Amazon、Meta など複数の会社のモデルを、同じ窓口から呼べます。モデルの指定は文字列で行い、新しいモデルの多くは <code>jp.</code> や <code>global.</code> といった接頭辞の付いた「推論プロファイル ID」で呼びます。API は、モデルを替えても同じ書き方で済む Converse が基本です。OpenAI や Anthropic の SDK と同じ形で呼べる互換 API もあります。</p>
+
+<h3>② 推論の買い方：処理場所と料金を選ぶ</h3>
+
+<p>料金の基本は入力と出力のトークン数です。そこに、どのリージョンの範囲で処理するか（推論プロファイル）、どのくらい急ぐか（サービスティア、バッチ推論）、同じ内容を使い回すか（プロンプトキャッシュ）が掛け算で効きます。同じモデルでも、選び方で料金が倍以上変わります。</p>
+
+<h3>③ カスタマイズ：モデルそのものを変える</h3>
+
+<p>お手本で学習させるファインチューニング、採点方法で学習させる強化学習ファインチューニング、大きいモデルの回答で小さいモデルを育てる蒸留、自分のモデルを持ち込む Custom Model Import があります。対象のモデルとリージョンが限られていて、手間も大きいので、プロンプトの工夫と RAG で足りないときの手段です。</p>
+
+<h3>④ 安全・品質：検査して、測る</h3>
+
+<p>Guardrails は、モデルの外側で入力と出力を検査します。有害な表現、プロンプト攻撃、個人情報、資料にもとづかない回答などを見つけて、止めたり伏せ字にしたりできます。品質を同じ質問の集まりで比べるモデル評価と、プロンプトをバージョン管理する Prompt Management もこの層です。</p>
+
+<h3>⑤ アプリ部品：RAG と文書処理</h3>
+
+<p>Knowledge Bases は、文書の取り込みから検索までをマネージドで動かす RAG の基盤です。AWS が運用をほぼ引き受ける Managed と、ベクトルストアなどを自分で選ぶ従来型があります。文書や画像から項目を取り出す Data Automation、部品をつないで決まった手順の処理を作る Flows もここに入ります。</p>
+
+<h3>⑥ AgentCore：エージェントを動かす</h3>
+
+<p>エージェントは、モデルが次の一手を決め、道具を使い、結果を見てまた考える繰り返しです。AgentCore は、それを本番で動かすための部品の集まりで、動かす場所（Runtime）、道具の窓口（Gateway）、記憶（Memory）、鍵の管理（Identity）、使える道具の制限（Policy）、記録と測定（Observability、Evaluations）、設定だけで作る方法（Harness）があります。</p>
+
+<h2>やりたいこと別の早見表</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>やりたいこと</th><th>使うもの</th><th>ひとこと</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>まずモデルを呼んでみたい</th><td>Converse API と推論プロファイル</td><td>モデルを替えても同じ書き方で済む</td></tr>
+      <tr><th>OpenAI の SDK で書いたコードを流用したい</th><td>OpenAI 互換 API</td><td>接続先とキーを変える。使える機能はモデルごとに違う</td></tr>
+      <tr><th>手元の文書をもとに答えさせたい</th><td>Knowledge Bases</td><td>手間を減らすなら Managed</td></tr>
+      <tr><th>すでにある API をエージェントから使わせたい</th><td>AgentCore Gateway</td><td>API の仕様書を登録するとツールになる</td></tr>
+      <tr><th>コードを書かずにエージェントを作りたい</th><td>AgentCore Harness</td><td>あとでコードに書き出せる</td></tr>
+      <tr><th>自分で書いたエージェントを動かしたい</th><td>AgentCore Runtime</td><td>フレームワークもモデルも自由</td></tr>
+      <tr><th>エージェントの操作を制限したい</th><td>AgentCore Policy と Guardrails</td><td>Policy は呼べるツール、Guardrails は文章の中身を見る</td></tr>
+      <tr><th>データを日本の中だけで処理したい</th><td><code>jp.</code> の推論プロファイル</td><td>東京と大阪で処理される。対応するモデルを選ぶ</td></tr>
+      <tr><th>費用を下げたい</th><td><code>global.</code>、Flex、バッチ、キャッシュ</td><td>急がない処理と、使い回す入力に効く</td></tr>
+      <tr><th>モデルそのものを用途に合わせたい</th><td>ファインチューニングなど</td><td>米国のリージョンが中心。先に RAG を検討する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>東京リージョンで使うときに知っておくこと</h2>
+
+<p>Bedrock の機能は、リージョンによって使えるものが違います。新しいモデルや機能は米国のリージョンから始まるのが通例です。東京から使う場合に、先に確かめておくとよい点をまとめます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>項目</th><th>2026 年 12 月時点の状況</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>使えるモデル</th><td>モデルごとに違う。<code>jp.</code> のプロファイルがあるモデルと、<code>global.</code> しか選べないモデルがある</td></tr>
+      <tr><th>Guardrails</th><td>日本語は Standard ティアで使う。このティアはほかのリージョンでも処理される</td></tr>
+      <tr><th>Knowledge Bases</th><td>Managed Knowledge Base は東京に対応</td></tr>
+      <tr><th>Data Automation</th><td>東京から使うと、アジア太平洋のほかのリージョンも含む範囲で処理される</td></tr>
+      <tr><th>カスタマイズ</th><td>ファインチューニング、蒸留、Custom Model Import は東京では使えない</td></tr>
+      <tr><th>Automated Reasoning チェック</th><td>東京は対応リージョンの一覧にない。言語も英語のみ</td></tr>
+      <tr><th>AgentCore</th><td>主な部品は東京に対応。一部（Payments など）は非対応</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p><strong>「東京から呼べる」と「東京の中だけで処理される」は別のこと</strong>です。クロスリージョン推論を使う機能では、呼び出しは東京でも、処理はほかのリージョンで行われることがあります。データを処理する場所に決まりがある場合は、機能ごとに処理される範囲を確かめます。</p>
+
+<h2>主なアップデート</h2>
+
+<p>2025 年の夏以降の大きな動きです。Bedrock は変化が速く、1 年前の記事の内容がそのまま通用しないことがよくあります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>時期</th><th>できごと</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>2025 年 7 月</th><td>Bedrock API キー。AgentCore のプレビュー</td></tr>
+      <tr><th>2025 年 8 月</th><td>OpenAI 互換のエンドポイント（オープンウェイトのモデルの提供とあわせて）</td></tr>
+      <tr><th>2025 年 10 月</th><td>AgentCore の一般提供（東京を含む）。モデルの利用申請の手続きが不要に</td></tr>
+      <tr><th>2025 年 11 月</th><td>サービスティア（Priority / Flex）</td></tr>
+      <tr><th>2025 年 12 月</th><td>強化学習ファインチューニング、Nova 2、S3 Vectors の一般提供、Responses API への対応</td></tr>
+      <tr><th>2026 年 1 月</th><td>プロンプトキャッシュに 1 時間の有効期間</td></tr>
+      <tr><th>2026 年 3 月</th><td>AgentCore の Policy と Evaluations の一般提供</td></tr>
+      <tr><th>2026 年 6 月</th><td>AgentCore Harness と Managed Knowledge Base の一般提供。設定なしで検査する Guardrails の API</td></tr>
+      <tr><th>2026 年 7 月</th><td>旧 Bedrock Agents（Agents Classic）が保守モードに</td></tr>
+      <tr><th>2026 年 9 月</th><td>新しい版の AgentCore Runtime。1 日あたりのトークン上限が全モデルで共有に</td></tr>
+      <tr><th>2026 年 10 月</th><td>コンテキストグラウンディングチェックが Standard ティアに対応</td></tr>
+      <tr><th>2026 年 11 月</th><td>新しい版の Runtime が一部のリージョンで既定に</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note">
+  <p>Harness の一般提供の月は、発表のページ（6 月）とリリースノート（7 月の欄）で書き方が違っていました。この表では発表のページに合わせています。</p>
+</div>
+
+<h2>読む順番の目安</h2>
+
+<ol>
+  <li>まず「<a href="../bedrock-model-api/">モデルと API の呼び方</a>」で、1 回呼べるようになる</li>
+  <li>「<a href="../bedrock-inference-pricing/">推論の買い方と料金</a>」で、処理場所と費用の見通しを立てる</li>
+  <li>文書をもとに答えさせたいなら「<a href="../bedrock-knowledge-bases/">Knowledge Bases とアプリ部品</a>」</li>
+  <li>業務で使う前に「<a href="../bedrock-guardrails-evaluation/">Guardrails と評価</a>」</li>
+  <li>道具を使って自分で動くものを作りたいなら「<a href="../bedrock-agentcore/">AgentCore</a>」</li>
+  <li>それでも足りないときに「<a href="../bedrock-model-customization/">モデルのカスタマイズ</a>」</li>
+</ol>
+
+<h2>この記事群の前提</h2>
+
+<p>内容は 2026 年 12 月時点の、AWS の公式ドキュメントと発表にもとづきます。公式ページを検索した結果をもとに整理したもので、すべての記述を原文と 1 行ずつ照らし合わせたわけではありません。料金、対応モデル、対応リージョンは特に変わりやすいので、実際に使う前に公式ページで確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/what-is-bedrock.html">Amazon Bedrock ユーザーガイド</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.html">モデルごとの対応リージョン</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/doc-history.html">ユーザーガイドの更新履歴</a></li>
+  <li><a href="https://aws.amazon.com/bedrock/pricing/">Amazon Bedrock の料金</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/release-notes.html">AgentCore のリリースノート</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-regions.html">AgentCore の対応リージョン</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/agents-classic-maintenance-mode.html">Agents Classic の保守モード</a></li>
+</ul>

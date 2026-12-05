@@ -1,0 +1,273 @@
+<!--
+title: Amazon Bedrock Knowledge Bases とアプリ部品：RAG をマネージドで作る
+date: 2026-12-05
+tags: [amazon-bedrock, aws, rag]
+cover: books, magnifying-glass-tilted-left, cloud
+summary: Amazon Bedrock Knowledge Bases で RAG を作るときのしくみと選択肢。Managed と従来型の違い、取り込み（パース・チャンク分割・ベクトルストア）、検索の API、Data Automation と Flows の役割までを整理する。
+-->
+<p>Amazon Bedrock Knowledge Bases は、RAG（検索拡張生成）に必要な「文書を取り込む」「検索する」をまとめて引き受けてくれるサービスです。この記事では、Knowledge Bases のしくみと、作るときに決めることを整理します。あわせて、同じ「アプリを作るための部品」である Data Automation と Flows も簡単に扱います。</p>
+
+<p>RAG そのもののしくみ（チャンク、ベクトル検索、ハイブリッド検索）は「<a href="../vector-search-and-rag/">ベクトル検索と RAG の仕組み</a>」に、Bedrock 全体の地図は「<a href="../bedrock-overview/">Amazon Bedrock の全体像</a>」にまとめています。</p>
+
+<h2>Knowledge Bases がしてくれること</h2>
+
+<p>RAG は、モデルに答えさせる前に関係のある文書を検索し、見つかった部分を根拠として渡す方式です。自分で作ると、文書の読み取り、分割、ベクトル化、保存、検索、という部品をそれぞれ用意してつなぐ必要があります。Knowledge Bases はこの一連を設定だけで動かせるようにしたものです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 452" width="400" role="img" aria-label="Knowledge Bases の 2 つの流れ。取り込みでは文書を読み、分割し、ベクトルにして保存する。検索では質問に近いチャンクを探し、並べ替えて返す" font-family="sans-serif">
+    <defs>
+      <marker id="bkb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="10" y="22" font-size="15" font-weight="700" fill="#1a1a1a">取り込み（文書を更新したとき）</text>
+    <rect x="10" y="32" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="57" text-anchor="middle" font-size="14" fill="#1a1a1a">① データソースから文書を読む（パース）</text>
+    <line x1="200" y1="74" x2="200" y2="88" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bkb-arrow)"/>
+    <rect x="10" y="92" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="117" text-anchor="middle" font-size="14" fill="#1a1a1a">② 小さく切る（チャンク分割）</text>
+    <line x1="200" y1="134" x2="200" y2="148" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bkb-arrow)"/>
+    <rect x="10" y="152" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="177" text-anchor="middle" font-size="14" fill="#1a1a1a">③ ベクトルにする（埋め込み）</text>
+    <line x1="200" y1="194" x2="200" y2="208" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bkb-arrow)"/>
+    <rect x="10" y="212" width="380" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="237" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">④ ベクトルストアに保存</text>
+
+    <text x="10" y="290" font-size="15" font-weight="700" fill="#1a1a1a">検索（質問のたび）</text>
+    <rect x="10" y="300" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="325" text-anchor="middle" font-size="14" fill="#1a1a1a">① 質問に近いチャンクを探す</text>
+    <line x1="200" y1="342" x2="200" y2="356" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bkb-arrow)"/>
+    <rect x="10" y="360" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="385" text-anchor="middle" font-size="14" fill="#1a1a1a">② 並べ替える（リランク、任意）</text>
+    <line x1="200" y1="402" x2="200" y2="416" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bkb-arrow)"/>
+    <text x="200" y="438" text-anchor="middle" font-size="14" fill="#1a1a1a">③ チャンクを返す / 回答文まで作る</text>
+  </svg>
+  <figcaption>Knowledge Bases の 2 つの流れ。取り込みは前もって、検索は質問のたびに動く。</figcaption>
+</figure>
+
+<h2>2 つの種類：Managed と従来型</h2>
+
+<p>Knowledge Bases には現在、2 つの種類があります。最初にどちらで作るかを決めます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>Managed Knowledge Base</th><th>従来型（customer-managed）</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>考え方</th><td>取り込みから検索まで AWS が運用する</td><td>部品を自分で選んで組み合わせる</td></tr>
+      <tr><th>ベクトルストア</th><td>AWS が用意する（自分で持たない）</td><td>自分のアカウントに用意して指定する</td></tr>
+      <tr><th>埋め込み・リランク</th><td>既定で AWS が管理するモデル</td><td>自分でモデルを選ぶ</td></tr>
+      <tr><th>外部サービスからの取り込み</th><td>SharePoint、Confluence、Google Drive、OneDrive、Web クローラーなどのコネクタ</td><td>S3 と、API で直接入れるカスタムが中心</td></tr>
+      <tr><th>検索の API</th><td>Retrieve、エージェント的な検索</td><td>Retrieve、RetrieveAndGenerate</td></tr>
+      <tr><th>文書ごとの閲覧権限</th><td>元のサービスの権限に沿って絞り込める</td><td>メタデータのフィルタで自分で作る</td></tr>
+      <tr><th>細かい調整</th><td>選択肢は少なめ</td><td>チャンク分割やストアを細かく選べる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Managed Knowledge Base は 2026 年 6 月に一般提供になった新しい形です。<strong>運用の手間を減らしたい、外部サービスの文書をそのまま取り込みたいなら Managed</strong>、ベクトルストアや分割方法を自分で決めたいなら従来型、と考えると選びやすくなります。</p>
+
+<div class="note warn">
+  <p>従来型では、2026 年 9 月末から、Confluence・SharePoint・Salesforce・Web クローラーのコネクタを新しく作れなくなりました（作成済みのものは動き続けます）。これらから取り込みたい場合は Managed を使います。</p>
+</div>
+
+<h2>取り込みで決めること</h2>
+
+<p>以下は主に従来型で自分が選ぶ項目です。Managed では多くを AWS が決めますが、何が行われているかを知るためにも役立ちます。</p>
+
+<h3>① パース：文書をどう読むか</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>パーサー</th><th>読めるもの</th><th>費用</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>既定</th><td>文章だけ。表や図は崩れるか読み飛ばされる</td><td>追加費用なし</td></tr>
+      <tr><th>基盤モデル</th><td>表、図、スキャンした文書をモデルが読み取る</td><td>モデルのトークン料金</td></tr>
+      <tr><th>Data Automation</th><td>文書や画像から内容を取り出す専用の機能</td><td>ページや画像の数に応じた料金</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>表や図が多い文書（マニュアル、仕様書、帳票）は、既定のパーサーだと肝心な情報が落ちます。そういう文書では基盤モデルか Data Automation を選びます。</p>
+
+<h3>② チャンク分割：どう切るか</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>切り方</th><th>向いている文書</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>固定サイズ（既定）</th><td>決まったトークン数で切る。既定は約 300 トークンで、前後を少し重ねる</td><td>まず試すとき</td></tr>
+      <tr><th>階層</th><td>大きい親チャンクと小さい子チャンクを作る。検索は子で行い、モデルには親を渡す</td><td>前後の文脈がないと意味が通らない文書</td></tr>
+      <tr><th>セマンティック</th><td>話題の切れ目をモデルで判定して切る。追加の費用がかかる</td><td>見出しがなく話題が流れていく文章</td></tr>
+      <tr><th>分割なし</th><td>1 ファイルを 1 チャンクとして扱う</td><td>自分で前もって分割してあるとき</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>これらで足りないときは、Lambda 関数で独自の分割処理を差し込めます。</p>
+
+<div class="note warn">
+  <p>パーサーとチャンク分割の方式は、データソースを作った後では変更できません。変えたいときはデータソースを作り直して、取り込みをやり直します。少ない文書で試してから本番の文書を入れるのが安全です。</p>
+</div>
+
+<h3>③④ ベクトルストア：どこに保存するか（従来型）</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>ストア</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Amazon S3 Vectors</th><td>保存の費用が安い。検索はベクトル検索のみで、応答は他より遅め。大量の文書を低頻度で検索する用途向き</td></tr>
+      <tr><th>Amazon OpenSearch Serverless / マネージドクラスター</th><td>ハイブリッド検索が使える。応答が速い。動かしている間の費用がかかる</td></tr>
+      <tr><th>Amazon Aurora PostgreSQL</th><td>すでに Aurora を使っているなら同じ場所に置ける。ハイブリッド検索に対応</td></tr>
+      <tr><th>Amazon Neptune Analytics</th><td>文書の間の関係をグラフとして持つ GraphRAG 用</td></tr>
+      <tr><th>Pinecone、Redis Enterprise Cloud、MongoDB Atlas</th><td>AWS 以外のベクトルデータベースを使っている場合</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>S3 Vectors を Knowledge Bases で使う場合の注意点は 3 つです。検索はベクトル検索だけでキーワードとの組み合わせ（ハイブリッド検索）はできないこと、付けられるメタデータの大きさに上限があること、階層チャンクは勧められていないことです。型番やコードのような「文字の一致」が大事な検索が多いなら、ハイブリッド検索ができるストアを選びます。</p>
+
+<h3>取り込みの実行：同期する</h3>
+
+<p>設定が済んだら、取り込み（コンソールでは「同期」、API では <code>StartIngestionJob</code>）を実行します。2 回目以降は、追加・変更・削除された文書だけが処理されます。文書を更新したら、そのたびに同期が必要です。自動では反映されません。</p>
+
+<h2>検索で決めること</h2>
+
+<h3>2 つの API：チャンクだけもらうか、回答まで作ってもらうか</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>API</th><th>返すもの</th><th>向いている場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><th><code>Retrieve</code></th><td>見つかったチャンクの文章、出どころ、点数</td><td>回答の作り方を自分で決めたいとき。エージェントのツールにするとき</td></tr>
+      <tr><th><code>RetrieveAndGenerate</code></th><td>モデルが作った回答文と、根拠にした箇所（引用）</td><td>質問応答をすぐ作りたいとき（従来型のみ）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<pre data-file="retrieve.py"><code class="language-python">import boto3
+
+# 検索に使うクライアントは "bedrock-agent-runtime"
+client = boto3.client("bedrock-agent-runtime", region_name="ap-northeast-1")
+
+res = client.retrieve(
+    knowledgeBaseId="KBID12345",                      # 説明用の仮の ID
+    retrievalQuery={"text": "ポンプの点検手順は？"},
+    retrievalConfiguration={
+        "vectorSearchConfiguration": {"numberOfResults": 5}
+    },
+)
+
+for r in res["retrievalResults"]:
+    print(r["score"], r["location"], r["content"]["text"][:80])</code></pre>
+
+<div class="note">
+  <p>このコードは公式リファレンスの引数と応答の形に沿って組み立てたもので、実行して確かめたものではありません。Managed Knowledge Base では、検索の設定の書き方が一部違います。</p>
+</div>
+
+<h3>検索の精度を上げる設定</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>設定</th><th>内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>ハイブリッド検索</th><td>ベクトル検索とキーワード検索を組み合わせる。対応しているストアでだけ使える</td></tr>
+      <tr><th>メタデータフィルタ</th><td>文書に付けた属性（部門、年度、文書の種類など）で、検索する範囲を絞る</td></tr>
+      <tr><th>リランク</th><td>いったん多めに取り出したチャンクを、専用のモデルで質問との関連が高い順に並べ直す</td></tr>
+      <tr><th>取り出す件数</th><td>多いほど取りこぼしは減るが、モデルに渡す量と費用が増える</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>リランクに使えるモデルと対応リージョンは変わりやすい部分です。使う前に、公式の対応表でそのリージョンで使えるモデルを確かめてください。</p>
+
+<h3>引用：どこを根拠にしたかが返る</h3>
+
+<p><code>RetrieveAndGenerate</code> の応答には、回答文のどの部分が、どの文書のどの箇所にもとづくかという対応（<code>citations</code>）が入っています。これを画面に出すと、利用者が根拠の文書を自分で確かめられます。RAG の回答は間違うことがあるので、根拠をたどれるようにしておくことが大切です。</p>
+
+<h3>エージェント的な検索（Managed）</h3>
+
+<p>Managed Knowledge Base には、1 回の検索で終わらせず、質問を分解したり検索し直したりしながら答えを探す検索方法（<code>AgenticRetrieveStream</code>）があります。複数の文書にまたがる質問に向きますが、通常の検索より時間と費用がかかります。</p>
+
+<h3>表のデータに質問する（構造化データ）</h3>
+
+<p>文書ではなく、データベースの表に対して「先月の地域別の件数は？」のように質問したい場合のしくみもあります。質問を SQL に変換し、Amazon Redshift で実行して答えを作ります。文章の検索とは別の種類のナレッジベースとして作ります。</p>
+
+<h2>費用がかかる場所</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>Managed</th><th>従来型</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>保存</th><td>保存したデータの量に応じた料金</td><td>選んだベクトルストアの料金</td></tr>
+      <tr><th>取り込み</th><td>パース・埋め込みは料金に含まれる</td><td>埋め込みモデルの料金。基盤モデルや Data Automation でパースするならその料金</td></tr>
+      <tr><th>検索</th><td>検索の回数に応じた料金。エージェント的な検索は上乗せ</td><td>ベクトルストアの料金。リランクを使うならその料金</td></tr>
+      <tr><th>回答の生成</th><td colspan="2">回答を作るモデルのトークン料金</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>具体的な単価は変わりやすいので、ここには載せません。公式の料金ページで確かめてください。従来型で見落としやすいのは、ベクトルストアが「検索していない時間も」費用がかかる種類かどうかです。</p>
+
+<h2>ほかのアプリ部品</h2>
+
+<h3>Data Automation：文書や画像から項目を取り出す</h3>
+
+<p>Data Automation は、文書・画像・音声・動画を渡すと、中身を読み取って構造化されたデータにして返す機能です。出力には 2 種類あります。</p>
+
+<ul>
+  <li>標準出力：要約、文字起こし、表の内容など、種類ごとに決まった形で返す</li>
+  <li>カスタム出力：「請求書番号」「合計金額」のように取り出したい項目を定義しておき（ブループリント）、その項目を返す。文書・画像・音声が対象</li>
+</ul>
+
+<p>単独で使うほか、Knowledge Bases のパーサーとしても使えます。東京リージョンから使う場合は、アジア太平洋のほかのリージョンも含む範囲で処理されます。データを国内だけで処理する必要がある場合は、この点を先に確かめます。</p>
+
+<h3>Flows：部品をつないで流れを作る</h3>
+
+<p>Flows は、プロンプト、ナレッジベース、Lambda 関数、条件分岐、繰り返しなどの部品（ノード）を画面上でつなぎ、決まった手順の処理を作る機能です。作った流れは <code>InvokeFlow</code> という API で呼びます。</p>
+
+<p>「まず分類して、種類ごとに違うプロンプトで処理して、最後にまとめる」のように手順が決まっている処理に向きます。手順を決めず、モデルに次の一手を任せたい場合は、エージェント（「<a href="../bedrock-agentcore/">Amazon Bedrock AgentCore</a>」）のほうが向いています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Knowledge Bases は、RAG の取り込みと検索をマネージドで動かすサービス</li>
+  <li>手間を減らしたい・外部サービスの文書を取り込みたいなら Managed、部品を自分で選びたいなら従来型</li>
+  <li>表や図が多い文書は、パーサーを既定から変える。パーサーとチャンク分割は後から変えられない</li>
+  <li>文字の一致が大事な検索が多いなら、ハイブリッド検索ができるストアを選ぶ</li>
+  <li>エージェントから使うなら、チャンクだけを返す <code>Retrieve</code> が扱いやすい</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点のものです。2 つの種類の整理、コネクタ、リランクのモデルなどは変化が大きい部分なので、公式ドキュメントで確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base.html">Knowledge Bases（ユーザーガイド）</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/kb-build-managed.html">Managed Knowledge Base を作る</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/kb-managed-regions.html">Managed Knowledge Base の対応リージョン</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/kb-advanced-parsing.html">パースの方法</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/kb-chunking.html">チャンク分割の方法</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-setup.html">ベクトルストアの準備</a></li>
+  <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/s3-vectors-bedrock-kb.html">S3 Vectors と Knowledge Bases</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/kb-data-source-sync-ingest.html">データソースの同期</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/kb-test-config.html">検索の設定</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/rerank-supported.html">リランクの対応モデルとリージョン</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/knowledge-base-structured-create.html">構造化データのナレッジベース</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/bda-how-it-works.html">Data Automation のしくみ</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/APIReference/API_agent-runtime_InvokeFlow.html">InvokeFlow（API リファレンス）</a></li>
+  <li><a href="https://aws.amazon.com/bedrock/pricing/">Amazon Bedrock の料金</a></li>
+</ul>

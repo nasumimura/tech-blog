@@ -1,0 +1,367 @@
+<!--
+title: Amazon Bedrock の推論の買い方と料金：処理場所・ティア・バッチ・キャッシュ
+date: 2026-12-05
+tags: [amazon-bedrock, aws, llm]
+cover: coin, cloud, world-map
+summary: Amazon Bedrock でモデルを呼ぶときの料金が何で決まるかの整理。トークン課金の基本、推論プロファイルによる処理場所の選び方、サービスティア、バッチ推論、プロンプトキャッシュ、クォータとスロットリングまで。
+-->
+<p>Amazon Bedrock でモデルを呼ぶとき、同じモデル・同じ質問でも、呼び方によって料金と速さが変わります。この記事では、料金が何で決まるのかと、選べる「買い方」を整理します。結論を先に言うと、基本は入力と出力のトークン数で、そこに「どこで処理するか」「どのくらい急ぐか」「同じ内容を使い回すか」の 3 つが掛け算で効いてきます。</p>
+
+<p>Bedrock 全体の地図は「<a href="../bedrock-overview/">Amazon Bedrock の全体像</a>」、モデルの呼び出し方そのものは「<a href="../bedrock-model-api/">Amazon Bedrock のモデルと API の呼び方</a>」にまとめています。</p>
+
+<h2>料金の基本：入力と出力のトークン数で決まる</h2>
+
+<p>トークンは、モデルが文章を扱うときの単位です。単語や文字のかたまりで、モデルに渡した文章（入力）と、モデルが書いた文章（出力）のそれぞれが数えられます。料金は「100 万トークンあたりいくら」という単価で決まっていて、<strong>出力の単価は入力より高い</strong>のが普通です。</p>
+
+<p>特に指定をしなければ、使った分だけ払う「オンデマンド」という方式になります。予約も最低料金もありません。</p>
+
+<h3>考える量を増やすと、出力トークンが増える</h3>
+
+<p>最近のモデルには、答える前に内部で考える機能（thinking）があります。この考えた分のトークンは、出力トークンとして課金されます。応答に要約しか表示されなくても、課金の対象は生成された思考の全量です。</p>
+
+<p>どのくらい深く考えさせるかを指定する設定（effort）を上げると、出力トークンが増えて料金も上がります。ただし、簡単な作業では設定を上げても差が出ないこともあります。</p>
+
+<h3>単価を変える 3 つの要素</h3>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="料金は、トークン数と単価の掛け算に、処理場所、サービスティア、キャッシュの 3 つの要素が掛かって決まる" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="56" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="34" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">基本：トークン数 × 単価</text>
+    <text x="200" y="54" text-anchor="middle" font-size="13" fill="#65717b">入力と出力で単価が違う。思考の分は出力に入る</text>
+    <text x="200" y="88" text-anchor="middle" font-size="14" fill="#1a1a1a">× 次の 3 つで単価が変わる</text>
+    <rect x="10" y="100" width="380" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="124" font-size="15" font-weight="700" fill="#1a1a1a">① どこで処理するか</text>
+    <text x="24" y="144" font-size="13" fill="#65717b">推論プロファイル（jp. / global. など）</text>
+    <rect x="10" y="166" width="380" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="190" font-size="15" font-weight="700" fill="#1a1a1a">② どのくらい急ぐか</text>
+    <text x="24" y="210" font-size="13" fill="#65717b">サービスティア（Priority / Flex）、バッチ推論</text>
+    <rect x="10" y="232" width="380" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="256" font-size="15" font-weight="700" fill="#1a1a1a">③ 同じ内容を使い回すか</text>
+    <text x="24" y="276" font-size="13" fill="#65717b">プロンプトキャッシュ</text>
+  </svg>
+  <figcaption>料金の決まり方。以降の節で ①〜③ を順に見る。</figcaption>
+</figure>
+
+<h2>① どこで処理するか：推論プロファイル</h2>
+
+<p>Bedrock では、リクエストを受け付けたリージョン（ソースリージョン）と、実際にモデルが動くリージョンが別になることがあります。これをクロスリージョン推論と呼びます。混雑していないリージョンに回すことで、処理できる量を増やすしくみです。</p>
+
+<p>どの範囲のリージョンに回してよいかは、推論プロファイルで選びます。使い方は、モデル ID の前に接頭辞を付けるだけです。</p>
+
+<pre><code class="language-text">anthropic.claude-…          ← モデル ID そのまま（そのリージョンだけで処理）
+jp.anthropic.claude-…       ← 日本の中だけで処理
+global.anthropic.claude-…   ← 世界中のどこかで処理</code></pre>
+
+<div class="note">
+  <p>新しいモデルの多くは、モデル ID そのままでは呼べず、推論プロファイルを通して呼ぶ形になっています。どの接頭辞が使えるかはモデルごとに違い、各モデルのモデルカードに載っています。</p>
+</div>
+
+<h3>地理プロファイルとグローバルプロファイル</h3>
+
+<figure>
+  <svg viewBox="0 0 400 268" width="400" role="img" aria-label="東京から呼んだとき、jp プロファイルは東京と大阪の中で処理され、global プロファイルは世界中の対応リージョンで処理される" font-family="sans-serif">
+    <defs>
+      <marker id="bip-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="110" y="10" width="180" height="44" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">東京から呼ぶ</text>
+    <line x1="160" y1="56" x2="110" y2="90" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bip-arrow)"/>
+    <line x1="240" y1="56" x2="290" y2="90" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bip-arrow)"/>
+    <rect x="10" y="96" width="184" height="160" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="102" y="122" text-anchor="middle" font-size="16" font-weight="700" fill="#1a1a1a">jp.</text>
+    <text x="102" y="144" text-anchor="middle" font-size="13" fill="#65717b">地理プロファイル</text>
+    <rect x="26" y="158" width="152" height="34" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="102" y="180" text-anchor="middle" font-size="14" fill="#1a1a1a">東京</text>
+    <rect x="26" y="200" width="152" height="34" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="102" y="222" text-anchor="middle" font-size="14" fill="#1a1a1a">大阪</text>
+    <rect x="206" y="96" width="184" height="160" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="298" y="122" text-anchor="middle" font-size="16" font-weight="700" fill="#1a1a1a">global.</text>
+    <text x="298" y="144" text-anchor="middle" font-size="13" fill="#65717b">グローバルプロファイル</text>
+    <rect x="222" y="158" width="152" height="76" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="298" y="190" text-anchor="middle" font-size="14" fill="#1a1a1a">対応している</text>
+    <text x="298" y="210" text-anchor="middle" font-size="14" fill="#1a1a1a">世界中のリージョン</text>
+  </svg>
+  <figcaption>同じ東京から呼んでも、接頭辞によってモデルが動く場所の範囲が変わる。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>地理プロファイル（<code>jp.</code> <code>us.</code> <code>eu.</code> など）</th><th>グローバルプロファイル（<code>global.</code>）</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>処理される場所</th><td>その地域の中の決まったリージョン。<code>jp.</code> なら東京と大阪</td><td>対応しているすべての商用リージョンのどこか</td></tr>
+      <tr><th>向いている場面</th><td>データを特定の国・地域の中で処理したい</td><td>処理場所に制約がなく、安さと混雑への強さを取りたい</td></tr>
+      <tr><th>料金</th><td>基準</td><td>一部のモデルでは、地理プロファイルより約 10% 安い</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>料金はソースリージョンの単価で計算され、別のリージョンに回されたこと自体への追加料金はありません。地理プロファイルの行き先はソースリージョンによって変わるので、正確な行き先は <code>GetInferenceProfile</code> という API かモデルカードで確かめます。</p>
+
+<h3>クロスリージョン推論でもデータの扱いは決まっている</h3>
+
+<ul>
+  <li>リージョン間の通信は AWS のネットワークの中を暗号化されて通り、公衆インターネットには出ない</li>
+  <li>ログなど保存されるデータは、ソースリージョンに残る</li>
+  <li>操作の記録（CloudTrail）はソースリージョンに残り、実際に処理されたリージョンも記録される</li>
+</ul>
+
+<h3>組織でリージョンを制限していると失敗することがある</h3>
+
+<p>AWS Organizations の SCP（サービスコントロールポリシー）で、使ってよいリージョンを絞っている組織は多くあります。この制限とクロスリージョン推論がぶつかると、リクエストが拒否されます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>プロファイル</th><th>失敗する条件</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>地理</th><td>行き先の候補になっているリージョンが、1 つでも SCP で禁止されている</td></tr>
+      <tr><th>グローバル</th><td>行き先が事前に決まらないため、リクエスト先のリージョンが「未指定（<code>unspecified</code>）」として評価される。許可するリージョンを列挙する形の SCP だと拒否される</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>グローバルプロファイルを使うには、SCP で <code>unspecified</code> を許可するか、推論プロファイルを条件にして例外にする、といった調整が必要になります。</p>
+
+<h3>自分用の推論プロファイルを作ると、費用を分けて集計できる</h3>
+
+<p>ここまでの <code>jp.</code> や <code>global.</code> は、AWS が用意した「システム定義」のプロファイルです。これとは別に、自分で「アプリケーション推論プロファイル」を作れます。元にするモデルかプロファイルを指定して作り、タグを付けて、モデル ID の代わりにそのプロファイルの ARN で呼びます。</p>
+
+<p>チームや用途ごとにプロファイルを分けておくと、請求の画面でタグごとに費用を分けて見られます。タグは請求の設定で有効にする必要があり、有効にする前の分にはさかのぼって付きません。</p>
+
+<h2>② どのくらい急ぐか：サービスティアとバッチ推論</h2>
+
+<h3>サービスティア：速さと料金の 4 段階</h3>
+
+<p>すぐ返事が欲しい処理と、多少遅れてもよい処理で、料金を変えられます。リクエストごとに指定し、指定しなければ Standard になります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>ティア</th><th>料金（Standard 比）</th><th>性格</th><th>向いている処理</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Priority</th><td>1.75 倍</td><td>優先して処理される</td><td>人が待っている対話、遅れると困る処理</td></tr>
+      <tr><th>Standard</th><td>1 倍</td><td>標準</td><td>ふつうの用途</td></tr>
+      <tr><th>Flex</th><td>0.5 倍</td><td>混雑時は後回しになる</td><td>評価、要約の作り置きなど、急がない処理</td></tr>
+      <tr><th>Reserved</th><td>固定料金</td><td>処理能力を期間契約で確保する</td><td>安定して大量に使う本番</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<pre data-file="tier.py"><code class="language-python">response = client.converse(
+    modelId="jp.example-model-id",   # 実際のモデル ID に置き換える
+    messages=[{"role": "user", "content": [{"text": "この文章を要約してください。…"}]}],
+    serviceTier={"type": "flex"},     # "priority" / "default" / "flex"
+)</code></pre>
+
+<p>Reserved は 1 か月または 3 か月の契約で、AWS の担当者を通して申し込みます。リクエストごとではなく、アカウントに対して設定されます。</p>
+
+<div class="note warn">
+  <p>どのティアが使えるかはモデルごとに違います。新しいモデルほど Standard しか選べないことがあるので、使う前にモデルカードの対応表を確かめます。</p>
+</div>
+
+<h3>バッチ推論：まとめて投げて半額にする</h3>
+
+<p>その場で返事をもらう必要がない大量の処理は、バッチ推論にするとオンデマンドの 50% 引きになります。入力をファイルにまとめて S3 に置き、ジョブを作ると、結果が S3 に出力されます。</p>
+
+<ul>
+  <li>期限は既定で 24 時間。最大 168 時間（7 日）まで延ばせる</li>
+  <li>その場で返事をもらうオンデマンドのリクエストが優先されるので、期限内に終わることは保証されない</li>
+  <li>プロンプトキャッシュとは併用できない</li>
+  <li>対応しているモデルは一部</li>
+</ul>
+
+<h3>Flex とバッチの使い分け</h3>
+
+<p>どちらも「急がない代わりに半額」ですが、形が違います。Flex はふだんと同じ API を 1 件ずつ呼ぶ形のまま安くなり、バッチはファイルにまとめてジョブとして投げます。プログラムの形を変えたくないなら Flex、件数が多くて結果をまとめて受け取ればよいならバッチ、と考えると選びやすくなります。</p>
+
+<h2>③ 同じ内容を使い回すか：プロンプトキャッシュ</h2>
+
+<p>長い指示文や資料を毎回同じように先頭に付けて呼ぶ場合、その共通部分をモデル側に覚えておいてもらい、2 回目以降の料金と待ち時間を減らせます。これがプロンプトキャッシュです。</p>
+
+<h3>しくみ：1 回目は少し高く、2 回目からは大幅に安い</h3>
+
+<figure>
+  <svg viewBox="0 0 400 236" width="400" role="img" aria-label="プロンプトキャッシュの料金。1 回目の書き込みは通常の入力の 1.25 倍、2 回目以降の読み出しは 0.1 倍" font-family="sans-serif">
+    <text x="10" y="22" font-size="14" font-weight="700" fill="#1a1a1a">キャッシュなし（毎回）</text>
+    <rect x="10" y="30" width="200" height="28" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="110" y="49" text-anchor="middle" font-size="13" fill="#1a1a1a">共通部分 1 倍</text>
+    <rect x="214" y="30" width="60" height="28" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="244" y="49" text-anchor="middle" font-size="13" fill="#1a1a1a">質問</text>
+
+    <text x="10" y="92" font-size="14" font-weight="700" fill="#1a1a1a">キャッシュあり：1 回目（書き込み）</text>
+    <rect x="10" y="100" width="250" height="28" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="135" y="119" text-anchor="middle" font-size="13" fill="#1a1a1a">共通部分 1.25 倍</text>
+    <rect x="264" y="100" width="60" height="28" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="294" y="119" text-anchor="middle" font-size="13" fill="#1a1a1a">質問</text>
+
+    <text x="10" y="162" font-size="14" font-weight="700" fill="#1a1a1a">キャッシュあり：2 回目以降（読み出し）</text>
+    <rect x="10" y="170" width="20" height="28" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <rect x="34" y="170" width="60" height="28" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="64" y="189" text-anchor="middle" font-size="13" fill="#1a1a1a">質問</text>
+    <text x="10" y="222" font-size="13" fill="#65717b">青い部分が共通部分。通常の入力の 0.1 倍になる</text>
+  </svg>
+  <figcaption>共通部分の料金の変化（有効期間 5 分、読み出しが 0.1 倍のモデルの場合）。箱の幅が料金の大きさを表す。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>有効期間 5 分（既定）</th><th>有効期間 1 時間</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>書き込み（1 回目）</th><td>入力単価の 1.25 倍</td><td>入力単価の 2 倍</td></tr>
+      <tr><th>読み出し（2 回目以降）</th><td colspan="2">入力単価の 0.1 倍。さらに低いモデルもある</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>倍率は Claude 系のモデルでの値で、AWS のブログ記事に載っているものです。モデルによって違うので、使うモデルの料金は公式の料金ページで確かめてください。</p>
+
+<h3>使い方：共通部分の終わりに目印を置く</h3>
+
+<p>Converse API では、「ここまでをキャッシュする」という目印（<code>cachePoint</code>）を置きます。目印より前の内容が前回とまったく同じなら、キャッシュが使われます。</p>
+
+<pre data-file="cache.py"><code class="language-python">response = client.converse(
+    modelId="jp.example-model-id",
+    system=[
+        {"text": "あなたは社内規程に答えるアシスタントです。…（長い指示と資料）…"},
+        {"cachePoint": {"type": "default"}},   # ここまでをキャッシュする
+    ],
+    messages=[{"role": "user", "content": [{"text": "有給休暇は何日前までに申請しますか？"}]}],
+)
+print(response["usage"])   # キャッシュの書き込み・読み出しのトークン数も入る</code></pre>
+
+<ul>
+  <li><strong>変わらない部分を先頭に、変わる部分を後ろに置く</strong>。途中に日時やユーザー名のような毎回変わる文字を入れると、そこから後ろはキャッシュされない</li>
+  <li>短すぎる内容はキャッシュされない。必要な最小のトークン数はモデルごとに決まっている</li>
+  <li>目印は 1 リクエストに最大 4 個</li>
+  <li>有効期間を 1 時間にするときは、目印に <code>"ttl": "1h"</code> を付ける。1 時間に対応していないモデルもある</li>
+</ul>
+
+<h3>元が取れる条件</h3>
+
+<p>有効期間 5 分の場合、書き込みで 0.25 倍ぶん余計に払い、読み出しのたびに 0.9 倍ぶん得をします。つまり、5 分以内に 1 回でも同じ共通部分で呼べば元が取れます。逆に、呼び出しの間隔が毎回 5 分以上空くと、毎回 1.25 倍の書き込みになって損をします。間隔が長い処理には 1 時間の有効期間を検討します。</p>
+
+<h2>料金を見積もる</h2>
+
+<p>ここまでをまとめると、1 回の呼び出しの料金は次の足し算です。</p>
+
+<pre><code class="language-text">料金 = 入力トークン数 × 入力単価
+     + 出力トークン数（思考の分を含む）× 出力単価
+     + キャッシュ書き込みトークン数 × 入力単価 × 1.25（1 時間なら 2）
+     + キャッシュ読み出しトークン数 × 入力単価 × 0.1
+
+全体に、ティアの倍率（Priority 1.75 / Flex 0.5 / バッチ 0.5）が掛かる。
+単価そのものは、モデルと、地理かグローバルかで決まる。</code></pre>
+
+<h3>計算の例</h3>
+
+<p>説明のために、入力が 100 万トークンあたり 3 ドル、出力が 15 ドルという<strong>仮の単価</strong>で計算します（実在のモデルの価格ではありません）。1 回の呼び出しが、共通の指示と資料 10,000 トークン、質問 200 トークン、回答 500 トークンだとします。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>呼び方</th><th>1 回あたり</th><th>計算</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>キャッシュなし</th><td>約 0.038 ドル</td><td>入力 10,200 × 3 ÷ 100 万 ＋ 出力 500 × 15 ÷ 100 万</td></tr>
+      <tr><th>キャッシュあり・2 回目以降</th><td>約 0.011 ドル</td><td>読み出し 10,000 × 0.3 ÷ 100 万 ＋ 入力 200 × 3 ÷ 100 万 ＋ 出力は同じ</td></tr>
+      <tr><th>キャッシュなし・Flex</th><td>約 0.019 ドル</td><td>キャッシュなしの 0.5 倍</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>この例では、入力の大半が共通部分なので、キャッシュの効果が大きく出ます。入力が短く出力が長い処理では、キャッシュよりも出力を減らす工夫（考える量の設定、回答の長さの指定）のほうが効きます。</p>
+
+<h2>クォータとスロットリング：使える量には上限がある</h2>
+
+<p>オンデマンドは使った分だけ払う方式ですが、いくらでも呼べるわけではありません。アカウントごとに上限（クォータ）が決まっています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>クォータ</th><th>意味</th><th>単位</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>TPM</th><td>1 分あたりのトークン数</td><td>モデルごと・リージョンごと</td></tr>
+      <tr><th>RPM</th><td>1 分あたりのリクエスト数</td><td>モデルごと。ないモデルもある</td></tr>
+      <tr><th>1 日あたりのトークン数</th><td>1 日に使えるトークンの合計</td><td>アカウントとリージョンごとに、対応する全モデルで共有（2026 年 9 月から）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>上限の数え方で知っておくこと</h3>
+
+<ul>
+  <li>リクエストを受け付けた時点で、入力のトークン数と <code>max_tokens</code>（出力の上限）の合計が、先に枠から確保される。<code>max_tokens</code> を必要以上に大きくすると、同時に呼べる数が減る</li>
+  <li>一部のモデルでは、出力トークンが数倍に換算されて枠を消費する</li>
+</ul>
+
+<h3>上限に当たったときのエラーと対処</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>エラー</th><th>意味</th><th>対処</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>429 <code>ThrottlingException</code></th><td>自分のクォータを超えた</td><td>待ち時間を倍々に延ばしながら再試行する（少しランダムにずらす）。<code>max_tokens</code> を現実的な値にする。クォータの引き上げを申請する</td></tr>
+      <tr><th>503 <code>ServiceUnavailableException</code></th><td>サービス側の処理能力が一時的に足りない</td><td>回数を決めて再試行する。続くなら同時に呼ぶ数を減らすか、クロスリージョン推論を使う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>そのほかの買い方</h2>
+
+<h3>Provisioned Throughput：処理能力を時間で借りる</h3>
+
+<p>モデルを動かす処理能力を「モデルユニット」という単位で確保し、時間あたりで料金を払う方式です。期間の約束なし・1 か月・6 か月から選び、長いほど割安になります。使っていない時間も料金がかかります。カスタマイズしたモデルを動かすときに必要になる場面があります（「<a href="../bedrock-model-customization/">Amazon Bedrock のモデルのカスタマイズ</a>」を参照）。</p>
+
+<h3>Intelligent Prompt Routing：質問の難しさでモデルを使い分ける</h3>
+
+<p>同じ系列の 2 つのモデル（大きいモデルと小さいモデル）を組にしておき、質問ごとに「小さいモデルで十分か」を判定して振り分ける機能です。簡単な質問を安いモデルに回すことで、品質を保ったまま費用を下げます。</p>
+
+<p>英語のプロンプト向けに最適化されていて、あらかじめ用意されているルーターの対象モデルも限られます。日本語で使う場合の効果は、自分のデータで確かめる必要があります。</p>
+
+<h2>まとめ：やりたいこと別の選び方</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>やりたいこと</th><th>選ぶもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>データを日本の中だけで処理したい</th><td><code>jp.</code> の推論プロファイル</td></tr>
+      <tr><th>処理場所は問わないので安くしたい</th><td><code>global.</code> の推論プロファイル</td></tr>
+      <tr><th>急がない処理を安くしたい</th><td>Flex ティア、またはバッチ推論</td></tr>
+      <tr><th>長い共通の指示や資料を毎回渡している</th><td>プロンプトキャッシュ</td></tr>
+      <tr><th>人が待つ対話を遅らせたくない</th><td>Priority ティア</td></tr>
+      <tr><th>チームごとの費用を分けて見たい</th><td>アプリケーション推論プロファイルとタグ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>この記事の内容は 2026 年 12 月時点のものです。単価、倍率、各モデルが対応している買い方は変わりやすいので、実際に使う前に公式の料金ページとモデルカードで確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://aws.amazon.com/bedrock/pricing/">Amazon Bedrock の料金</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/cross-region-inference.html">クロスリージョン推論（ユーザーガイド）</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html">グローバルクロスリージョン推論</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.html">モデルごとの対応リージョン</a></li>
+  <li><a href="https://aws.amazon.com/blogs/machine-learning/securing-amazon-bedrock-cross-region-inference-geographic-and-global/">クロスリージョン推論と SCP（AWS ブログ）</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/service-tiers-inference.html">サービスティア</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html">プロンプトキャッシュ</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-application-inference-profiles.html">アプリケーション推論プロファイルでの費用管理</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/quotas-runtime.html">推論のクォータ</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html">API のエラーコードと対処</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-routing.html">Intelligent Prompt Routing</a></li>
+  <li><a href="https://aws.amazon.com/blogs/machine-learning/four-amazon-bedrock-inference-choices-that-affect-cost/">費用に効く 4 つの選択（AWS ブログ）</a></li>
+</ul>

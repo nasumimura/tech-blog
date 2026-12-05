@@ -1,0 +1,486 @@
+<!--
+title: Amazon Bedrock AgentCore：エージェントを本番で動かすための部品
+date: 2026-12-05
+tags: [amazon-bedrock, aws, ai-agent]
+cover: robot, toolbox, cloud
+summary: Amazon Bedrock AgentCore の全体の整理。エージェントとは何か、Runtime・Gateway・Memory・Identity・Policy・Observability・Evaluations・Harness がそれぞれ何をするか、料金の考え方、旧 Bedrock Agents からの移行まで。
+-->
+<p>Amazon Bedrock AgentCore は、AI エージェントを本番の環境で動かすための部品の集まりです。エージェントの「頭脳」を作るものではなく、動かす場所、道具とのつなぎ方、記憶、権限、監視といった周りの土台を提供します。この記事では、エージェントとは何かから始めて、各部品の役割と使いどころを整理します。</p>
+
+<p>Bedrock 全体の地図は「<a href="../bedrock-overview/">Amazon Bedrock の全体像</a>」、モデルにツールを使わせるしくみは「<a href="../bedrock-model-api/">Amazon Bedrock のモデルと API の呼び方</a>」にまとめています。</p>
+
+<h2>エージェントとは：考えて、道具を使って、また考える</h2>
+
+<p>ふつうのチャットは、質問を 1 回送ると答えが 1 回返ってきて終わりです。エージェントは、モデルが「次に何をするか」を自分で決め、道具（ツール）を使い、その結果を見てまた次を決める、という繰り返しを、答えが出るまで続けます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="エージェントのループ。依頼を受け、モデルが次の一手を決め、ツールを実行し、結果を見てまた考える。答えが出たら返す" font-family="sans-serif">
+    <defs>
+      <marker id="bac-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="90" y="10" width="220" height="44" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">依頼を受け取る</text>
+    <line x1="200" y1="56" x2="200" y2="82" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bac-arrow)"/>
+    <rect x="30" y="72" width="340" height="186" rx="12" fill="none" stroke="#3ea8ff" stroke-width="2" stroke-dasharray="6 5"/>
+    <rect x="90" y="88" width="220" height="52" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="110" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">モデルが次の一手を決める</text>
+    <text x="200" y="130" text-anchor="middle" font-size="13" fill="#65717b">どのツールを、どう使うか</text>
+    <line x1="200" y1="142" x2="200" y2="166" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bac-arrow)"/>
+    <rect x="90" y="170" width="220" height="52" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="192" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">ツールを実行する</text>
+    <text x="200" y="212" text-anchor="middle" font-size="13" fill="#65717b">検索、API の呼び出し、計算など</text>
+    <path d="M90 196 H56 V114 H86" fill="none" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bac-arrow)"/>
+    <text x="200" y="246" text-anchor="middle" font-size="13" fill="#1a1a1a">結果を見て、また考える（繰り返し）</text>
+    <line x1="200" y1="260" x2="200" y2="280" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bac-arrow)"/>
+    <rect x="90" y="284" width="220" height="40" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="309" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">答えを返す</text>
+  </svg>
+  <figcaption>エージェントのループ。点線の中を、モデルが「もう道具は要らない」と判断するまで繰り返す。</figcaption>
+</figure>
+
+<h3>手元で動かすのと、本番で動かすのは別の問題</h3>
+
+<p>このループ自体は、Strands Agents や LangGraph などのフレームワークを使えば、手元のパソコンで短いコードで動きます。難しいのは、それを多くの人が使う本番のサービスにするときです。</p>
+
+<ul>
+  <li>利用者ごとの会話を混ざらないように分けて動かす</li>
+  <li>何分も、ときには何時間もかかる処理を途中で切らさない</li>
+  <li>社内の API やデータベースを、安全にツールとして使わせる</li>
+  <li>前回の会話や利用者の好みを覚えておく</li>
+  <li>エージェントが使ってよい道具を制限する</li>
+  <li>何が起きたかを後から追えるようにする</li>
+</ul>
+
+<p>AgentCore は、これらをそれぞれ部品として提供します。<strong>必要な部品だけを選んで使える</strong>ので、全部を一度に入れる必要はありません。フレームワークもモデルも自由で、Bedrock 以外のモデルを使うエージェントも動かせます。</p>
+
+<h2>部品の一覧</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>部品</th><th>ひとことで言うと</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Runtime</th><td>エージェントのプログラムを動かす場所</td></tr>
+      <tr><th>Gateway</th><td>API や関数を、エージェントのツールにする窓口</td></tr>
+      <tr><th>Memory</th><td>会話の記憶と、長く覚えておく記憶</td></tr>
+      <tr><th>Identity</th><td>誰が呼べるか、エージェントが外を呼ぶときの鍵の管理</td></tr>
+      <tr><th>Policy</th><td>エージェントが使ってよいツールの制限</td></tr>
+      <tr><th>Observability</th><td>何を考え、何を呼んだかの記録</td></tr>
+      <tr><th>Evaluations</th><td>エージェントの品質の測定</td></tr>
+      <tr><th>Harness</th><td>コードを書かず、設定だけでエージェントを作る</td></tr>
+      <tr><th>組み込みツール</th><td>コードの実行環境、ブラウザ操作、Web 検索</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Runtime：エージェントを動かす場所</h2>
+
+<p>Runtime は、自分で書いたエージェントのプログラムを載せて動かす、サーバーレスの実行環境です。サーバーの台数や起動・停止を自分で管理する必要はありません。</p>
+
+<h3>セッションごとに隔離される</h3>
+
+<p>Runtime は、利用者とのひと続きのやりとり（セッション）ごとに、専用の小さな仮想マシン（microVM）を用意します。別の利用者のセッションとはメモリもファイルも分かれているので、会話が混ざる心配がありません。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>項目</th><th>内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>1 セッションの最長時間</th><td>8 時間</td></tr>
+      <tr><th>何もしないときの終了</th><td>既定で 15 分。設定で変えられる</td></tr>
+      <tr><th>セッション ID</th><td>33 文字以上。同じ ID で呼ぶと、同じセッションに届く</td></tr>
+      <tr><th>CPU の種類</th><td>既定は ARM64。新しい版の Runtime では x86_64 も選べる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>2026 年 9 月から新しい版の Runtime（V2）が提供され、11 月から一部のリージョンで新規作成時の既定になりました。起動を速くするしくみが入っており、AWS のテストでは、最初の起動にかかる時間が 2 秒前後とされています。このほか、もっと長く動かし続ける用途向けに、最長 14 日のセッションを持てる種類（Instances）もあります。</p>
+
+<h3>載せるプログラムの約束事</h3>
+
+<p>Runtime に載せるプログラムは、決まった入口を持つ Web サーバーとして作ります。HTTP の場合の約束は次のとおりです。</p>
+
+<ul>
+  <li>ポート 8080 で待ち受ける</li>
+  <li><code>POST /invocations</code>：エージェントへの依頼を受け取る入口</li>
+  <li><code>GET /ping</code>：正常に動いているかを答える</li>
+</ul>
+
+<p>この約束を自分で実装しなくても、AWS の SDK を使うと数行で済みます。</p>
+
+<pre data-file="agent.py"><code class="language-python">from bedrock_agentcore import BedrockAgentCoreApp
+
+app = BedrockAgentCoreApp()
+
+@app.entrypoint
+def invoke(payload):
+    """依頼を受け取って、答えを返す関数。中身は好きなフレームワークで書く。"""
+    question = payload.get("prompt", "")
+    # ここで Strands Agents や LangGraph などのエージェントを呼ぶ
+    answer = f"受け取った質問: {question}"
+    return {"result": answer}
+
+if __name__ == "__main__":
+    app.run()</code></pre>
+
+<div class="note">
+  <p>このコードは、公式ドキュメントで説明されている形（アプリを作り、入口の関数に印を付け、起動する）に沿った骨組みです。import 文などの細部は公式のサンプルで確かめてください。</p>
+</div>
+
+<p>HTTP のほかに、MCP（ツールを提供するサーバーとして動かす）、A2A（エージェント同士の通信）、AG-UI（画面とのやりとり）といったプロトコルにも対応しています。</p>
+
+<h3>載せ方：コンテナか、コードを直接</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方法</th><th>内容</th><th>向いている場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>コンテナ</th><td>Docker イメージを作り、Amazon ECR に置く</td><td>独自のライブラリや設定が多いとき</td></tr>
+      <tr><th>コードの直接デプロイ</th><td>コードを zip にまとめて S3 に置く。Python と Node.js に対応</td><td>手早く始めたいとき</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>作ってから呼ぶまでの流れ</h3>
+
+<p>専用のコマンドラインツール（AgentCore CLI）を使うと、ひな形の作成からデプロイまでを順に進められます。</p>
+
+<pre><code class="language-bash">agentcore create --name my-agent --template agent-python-strands   # ひな形を作る
+agentcore dev                                                      # 手元で動かして試す
+agentcore deploy                                                   # AWS にデプロイする
+agentcore invoke --runtime agent --payload '{"prompt": "こんにちは"}'   # 呼んでみる</code></pre>
+
+<div class="note warn">
+  <p>AgentCore CLI は途中で作り直されており、古い記事にある <code>agentcore configure</code> や <code>agentcore launch</code> は以前のツールのコマンドです。上のコマンドは 2026 年 12 月時点の公式ドキュメントにもとづきますが、実行して確かめたものではありません。</p>
+</div>
+
+<p>デプロイしたエージェントは、アプリから <code>InvokeAgentRuntime</code> という API で呼びます。</p>
+
+<pre data-file="call_agent.py"><code class="language-python">import json, uuid
+import boto3
+
+client = boto3.client("bedrock-agentcore", region_name="ap-northeast-1")
+
+res = client.invoke_agent_runtime(
+    agentRuntimeArn="arn:aws:bedrock-agentcore:ap-northeast-1:123456789012:runtime/example",  # 説明用の仮の値
+    runtimeSessionId=str(uuid.uuid4()),          # 33 文字以上。同じ会話では同じ ID を使う
+    payload=json.dumps({"prompt": "こんにちは"}),
+)</code></pre>
+
+<h2>Gateway：手持ちの API をツールにする窓口</h2>
+
+<p>エージェントに道具を使わせるには、「どんな道具があって、どう呼ぶか」をモデルに伝え、実際の呼び出しを仲介する必要があります。Gateway は、すでにある API や関数を登録するだけで、エージェントから使えるツールとして公開してくれます。公開の形式は MCP（Model Context Protocol）という共通の規格なので、対応しているフレームワークからそのまま使えます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 322" width="400" role="img" aria-label="エージェントは Gateway に MCP で接続し、Gateway が OpenAPI の API、Lambda 関数、MCP サーバー、ナレッジベースなどをツールとして公開する" font-family="sans-serif">
+    <defs>
+      <marker id="bac-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="90" y="10" width="220" height="44" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">エージェント</text>
+    <line x1="200" y1="56" x2="200" y2="84" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bac-arrow2)"/>
+    <text x="214" y="76" font-size="13" fill="#65717b">MCP</text>
+    <rect x="10" y="88" width="380" height="64" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="114" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">Gateway</text>
+    <text x="200" y="136" text-anchor="middle" font-size="13" fill="#65717b">ツールの一覧を見せる・呼び出しを仲介する・認証する</text>
+    <line x1="200" y1="154" x2="200" y2="176" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bac-arrow2)"/>
+    <rect x="10" y="180" width="380" height="30" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="200" text-anchor="middle" font-size="14" fill="#1a1a1a">OpenAPI で定義された API</text>
+    <rect x="10" y="216" width="380" height="30" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="236" text-anchor="middle" font-size="14" fill="#1a1a1a">Lambda 関数</text>
+    <rect x="10" y="252" width="380" height="30" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="272" text-anchor="middle" font-size="14" fill="#1a1a1a">既存の MCP サーバー</text>
+    <rect x="10" y="288" width="380" height="30" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="308" text-anchor="middle" font-size="14" fill="#1a1a1a">ナレッジベース、組み込みのコネクタ</text>
+  </svg>
+  <figcaption>Gateway は、種類の違う道具を 1 つの窓口にまとめて、同じ形式で見せる。</figcaption>
+</figure>
+
+<h3>OpenAPI の API を登録するときの決まり</h3>
+
+<p>API の仕様書（OpenAPI）を登録すると、そこに書かれた操作の 1 つ 1 つがツールになります。</p>
+
+<ul>
+  <li>対応しているのは OpenAPI 3.0 と 3.1。それより古い Swagger 2.0 は使えない</li>
+  <li>ツールにする操作には <code>operationId</code>（操作の名前）が必須。これがツールの名前の元になる</li>
+  <li>一部の書き方（<code>oneOf</code> などの「どれか」を表す指定）には対応していない</li>
+</ul>
+
+<p>モデルは、仕様書に書かれた説明文を読んで「どのツールを使うか」を決めます。そのため、操作や引数の説明を具体的に書いておくことが、エージェントの賢さに直結します。</p>
+
+<h3>ツールが多いときは検索で絞る</h3>
+
+<p>ツールが数百あると、全部の説明をモデルに渡すだけでトークンを大量に使い、選び間違いも増えます。Gateway には、そのときの依頼に関係しそうなツールだけを意味で検索して取り出す機能があります。</p>
+
+<h3>認証：入口と出口の 2 か所</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>何を確かめるか</th><th>方法</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>入口（インバウンド）</th><td>Gateway を呼んでいるのは誰か</td><td>IAM、または JWT（ID プロバイダーが発行するトークン）</td></tr>
+      <tr><th>出口（アウトバウンド）</th><td>Gateway が裏の API を呼ぶときに使う資格情報</td><td>IAM ロール、API キー、OAuth</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>社内ネットワークの中の API を呼ぶ</h3>
+
+<p>インターネットに公開していない、VPC の中にある API をツールにしたい場合は、そのための接続設定（<code>privateEndpoint</code>）が必要です。Amazon VPC Lattice というしくみを通して、Gateway から VPC の中へ接続します。公開されている API を登録するときとは手順が違うので、社内の API をツールにするときは最初にここを確認します。</p>
+
+<h2>Memory：覚えておくしくみ</h2>
+
+<p>モデル自体は、会話を覚えていません。前のやりとりを踏まえさせるには、毎回それを入力に入れる必要があります。Memory は、その「覚えておく」部分を引き受けます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>覚える内容</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>短期記憶</th><td>1 つのセッションの中のやりとりそのもの</td><td>3 つ前の発言で言った条件</td></tr>
+      <tr><th>長期記憶</th><td>セッションをまたいで残す、整理された情報</td><td>下の 4 種類</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>長期記憶は、やりとりの中から何を取り出して残すかを「ストラテジー」で決めます。あらかじめ 4 種類が用意されています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>ストラテジー</th><th>残すもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>ユーザーの好み</th><td>「回答は箇条書きがよい」のような好みや設定</td></tr>
+      <tr><th>セマンティック（事実）</th><td>会話に出てきた事実や知識</td></tr>
+      <tr><th>セッションの要約</th><td>その会話で何を話したかの要約</td></tr>
+      <tr><th>エピソード</th><td>過去にどんな状況で何をして、どうなったかという経験</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>長期記憶は、必要なときに検索して取り出し、モデルへの入力に加えます。何でも残せばよいわけではなく、残す情報が増えるほど費用がかかり、古い情報や誤った情報が後の回答に影響するおそれもあります。</p>
+
+<h2>Identity：誰が呼べるか、何の鍵で外を呼ぶか</h2>
+
+<p>エージェントは、利用者の代わりに外部のサービスを操作することがあります。そのとき「このエージェントを呼んでよいのは誰か」と「エージェントは誰の権限で外を呼ぶのか」の 2 つを管理する必要があります。</p>
+
+<ul>
+  <li>入口：エージェントを呼ぶ人やアプリを、IAM か、ID プロバイダーのトークンで確かめる</li>
+  <li>出口：外部の API を呼ぶための API キーや OAuth のトークンを、専用の保管庫に入れておく。エージェントのコードに鍵を書かずに済む</li>
+</ul>
+
+<p>OAuth では、エージェント自身の権限で呼ぶ形と、利用者本人の同意を得てその人の権限で呼ぶ形の両方に対応しています。</p>
+
+<h2>Policy：使ってよいツールを制限する</h2>
+
+<p>エージェントは、モデルの判断で道具を使います。指示を工夫しても、意図しない操作をしないとは言い切れません。Policy は、Gateway を通るツールの呼び出しを 1 回ごとに確かめ、許可されていないものを止めます。モデルへのお願いではなく、モデルの外側にあるしくみで止めるのが要点です。</p>
+
+<ul>
+  <li>ルールは Cedar という専用の言語で表される。自然な文章で書いたルールを Cedar に変換する機能もある</li>
+  <li>Policy を付けると、<strong>許可していない呼び出しは既定で拒否</strong>される。禁止のルールは、許可のルールより優先される</li>
+  <li>常に拒否されるツールは、エージェントに見せるツールの一覧からも外れる</li>
+</ul>
+
+<p>たとえば「参照系のツールは誰でも使えるが、更新系のツールは特定の役割の利用者からの依頼のときだけ」といった制限を表せます。</p>
+
+<div class="note">
+  <p>Policy が見ているのは「どのツールを、どんな引数で呼ぶか」です。入力や出力の文章の中身（有害な表現、個人情報など）を検査するのは Guardrails の役割です（「<a href="../bedrock-guardrails-evaluation/">Amazon Bedrock Guardrails と評価</a>」を参照）。両方を組み合わせて使います。</p>
+</div>
+
+<h2>Observability と Evaluations：見えるようにして、測る</h2>
+
+<h3>Observability：何が起きたかを記録する</h3>
+
+<p>エージェントは同じ依頼でも毎回違う道筋をたどるので、「なぜその答えになったか」は記録を見ないと分かりません。Observability は、処理の流れを 3 つの単位で記録し、Amazon CloudWatch の画面で見られるようにします。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>単位</th><th>内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>セッション</th><td>1 人の利用者とのひと続きのやりとり全体</td></tr>
+      <tr><th>トレース</th><td>1 回の依頼から答えまで</td></tr>
+      <tr><th>スパン</th><td>その中の 1 つ 1 つの処理（モデルの呼び出し、ツールの呼び出しなど）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>記録の形式は OpenTelemetry という共通の規格です。Runtime の上で動かすエージェントは自動で記録され、それ以外の場所で動かすエージェントも、計測用のライブラリを入れれば同じ画面で見られます。</p>
+
+<h3>Evaluations：品質を測る</h3>
+
+<p>Observability の記録をもとに、エージェントの品質を採点します。答えが役に立ったか、正しいツールを選べたか、目的を達成できたか、といった観点の評価器があらかじめ用意されています（一般提供の時点で 13 種類。その後も追加されています）。</p>
+
+<ul>
+  <li>オンライン評価：本番で実際に動いた記録から一定の割合を抜き出して、継続的に採点する</li>
+  <li>A/B テスト：2 つの版を並べて動かし、結果を比べる</li>
+</ul>
+
+<p>採点にはモデルを使うので、評価そのものにも料金がかかります。</p>
+
+<h2>Harness：設定だけでエージェントを作る</h2>
+
+<p>ここまでの部品は、エージェントのコードを自分で書く前提でした。Harness は、コードもコンテナも用意せず、使うモデル、指示文、使わせるツールなどを設定するだけでエージェントを作れる機能です。2026 年に一般提供になりました。</p>
+
+<ul>
+  <li>作成と呼び出しは、それぞれ API 1 つ（<code>CreateHarness</code> と <code>InvokeHarness</code>）</li>
+  <li>Harness そのものに料金はかからない。中で使う Runtime、Memory、Gateway、モデルの料金がかかる</li>
+  <li>あとで自分のコードに移りたくなったら、Strands Agents の Python コードとして書き出せる。ただし一部の設定は書き出されず、手で配線し直す必要がある</li>
+</ul>
+
+<h3>Harness と Runtime の使い分け</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>Harness</th><th>Runtime に自分のコードを載せる</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>用意するもの</th><td>設定</td><td>エージェントのコード</td></tr>
+      <tr><th>ループの制御</th><td>AWS に任せる</td><td>自分で決められる</td></tr>
+      <tr><th>向いている場面</th><td>まず動くものを作りたい。標準的な形で足りる</td><td>独自の処理の流れ、特定のフレームワーク、細かい制御が必要</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>AWS は、ループを自分で持つ特別な理由がなければ、まず Harness を使うことを勧めています。</p>
+
+<h2>組み込みツールとそのほかの部品</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>部品</th><th>内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Code Interpreter</th><td>隔離された環境で、エージェントが書いたコードを実行する。計算やデータの集計に使う</td></tr>
+      <tr><th>Browser</th><td>隔離された環境で、エージェントが Web ブラウザを操作する</td></tr>
+      <tr><th>Web Search</th><td>Web を検索するツール</td></tr>
+      <tr><th>AWS Agent Registry</th><td>組織の中にあるエージェント、ツール、MCP サーバーを登録して探せるようにするカタログ</td></tr>
+      <tr><th>Payments</th><td>エージェントが有料の API などに支払いをするしくみ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>モデルが書いたコードや、モデルが開く Web ページは、何が起きるか分かりません。自分のサーバーの中で直接動かさず、隔離された環境に任せることに意味があります。</p>
+
+<h2>料金の考え方</h2>
+
+<p>AgentCore は部品ごとに料金の単位が違います。単価は変わりやすいので、ここでは「何に対してかかるか」だけを整理します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>部品</th><th>料金がかかる対象</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Runtime</th><td>実際に使った CPU の時間と、メモリの量 × 時間。秒単位</td></tr>
+      <tr><th>Gateway</th><td>ツールの呼び出し回数、ツールの検索回数、検索用に登録したツールの数</td></tr>
+      <tr><th>Memory</th><td>短期記憶はデータの量、長期記憶は保存した件数と検索の回数</td></tr>
+      <tr><th>Identity</th><td>Runtime や Gateway を通して使う分は追加料金なし</td></tr>
+      <tr><th>Evaluations</th><td>評価した件数と、採点に使ったモデルのトークン</td></tr>
+      <tr><th>Code Interpreter / Browser</th><td>使った CPU の時間とメモリ</td></tr>
+      <tr><th>モデル</th><td>別途、モデルのトークン料金</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>Runtime の料金の特徴：待っている間の CPU はかからない</h3>
+
+<p>エージェントの処理時間の多くは、モデルの返事やツールの結果を「待っている」時間です。Runtime は、実際に CPU を使った分だけを数えるので、待っている間の CPU には料金がかかりません。メモリは、待っている間も料金がかかります。処理全体が長くても、費用はそれほど大きくならないことがある、というのがこの方式の特徴です。</p>
+
+<h2>旧 Bedrock Agents からの移行</h2>
+
+<p>AgentCore より前から、Bedrock には「Bedrock Agents」という、設定だけでエージェントを作るサービスがありました。現在は「Agents Classic」という名前になり、2026 年 7 月 30 日から保守モードに入っています。</p>
+
+<ul>
+  <li>新しいアカウントでは、エージェントを新しく作れない</li>
+  <li>過去 12 か月に利用の実績があるアカウントは、引き続き使える。既存のエージェントも動き続ける</li>
+  <li>使えるモデルの一覧は固定され、新しい機能は追加されない</li>
+  <li>終了の日は発表されていない</li>
+</ul>
+
+<p>これから作るなら AgentCore を使います。旧サービスの機能は、次のように対応します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>旧 Bedrock Agents</th><th>AgentCore</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>設定だけで作るエージェント</th><td>Harness</td></tr>
+      <tr><th>アクショングループ（Lambda などで作るツール）</th><td>Gateway のツール</td></tr>
+      <tr><th>ナレッジベースとの連携</th><td>Gateway を通したナレッジベースとの連携</td></tr>
+      <tr><th>利用者への確認・入力の依頼</th><td>Harness のツールとして実現する</td></tr>
+      <tr><th>独自の処理の流れ</th><td>Runtime に自分のコードを載せる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>段階ごとにプロンプトを差し替える機能など、そのままの形では対応するものがない機能もあります。移行を助けるツールとして、旧サービスの設定を読み込んで出発点にする機能が AgentCore CLI にあります。</p>
+
+<h2>どこから始めるか</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>やりたいこと</th><th>使う部品</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>まず動くエージェントを作りたい</th><td>Harness</td></tr>
+      <tr><th>自分で書いたエージェントを本番で動かしたい</th><td>Runtime</td></tr>
+      <tr><th>すでにある API をエージェントから使わせたい</th><td>Gateway</td></tr>
+      <tr><th>前回の会話や利用者の好みを覚えさせたい</th><td>Memory</td></tr>
+      <tr><th>使ってよいツールを制限したい</th><td>Policy（文章の中身の検査は Guardrails）</td></tr>
+      <tr><th>なぜその答えになったか追いたい</th><td>Observability</td></tr>
+      <tr><th>品質が上がったか下がったか測りたい</th><td>Evaluations</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>エージェントは、モデルが次の一手を決め、道具を使い、結果を見てまた考える繰り返し</li>
+  <li>AgentCore は、その繰り返しを本番で動かすための部品の集まり。フレームワークもモデルも自由で、必要な部品だけ使える</li>
+  <li>Runtime は動かす場所、Gateway は道具の窓口、Memory は記憶、Identity は鍵、Policy は制限、Observability と Evaluations は記録と測定</li>
+  <li>コードを書かずに始めるなら Harness。細かく制御したくなったら Runtime に移る</li>
+  <li>旧 Bedrock Agents は保守モード。これから作るなら AgentCore</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点のものです。AgentCore は更新が速く、コマンド名、料金の単位、対応リージョンが変わってきました。使う前に公式のリリースノートとドキュメントで確かめてください。2026 年 12 月時点の公式のリージョン表では、ここで紹介した主な部品は東京リージョンに対応していますが、Payments など一部は対応していません。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/release-notes.html">AgentCore のリリースノート</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-regions.html">AgentCore の対応リージョン</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-service-contract.html">Runtime のサービス契約</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-http-protocol-contract.html">Runtime の HTTP プロトコルの約束事</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-lifecycle-settings.html">Runtime のセッションの設定</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/using-any-agent-framework.html">好きなフレームワークで Runtime を使う</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/runtime-get-started-cli.html">AgentCore CLI で始める</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-core-concepts.html">Gateway の基本</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-schema-openapi.html">Gateway の OpenAPI ターゲット</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/gateway-vpc-egress.html">Gateway から VPC の中へ接続する</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/long-term-configuring-built-in-strategies.html">Memory の組み込みストラテジー</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/policy.html">Policy</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/observability-get-started.html">Observability を始める</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/evaluators.html">Evaluations の評価器</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness.html">Harness</a></li>
+  <li><a href="https://aws.amazon.com/bedrock/agentcore/pricing/">AgentCore の料金</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/agents-classic-maintenance-mode.html">Agents Classic の保守モード</a></li>
+</ul>

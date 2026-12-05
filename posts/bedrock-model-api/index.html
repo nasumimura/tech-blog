@@ -1,0 +1,313 @@
+<!--
+title: Amazon Bedrock のモデルと API の呼び方：Converse・InvokeModel・互換 API・API キー
+date: 2026-12-05
+tags: [amazon-bedrock, aws, llm]
+cover: speech-balloon, cloud, key
+summary: Amazon Bedrock でモデルを呼ぶための基礎。モデル ID と推論プロファイル、Converse API と InvokeModel の違い、OpenAI 互換・Anthropic 互換のエンドポイント、認証の方法（IAM と Bedrock API キー）を整理する。
+-->
+<p>Amazon Bedrock は、複数の会社が作った基盤モデルを、AWS の 1 つの窓口から呼べるサービスです。この記事では、その一番土台にある「モデルを呼ぶ」部分を整理します。どのモデルをどう指定するのか、どの API を使うのか、どう認証するのか、の 3 つが分かれば呼べるようになります。</p>
+
+<p>Bedrock 全体の地図は「<a href="../bedrock-overview/">Amazon Bedrock の全体像</a>」、料金と処理場所の選び方は「<a href="../bedrock-inference-pricing/">Amazon Bedrock の推論の買い方と料金</a>」にまとめています。</p>
+
+<h2>呼び出しの全体像</h2>
+
+<figure>
+  <svg viewBox="0 0 400 356" width="400" role="img" aria-label="アプリが認証を付けて Bedrock のエンドポイントを呼び、API の形式とモデルの指定に従ってモデルが動く流れ" font-family="sans-serif">
+    <defs>
+      <marker id="bma-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="48" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="40" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">自分のアプリ</text>
+    <line x1="200" y1="60" x2="200" y2="84" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bma-arrow)"/>
+    <rect x="10" y="88" width="380" height="60" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="112" font-size="15" font-weight="700" fill="#1a1a1a">① 認証</text>
+    <text x="24" y="134" font-size="13" fill="#65717b">IAM の署名、または Bedrock API キー</text>
+    <line x1="200" y1="150" x2="200" y2="174" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bma-arrow)"/>
+    <rect x="10" y="178" width="380" height="60" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="202" font-size="15" font-weight="700" fill="#1a1a1a">② API の形式</text>
+    <text x="24" y="224" font-size="13" fill="#65717b">Converse / InvokeModel / OpenAI 互換 / Anthropic 互換</text>
+    <line x1="200" y1="240" x2="200" y2="264" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bma-arrow)"/>
+    <rect x="10" y="268" width="380" height="78" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="292" font-size="15" font-weight="700" fill="#1a1a1a">③ モデルの指定</text>
+    <text x="24" y="314" font-size="13" fill="#65717b">モデル ID、または推論プロファイル ID</text>
+    <text x="24" y="334" font-size="13" fill="#65717b">→ 指定されたモデルが動いて、応答を返す</text>
+  </svg>
+  <figcaption>モデルを 1 回呼ぶときに決める 3 つのこと。</figcaption>
+</figure>
+
+<h2>③ モデルの指定：モデル ID と推論プロファイル</h2>
+
+<p>先にモデルの指定から説明します。Bedrock には Anthropic の Claude、OpenAI の GPT、Amazon の Nova、Meta の Llama など、複数の会社のモデルが並んでいます。どれを呼ぶかは、リクエストの中の文字列で指定します。</p>
+
+<h3>モデル ID と推論プロファイル ID</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>指定のしかた</th><th>形</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>モデル ID</th><td><code>提供元.モデル名…</code></td><td>呼んだリージョンの中でそのモデルを動かす</td></tr>
+      <tr><th>推論プロファイル ID</th><td><code>jp.提供元.モデル名…</code><br><code>global.提供元.モデル名…</code></td><td>接頭辞が示す範囲のリージョンのどこかで動かす</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p><strong>新しいモデルの多くは、推論プロファイル ID でしか呼べません</strong>。モデル ID をそのまま渡すとエラーになるので、まず各モデルの「モデルカード」というページで、使える ID を確かめます。</p>
+
+<h3>使えるモデルはリージョンごとに違う</h3>
+
+<p>同じモデルでも、リージョンによって使えるかどうか、どの推論プロファイルが使えるかが違います。たとえば東京から呼ぶ場合、<code>jp.</code>（東京と大阪の中で処理）が用意されているモデルもあれば、<code>global.</code>（世界中のどこかで処理）しか選べないモデルもあります。新しいモデルは米国のリージョンから先に使えるようになるのが通例です。</p>
+
+<p>データを日本の中だけで処理したい場合は、使いたいモデルに <code>jp.</code> のプロファイルがあるかどうかが、モデル選びの条件になります。</p>
+
+<h3>モデルを使い始める前の手続き</h3>
+
+<p>以前は、コンソールの画面でモデルごとに利用を申請する必要がありました。2025 年 10 月からこの手続きはなくなり、サーバーレスで提供されるモデルは最初から使える状態になっています。例外が 2 つあります。</p>
+
+<ul>
+  <li>Anthropic のモデルの一部は、最初に 1 度だけ、用途を記入するフォームの提出が必要</li>
+  <li>AWS Marketplace 経由で提供されるモデルは、最初の呼び出しのときに自動で購読が始まる。そのための権限が要る</li>
+</ul>
+
+<p>逆に、組織として使わせたくないモデルがある場合は、IAM のポリシーや SCP で呼び出しを拒否して止めます。</p>
+
+<h2>② API の形式：4 つの選択肢</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>API</th><th>特徴</th><th>向いている場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Converse</th><td>どのモデルでも同じ書き方</td><td>新しく作るとき。迷ったらこれ</td></tr>
+      <tr><th>InvokeModel</th><td>モデルの提供元ごとに決まった形式をそのまま送る</td><td>提供元の形式で書かれた既存のコードがあるとき</td></tr>
+      <tr><th>OpenAI 互換</th><td>OpenAI の Chat Completions / Responses と同じ形</td><td>OpenAI の SDK で書いたコードを流用したいとき</td></tr>
+      <tr><th>Anthropic 互換</th><td>Anthropic の Messages API と同じ形</td><td>Anthropic の SDK で書いたコードを流用したいとき</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>Converse：モデル共通の書き方</h3>
+
+<p>Converse は、モデルを替えても同じコードで呼べるように作られた API で、AWS も新しいアプリにはこれを勧めています。モデルを差し替えるときに変えるのは、基本的に <code>modelId</code> だけです。</p>
+
+<pre data-file="converse.py"><code class="language-python">import boto3
+
+# 推論用のクライアントは "bedrock-runtime"
+client = boto3.client("bedrock-runtime", region_name="ap-northeast-1")
+
+response = client.converse(
+    modelId="jp.example-model-id",   # 実際のモデル ID / 推論プロファイル ID に置き換える
+    system=[{"text": "簡潔に答えてください。"}],
+    messages=[
+        {"role": "user", "content": [{"text": "HTTP と HTTPS の違いを 2 文で教えて。"}]},
+    ],
+    inferenceConfig={"maxTokens": 512, "temperature": 0.5},
+)
+
+print(response["output"]["message"]["content"][0]["text"])  # モデルの回答
+print(response["stopReason"])                                # 止まった理由
+print(response["usage"])                                     # 使ったトークン数</code></pre>
+
+<div class="note">
+  <p>このコードは、公式リファレンスに載っている引数と応答の形に沿って組み立てたものです。<code>modelId</code> は説明用の仮の値なので、そのままでは動きません。</p>
+</div>
+
+<h3>リクエストの主な項目</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>項目</th><th>役割</th></tr>
+    </thead>
+    <tbody>
+      <tr><th><code>modelId</code></th><td>呼ぶモデル。モデル ID か推論プロファイル ID</td></tr>
+      <tr><th><code>system</code></th><td>モデルへの全体的な指示。<code>messages</code> の外に書く</td></tr>
+      <tr><th><code>messages</code></th><td>会話の履歴。<code>user</code> と <code>assistant</code> が交互に並ぶ。文章のほか画像なども入れられる</td></tr>
+      <tr><th><code>inferenceConfig</code></th><td>出力の最大トークン数（<code>maxTokens</code>）、温度（<code>temperature</code>）など、モデル共通の設定</td></tr>
+      <tr><th><code>toolConfig</code></th><td>モデルに使わせる道具（ツール）の定義</td></tr>
+      <tr><th><code>guardrailConfig</code></th><td>入出力を検査する Guardrails の指定</td></tr>
+      <tr><th><code>additionalModelRequestFields</code></th><td>そのモデルにしかない設定を渡すための場所</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Converse は会話を覚えていません。前のやりとりを踏まえて答えさせたいときは、それまでの <code>user</code> と <code>assistant</code> のメッセージを、毎回 <code>messages</code> に全部入れて送ります。</p>
+
+<h3>止まった理由（stopReason）を見る</h3>
+
+<p>応答の <code>stopReason</code> を見ると、モデルがなぜ出力を終えたかが分かります。回答が途中で切れている、ツールを呼ぼうとしている、といった状況の判定に使います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>値</th><th>意味</th><th>次にすること</th></tr>
+    </thead>
+    <tbody>
+      <tr><th><code>end_turn</code></th><td>言い終わった</td><td>そのまま使う</td></tr>
+      <tr><th><code>max_tokens</code></th><td>出力の上限に達して途中で切れた</td><td><code>maxTokens</code> を増やすか、続きを頼む</td></tr>
+      <tr><th><code>tool_use</code></th><td>ツールを使いたいと言っている</td><td>ツールを実行して結果を返す</td></tr>
+      <tr><th><code>guardrail_intervened</code></th><td>Guardrails が介入した</td><td>利用者に定型の案内を返すなど</td></tr>
+      <tr><th><code>stop_sequence</code></th><td>指定した停止文字列が出た</td><td>そのまま使う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>ストリーミング：書きながら返してもらう</h3>
+
+<p>長い回答を待たせずに少しずつ表示したいときは、<code>ConverseStream</code> を使います。応答が細かいイベントに分かれて届き、最後のほうのイベントに <code>stopReason</code> とトークン数が入ります。InvokeModel にも同じ役割の <code>InvokeModelWithResponseStream</code> があります。</p>
+
+<h3>ツール利用：モデルに道具を使わせる</h3>
+
+<p>モデルは自分で外部の API を呼んだり計算をしたりはできません。代わりに、「この道具を、この引数で使ってほしい」と依頼を返すことができます。アプリがその道具を実行し、結果をモデルに返すと、モデルはその結果を踏まえて答えを続けます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="アプリがツールの定義と質問を送り、モデルがツールの使用を依頼し、アプリが実行して結果を返し、モデルが最終回答を返す流れ" font-family="sans-serif">
+    <defs>
+      <marker id="bma-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="120" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="70" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">アプリ</text>
+    <rect x="270" y="10" width="120" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="330" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">モデル</text>
+    <line x1="70" y1="50" x2="70" y2="320" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="330" y1="50" x2="330" y2="320" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="76" text-anchor="middle" font-size="13" fill="#1a1a1a">① 質問 ＋ ツールの定義</text>
+    <line x1="72" y1="84" x2="326" y2="84" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bma-arrow2)"/>
+    <text x="200" y="118" text-anchor="middle" font-size="13" fill="#1a1a1a">② ツールの使用を依頼（tool_use）</text>
+    <line x1="328" y1="126" x2="74" y2="126" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bma-arrow2)"/>
+    <rect x="20" y="146" width="150" height="40" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="95" y="171" text-anchor="middle" font-size="13" fill="#1a1a1a">③ アプリが実行する</text>
+    <text x="200" y="220" text-anchor="middle" font-size="13" fill="#1a1a1a">④ 実行結果を返す</text>
+    <line x1="72" y1="228" x2="326" y2="228" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bma-arrow2)"/>
+    <text x="200" y="262" text-anchor="middle" font-size="13" fill="#1a1a1a">⑤ 結果を踏まえた回答</text>
+    <line x1="328" y1="270" x2="74" y2="270" stroke="#1a1a1a" stroke-width="2" marker-end="url(#bma-arrow2)"/>
+    <text x="200" y="304" text-anchor="middle" font-size="13" fill="#65717b">②〜④ は必要なだけ繰り返す</text>
+  </svg>
+  <figcaption>ツール利用の流れ。道具を実際に動かすのは、モデルではなくアプリの側。</figcaption>
+</figure>
+
+<p>この「考える → 道具を使う → 結果を見てまた考える」の繰り返しを自動で回すものが、エージェントです。エージェントを動かすための部品は「<a href="../bedrock-agentcore/">Amazon Bedrock AgentCore</a>」にまとめています。</p>
+
+<h3>InvokeModel：提供元の形式をそのまま送る</h3>
+
+<p>InvokeModel は、リクエストの本体（body）に、モデルの提供元が決めた形式の JSON をそのまま入れて送る API です。Anthropic のモデルなら Anthropic の形式、Amazon のモデルなら Amazon の形式、と提供元ごとに書き方が変わります。</p>
+
+<p>モデルを替えるとリクエストの組み立てと応答の読み取りを書き直すことになるので、新しく作るなら Converse のほうが楽です。Converse でも、そのモデルにしかない設定は <code>additionalModelRequestFields</code> で渡せます。</p>
+
+<h3>OpenAI 互換・Anthropic 互換：既存の SDK のコードを流用する</h3>
+
+<p>OpenAI や Anthropic の SDK で書いたコードがすでにある場合、接続先を Bedrock に向けるだけで動かせるエンドポイントが用意されています。接続先は 2 系統あります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>bedrock-runtime</th><th>bedrock-mantle</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>OpenAI 互換の接続先</th><td><code>https://bedrock-runtime.{リージョン}.amazonaws.com/openai/v1</code></td><td><code>https://bedrock-mantle.{リージョン}.api.aws/v1</code>（モデルによりパスが違う）</td></tr>
+      <tr><th>Converse / InvokeModel</th><td>使える</td><td>使えない</td></tr>
+      <tr><th>Guardrails・呼び出しログ</th><td>使える</td><td>使えない</td></tr>
+      <tr><th>こちらにしかないもの</th><td>—</td><td>非同期の推論、サーバー側で動くツールなど</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<pre data-file="openai_compat.py"><code class="language-python">from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://bedrock-runtime.ap-northeast-1.amazonaws.com/openai/v1",
+    api_key="（Bedrock API キー）",   # 実際のキーはコードに書かず、環境変数などから読む
+)
+
+completion = client.chat.completions.create(
+    model="example-model-id",
+    messages=[{"role": "user", "content": "こんにちは"}],
+)
+print(completion.choices[0].message.content)</code></pre>
+
+<div class="note warn">
+  <p>互換 API でどの機能が使えるかは、モデルと接続先の組み合わせで変わります。たとえば Guardrails を指定できるかどうかがモデルごとに違います。本番で使う前に、使うモデルのモデルカードで対応を確かめます。入出力の検査や記録が必要なら、bedrock-runtime のほうを選びます。</p>
+</div>
+
+<h2>① 認証：IAM と Bedrock API キー</h2>
+
+<h3>IAM の署名（基本）</h3>
+
+<p>AWS の API は、IAM のユーザーやロールの認証情報でリクエストに署名して呼ぶのが基本です。AWS の SDK（Python なら boto3）を使えば署名は自動で行われるので、コードに書くのは「誰の権限で動くか」の設定だけです。AWS の上で動かすアプリ（Lambda、コンテナなど）は、IAM ロールを割り当てて使います。</p>
+
+<p>モデルを呼ぶのに必要な権限は、<code>bedrock:InvokeModel</code> などです。ポリシーで、呼んでよいモデルや推論プロファイルを絞れます。</p>
+
+<h3>Bedrock API キー（手軽に試す・互換 API で使う）</h3>
+
+<p>IAM の署名を使わず、1 本の文字列（Bearer トークン）で呼べるキーもあります。環境変数 <code>AWS_BEARER_TOKEN_BEDROCK</code> に入れておくと、boto3 が自動で使います。OpenAI の SDK のように、API キーを 1 つ渡す前提のツールとも相性がよい方式です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>短期キー</th><th>長期キー</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>有効期間</th><td>最長 12 時間（発行したセッションの残り時間が短ければそちら）</td><td>日数を指定。無期限にもできる</td></tr>
+      <tr><th>権限</th><td>発行した人（IAM のユーザーやロール）の権限を引き継ぐ</td><td>裏で専用の IAM ユーザーが作られ、その権限になる</td></tr>
+      <tr><th>使える範囲</th><td>発行したリージョンだけ</td><td>—</td></tr>
+      <tr><th>AWS の推奨</th><td>本番で API キーを使うならこちら</td><td>試してみる用途に限る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note warn">
+  <p>長期キーは、漏れると期限まで使われ続けます。コードやリポジトリに書かない、試し終わったら消す、を徹底します。AWS の上で動かす本番のアプリは、キーではなく IAM ロールを使うのが基本です。</p>
+</div>
+
+<h2>エンドポイントの種類：名前が似ているので整理する</h2>
+
+<p>Bedrock のクライアント名（boto3 に渡す名前）は似たものが複数あり、間違えると「そんな操作はない」というエラーになります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>クライアント名</th><th>役割</th><th>主な操作</th></tr>
+    </thead>
+    <tbody>
+      <tr><th><code>bedrock-runtime</code></th><td>モデルを呼ぶ（推論）</td><td>Converse、InvokeModel、ApplyGuardrail</td></tr>
+      <tr><th><code>bedrock</code></th><td>設定や管理</td><td>モデルの一覧、カスタマイズのジョブ、Guardrails の作成</td></tr>
+      <tr><th><code>bedrock-agent</code></th><td>ナレッジベースやフローなどの作成・管理</td><td>ナレッジベースの作成、取り込みの開始</td></tr>
+      <tr><th><code>bedrock-agent-runtime</code></th><td>ナレッジベースやフローを使う</td><td>Retrieve、InvokeFlow</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>「作る・設定する」側と「使う」側でクライアントが分かれている、と覚えると迷いにくくなります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>モデルは文字列で指定する。新しいモデルの多くは、<code>jp.</code> や <code>global.</code> の付いた推論プロファイル ID で呼ぶ</li>
+  <li>使えるモデルと推論プロファイルはリージョンごとに違う。モデルカードで確かめる</li>
+  <li>新しく作るなら Converse。モデルを替えてもコードがほぼ変わらない</li>
+  <li>OpenAI や Anthropic の SDK のコードを流用するなら互換 API。使える機能は接続先とモデルで変わる</li>
+  <li>認証は IAM が基本。API キーは手軽だが、長期キーは試す用途にとどめる</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点のものです。対応モデル、互換 API の範囲は変わりやすいので、公式ドキュメントで確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html">Converse API での会話（ユーザーガイド）</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/APIReference/API_runtime_Converse.html">Converse（API リファレンス）</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/inference-profiles-support.html">推論プロファイルの対応表</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/models-region-compatibility.html">モデルごとの対応リージョン</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html">モデルへのアクセス</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html">Bedrock のエンドポイント</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html">OpenAI 互換の Chat Completions</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/inference-messages-api.html">Anthropic 互換の Messages API</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/tool-use-examples.html">ツール利用の例</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/api-keys.html">Bedrock API キー</a></li>
+</ul>
