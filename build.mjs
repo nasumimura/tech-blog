@@ -15,6 +15,11 @@ const SITE = {
   repo: 'https://github.com/nasumimura/tech-blog',
 };
 
+// 表紙イラストの素材：Fluent Emoji Flat（Microsoft、MIT ライセンス）
+const ICONS = JSON.parse(fs.readFileSync(
+  path.join(ROOT, 'node_modules/@iconify-json/fluent-emoji-flat/icons.json'), 'utf8')).icons;
+const COVER_COLORS = { blue: '#cfe3ff', yellow: '#ffe07a', coral: '#ffc2b8', mint: '#bfecd6', lilac: '#ddd2ff' };
+
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
@@ -30,7 +35,7 @@ function parsePost(slug) {
     const kv = line.match(/^\s*([a-z]+)\s*:\s*(.*?)\s*$/);
     if (kv) meta[kv[1]] = kv[2];
   }
-  for (const key of ['title', 'date', 'tags', 'summary']) {
+  for (const key of ['title', 'date', 'tags', 'summary', 'cover']) {
     if (!meta[key]) throw new Error(`posts/${slug}/index.html: メタ情報 "${key}" がありません`);
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(meta.date)) {
@@ -39,8 +44,13 @@ function parsePost(slug) {
   if (!/^[a-z0-9-]+$/.test(slug)) {
     throw new Error(`posts/${slug}: フォルダ名は半角英小文字・数字・ハイフンのみにしてください`);
   }
+  if (meta.color && !COVER_COLORS[meta.color]) {
+    throw new Error(`posts/${slug}/index.html: color は ${Object.keys(COVER_COLORS).join(' / ')} のどれかにしてください`);
+  }
   return {
     slug,
+    cover: meta.cover,
+    color: meta.color,
     title: meta.title,
     date: meta.date,
     summary: meta.summary,
@@ -49,6 +59,41 @@ function parsePost(slug) {
     draft: meta.draft === 'true',
     body: raw.slice(m[0].length).trim(),
   };
+}
+
+// 表紙を用意する。cover が画像ファイル名ならそれを使い、絵文字名（1〜3 個）なら SVG を組み立てる
+function prepareCover(p, dstDir) {
+  if (/\.(svg|png|jpe?g|webp|avif)$/i.test(p.cover)) {
+    if (!fs.existsSync(path.join(POSTS, p.slug, p.cover))) {
+      throw new Error(`posts/${p.slug}: cover の画像 "${p.cover}" が見つかりません`);
+    }
+    return p.cover;
+  }
+  const names = p.cover.split(',').map((n) => n.trim()).filter(Boolean).slice(0, 3);
+  for (const n of names) {
+    if (!ICONS[n]) {
+      const key = n.split('-')[0];
+      const near = Object.keys(ICONS).filter((k) => k.includes(key)).slice(0, 12).join(', ');
+      throw new Error(`posts/${p.slug}: cover の絵文字 "${n}" がありません。候補: ${near || '（npm run icons -- <英単語> で検索）'}`);
+    }
+  }
+  const keys = Object.keys(COVER_COLORS);
+  const hash = [...p.slug].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7);
+  const bg = COVER_COLORS[p.color || keys[hash % keys.length]];
+  const icon = (n, x, y, size, rot = 0) =>
+    `<g transform="translate(${x} ${y}) rotate(${rot} ${size / 2} ${size / 2}) scale(${size / 32})">${ICONS[n].body}</g>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 250">
+<rect width="400" height="250" fill="${bg}"/>
+<g fill="#fff" opacity=".7"><circle cx="52" cy="48" r="9"/><circle cx="352" cy="204" r="13"/><circle cx="330" cy="36" r="5"/><circle cx="84" cy="214" r="6"/></g>
+<g stroke="#1a1a1a" stroke-width="3" stroke-linecap="round" fill="none"><path d="M28 196l14 0M35 189l0 14"/><path d="M362 96l12 0M368 90l0 12"/><path d="M300 222q8-10 16 0t16 0"/><path d="M60 92q7-9 14 0t14 0"/></g>
+<circle cx="204" cy="131" r="88" fill="#1a1a1a"/><circle cx="200" cy="125" r="88" fill="#fff" stroke="#1a1a1a" stroke-width="3"/>
+${icon(names[0], 136, 61, 128)}
+${names[1] ? icon(names[1], 34, 112, 66, -14) : ''}
+${names[2] ? icon(names[2], 298, 44, 66, 14) : ''}
+</svg>
+`;
+  fs.writeFileSync(path.join(dstDir, 'cover.svg'), svg);
+  return 'cover.svg';
 }
 
 function layout({ title, desc, root, main }) {
@@ -88,7 +133,8 @@ const fmtDate = (d) => d.replaceAll('-', '.');
 const tagLink = (t, root) => `<a class="tag" href="${root}?tag=${encodeURIComponent(t)}">${esc(t)}</a>`;
 
 function renderPost(p) {
-  const main = `<article class="post-page" data-pagefind-body>
+  const main = `<article class="post-page card" data-pagefind-body>
+  <img class="post-cover" src="${esc(p.coverFile)}" width="400" height="250" alt="" data-pagefind-ignore>
   <header class="post-head">
     <p class="post-date"><time datetime="${p.date}">${fmtDate(p.date)}</time></p>
     <h1>${esc(p.title)}</h1>
@@ -124,9 +170,11 @@ function renderIndex(posts) {
   <div class="hero-text">
     <h1>${SITE.title}</h1>
     <p>${SITE.desc}</p>
-    <p class="hero-note">写真は看板猫のコジロウです。</p>
   </div>
-  <img class="hero-photo" src="kojiro.jpg" width="1440" height="960" alt="ソファでくつろぐ猫のコジロウ">
+  <figure class="hero-photo">
+    <img src="kojiro.jpg" width="1440" height="960" alt="ソファでくつろぐ猫のコジロウ">
+    <figcaption>看板猫のコジロウ</figcaption>
+  </figure>
 </section>
 
 <section class="finder" aria-label="記事を探す">
@@ -139,9 +187,10 @@ function renderIndex(posts) {
 </section>
 
 <ul class="post-list" id="list">
-${posts.map((p) => `  <li class="post" data-slug="${p.slug}" data-tags="${esc(p.tags.join('|'))}" data-text="${esc((p.title + ' ' + p.summary + ' ' + p.tags.join(' ')).toLowerCase())}">
+${posts.map((p) => `  <li class="post card" data-slug="${p.slug}" data-tags="${esc(p.tags.join('|'))}" data-text="${esc((p.title + ' ' + p.summary + ' ' + p.tags.join(' ')).toLowerCase())}">
     <a class="post-link" href="posts/${p.slug}/">
-      <time datetime="${p.date}">${fmtDate(p.date)}</time>
+      <div class="card-meta"><time datetime="${p.date}">${fmtDate(p.date)}</time><i></i><span>${esc(p.tags[0])}</span></div>
+      <img class="cover" src="posts/${p.slug}/${esc(p.coverFile)}" width="400" height="250" alt="" loading="lazy">
       <h2>${esc(p.title)}</h2>
       <p class="post-desc" data-summary="${esc(p.summary)}">${esc(p.summary)}</p>
     </a>
@@ -167,6 +216,7 @@ for (const p of posts) {
   const src = path.join(POSTS, p.slug);
   const dst = path.join(OUT, 'posts', p.slug);
   fs.cpSync(src, dst, { recursive: true }); // 画像などの添付ファイルも一緒に運ぶ
+  p.coverFile = prepareCover(p, dst);
   fs.writeFileSync(path.join(dst, 'index.html'), p.type === 'standalone' ? renderStandalone(p) : renderPost(p));
 }
 
