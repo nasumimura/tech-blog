@@ -72,6 +72,9 @@ main.wrap { padding-top: 30px; min-height: 60vh; }
 .series-list a:hover { background: #f4f9ff; }
 .series-list b { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border: 2px solid var(--ink); border-radius: 50%; font-size: 13px; line-height: 1; background: #fff; transform: translateY(1px); }
 .series-list li:first-child b { background: var(--yellow); }
+.series-other .series-head { background: #fff6d6; }
+.series-other .series-list b { width: 10px; height: 10px; margin: 0 8px; background: var(--ink); transform: translateY(-2px); }
+.series-other .series-list li:first-child b { background: var(--ink); }
 .card-series { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .finder { margin-bottom: 28px; }

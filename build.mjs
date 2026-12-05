@@ -300,7 +300,7 @@ function renderIndex(posts, seriesMap) {
 
 ${series.length ? `<section class="series-area" aria-labelledby="series-title">
   <h2 class="section-title" id="series-title">シリーズで読む</h2>
-  <p class="section-lead">1 つの分野を順番に学び直すための記事のまとまり。1 本目が全体の地図なので、そこから番号順に読む。</p>
+  <p class="section-lead">1 つの分野を順番に学び直すための記事のまとまり。1 本目が全体の地図なので、そこから番号順に読む。シリーズに入っていない記事は「その他」にまとめている。</p>
   <div class="series-grid">
 ${series.map((s) => `    <article class="series card">
       <a class="series-head" href="posts/${s.list[0].slug}/">
@@ -311,6 +311,15 @@ ${series.map((s) => `    <article class="series card">
 ${s.list.map((p, i) => `        <li><a href="posts/${p.slug}/"><b>${i + 1}</b><span>${esc(p.title)}</span></a></li>`).join('\n')}
       </ol>
     </article>`).join('\n')}
+${singles.length ? `    <article class="series series-other card">
+      <div class="series-head">
+        <img src="posts/${singles[0].slug}/${esc(singles[0].coverFile)}" width="400" height="250" alt="" loading="lazy">
+        <div><h3>その他</h3><p>全 ${singles.length} 本 ・ どれからでも</p></div>
+      </div>
+      <ul class="series-list">
+${singles.map((p) => `        <li><a href="posts/${p.slug}/"><b aria-hidden="true"></b><span>${esc(p.title)}</span></a></li>`).join('\n')}
+      </ul>
+    </article>` : ''}
   </div>
 </section>
 
