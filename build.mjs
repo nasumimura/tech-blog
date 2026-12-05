@@ -122,6 +122,9 @@ function layout({ title, desc, root, main }) {
 <meta property="og:title" content="${esc(pageTitle)}">
 <meta property="og:description" content="${esc(desc || SITE.desc)}">
 <meta property="og:type" content="${title ? 'article' : 'website'}">
+<link rel="icon" href="${root}${asset('favicon.svg')}" type="image/svg+xml">
+<link rel="icon" href="${root}${asset('favicon-32.png')}" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="${root}${asset('apple-touch-icon.png')}">
 <link rel="stylesheet" href="${root}${asset('style.css')}">
 </head>
 <body>
@@ -304,7 +307,7 @@ for (const p of posts) {
   fs.writeFileSync(path.join(dst, 'index.html'), p.type === 'standalone' ? renderStandalone(p) : renderPost(p));
 }
 
-for (const f of ['style.css', 'index.js', 'post.js', 'kojiro.jpg']) {
+for (const f of ['style.css', 'index.js', 'post.js', 'kojiro.jpg', 'favicon.svg', 'favicon-32.png', 'apple-touch-icon.png']) {
   fs.copyFileSync(path.join(ROOT, 'src', f), path.join(OUT, f));
 }
 fs.writeFileSync(path.join(OUT, 'index.html'), renderIndex(posts));

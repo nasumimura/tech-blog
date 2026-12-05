@@ -36,7 +36,7 @@ GitHub Pages で公開している「自分向けの教科書」。発信のた�
 
 - `posts/<slug>/index.html` … 記事 1 本 = 1 フォルダ。画像などの添付も同じフォルダに置く
 - `build.mjs` … 記事を共通レイアウトで包んで `dist/` に出力（依存ライブラリなし）
-- `src/` … 共通の CSS、トップページの検索・タグ絞り込み、トップの写真
+- `src/` … 共通の CSS、トップページの検索・タグ絞り込み、トップの写真、favicon（`favicon.svg` が元。PNG 2 枚はそこから書き出したもの）
 - `main` に push すると GitHub Actions がビルドして公開する（`.github/workflows/deploy.yml`）
 - 全文検索は Pagefind（ビルド時にインデックスを作る。サーバー不要）
 
