@@ -4,6 +4,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import Prism from 'prismjs';
+import loadLanguages from 'prismjs/components/index.js';
+
+loadLanguages.silent = true;
+loadLanguages(); // コードの色付けはビルド時に済ませる（閲覧側に JS を配らない）
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(ROOT, 'dist');
@@ -133,23 +138,64 @@ ${main}
 `;
 }
 
+const unesc = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+  .replace(/&#(?:39|x27);/g, "'").replace(/&amp;/g, '&');
+
+// 本文の加工：見出しに id を振って目次を作り、コードブロックに色を付ける
+function processBody(body) {
+  const toc = [];
+  const used = new Set();
+  let html = body.replace(/<h([23])([^>]*)>([\s\S]*?)<\/h\1>/g, (m0, lv, attrs, inner) => {
+    const text = inner.replace(/<[^>]+>/g, '').trim();
+    let id = (attrs.match(/\sid="([^"]+)"/) || [])[1];
+    if (!id) {
+      const base = unesc(text).replace(/[\s"'<>&#?%\/]+/g, '-').replace(/^-+|-+$/g, '') || 'section';
+      id = base;
+      for (let i = 2; used.has(id); i++) id = `${base}-${i}`;
+      attrs += ` id="${id}"`;
+    }
+    used.add(id);
+    toc.push({ lv: Number(lv), id, text });
+    return `<h${lv}${attrs}>${inner}</h${lv}>`;
+  });
+
+  html = html.replace(/<pre([^>]*)>\s*<code([^>]*)>([\s\S]*?)<\/code>\s*<\/pre>/g, (m0, preAttrs, codeAttrs, inner) => {
+    const lang = (codeAttrs.match(/language-([\w+#-]+)/) || [])[1] || '';
+    const file = (preAttrs.match(/data-file="([^"]+)"/) || [])[1] || '';
+    const grammar = lang && Prism.languages[lang];
+    const code = grammar ? Prism.highlight(unesc(inner), grammar, lang) : inner;
+    return `<div class="code-block">${file ? `<div class="code-file">${file}</div>` : ''}<pre class="language-${lang || 'text'}"><code>${code}</code></pre><button class="code-copy" type="button" data-pagefind-ignore>コピー</button></div>`;
+  });
+  return { html, toc };
+}
+
 const fmtDate = (d) => d.replaceAll('-', '.');
 const tagLink = (t, root) => `<a class="tag" href="${root}?tag=${encodeURIComponent(t)}">${esc(t)}</a>`;
 
 function renderPost(p) {
-  const main = `<article class="post-page card" data-pagefind-body>
-  <img class="post-cover" src="${esc(p.coverFile)}" width="400" height="250" alt="" data-pagefind-ignore>
+  const { html, toc } = processBody(p.body);
+  const tocList = toc.length
+    ? `<ol>${toc.map((t) => `<li class="lv${t.lv}"><a href="#${encodeURIComponent(t.id)}">${t.text}</a></li>`).join('')}</ol>`
+    : '';
+  const main = `<div class="post-page" data-pagefind-body>
   <header class="post-head">
-    <p class="post-date"><time datetime="${p.date}">${fmtDate(p.date)}</time>${p.updated ? `<span>更新 <time datetime="${p.updated}">${fmtDate(p.updated)}</time></span>` : ''}</p>
+    <img class="post-cover" src="${esc(p.coverFile)}" width="400" height="250" alt="" data-pagefind-ignore>
     <h1>${esc(p.title)}</h1>
-    <p class="post-summary">${esc(p.summary)}</p>
-    <p class="tags" data-pagefind-ignore>${p.tags.map((t) => tagLink(t, '../../')).join('')}</p>
+    <p class="post-date"><time datetime="${p.date}">${fmtDate(p.date)}</time> に公開${p.updated ? `<span><time datetime="${p.updated}">${fmtDate(p.updated)}</time> に更新</span>` : ''}</p>
   </header>
-  <div class="prose">
-${p.body}
+  <div class="post-layout">
+    <article class="post-card">
+      <p class="tags" data-pagefind-ignore>${p.tags.map((t) => tagLink(t, '../../')).join('')}</p>
+      ${tocList ? `<details class="toc-mobile" data-pagefind-ignore><summary>目次</summary>${tocList}</details>` : ''}
+      <div class="prose">
+${html}
+      </div>
+    </article>
+    ${tocList ? `<aside class="post-side" data-pagefind-ignore><nav class="toc" aria-label="目次"><p class="toc-title">目次</p>${tocList}</nav></aside>` : ''}
   </div>
-</article>
-<p class="back"><a href="../../">← 記事一覧に戻る</a></p>`;
+</div>
+<p class="back"><a href="../../">← 記事一覧に戻る</a></p>
+<script src="../../post.js" defer></script>`;
   return layout({ title: p.title, desc: p.summary, root: '../../', main });
 }
 
@@ -175,10 +221,7 @@ function renderIndex(posts) {
     <h1>${SITE.title}</h1>
     <p>${SITE.desc}</p>
   </div>
-  <figure class="hero-photo">
-    <img src="kojiro.jpg" width="1440" height="960" alt="ソファでくつろぐ猫のコジロウ">
-    <figcaption>看板猫のコジロウ</figcaption>
-  </figure>
+  <img class="hero-photo" src="kojiro.jpg" width="1440" height="960" alt="ソファでくつろぐ猫のコジロウ">
 </section>
 
 <section class="finder" aria-label="記事を探す">
@@ -224,7 +267,7 @@ for (const p of posts) {
   fs.writeFileSync(path.join(dst, 'index.html'), p.type === 'standalone' ? renderStandalone(p) : renderPost(p));
 }
 
-for (const f of ['style.css', 'index.js', 'kojiro.jpg']) {
+for (const f of ['style.css', 'index.js', 'post.js', 'kojiro.jpg']) {
   fs.copyFileSync(path.join(ROOT, 'src', f), path.join(OUT, f));
 }
 fs.writeFileSync(path.join(OUT, 'index.html'), renderIndex(posts));
