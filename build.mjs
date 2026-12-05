@@ -11,7 +11,7 @@ const POSTS = path.join(ROOT, 'posts');
 
 const SITE = {
   title: 'こじログ',
-  desc: '調べたこと、試したことを図と一緒にまとめる技術メモ。',
+  desc: '自分向けの教科書。調べたこと、試したことを図と一緒に書きためる公開メモ。',
   repo: 'https://github.com/nasumimura/tech-blog',
 };
 
@@ -44,12 +44,16 @@ function parsePost(slug) {
   if (!/^[a-z0-9-]+$/.test(slug)) {
     throw new Error(`posts/${slug}: フォルダ名は半角英小文字・数字・ハイフンのみにしてください`);
   }
+  if (meta.updated && !/^\d{4}-\d{2}-\d{2}$/.test(meta.updated)) {
+    throw new Error(`posts/${slug}/index.html: updated は YYYY-MM-DD 形式で書いてください`);
+  }
   if (meta.color && !COVER_COLORS[meta.color]) {
     throw new Error(`posts/${slug}/index.html: color は ${Object.keys(COVER_COLORS).join(' / ')} のどれかにしてください`);
   }
   return {
     slug,
     cover: meta.cover,
+    updated: meta.updated,
     color: meta.color,
     title: meta.title,
     date: meta.date,
@@ -122,7 +126,7 @@ function layout({ title, desc, root, main }) {
 ${main}
 </main>
 <footer class="site-footer">
-  <div class="wrap">${SITE.title} — <a href="${SITE.repo}" rel="noopener">ソースは GitHub</a></div>
+  <div class="wrap">${SITE.title} は、AI と一緒に調べた内容をまとめた個人の学習メモです。誤りや古い情報を含むことがあります。<br><a href="${SITE.repo}" rel="noopener">ソースは GitHub</a></div>
 </footer>
 </body>
 </html>
@@ -136,7 +140,7 @@ function renderPost(p) {
   const main = `<article class="post-page card" data-pagefind-body>
   <img class="post-cover" src="${esc(p.coverFile)}" width="400" height="250" alt="" data-pagefind-ignore>
   <header class="post-head">
-    <p class="post-date"><time datetime="${p.date}">${fmtDate(p.date)}</time></p>
+    <p class="post-date"><time datetime="${p.date}">${fmtDate(p.date)}</time>${p.updated ? `<span>更新 <time datetime="${p.updated}">${fmtDate(p.updated)}</time></span>` : ''}</p>
     <h1>${esc(p.title)}</h1>
     <p class="post-summary">${esc(p.summary)}</p>
     <p class="tags" data-pagefind-ignore>${p.tags.map((t) => tagLink(t, '../../')).join('')}</p>
