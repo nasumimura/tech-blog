@@ -1,0 +1,156 @@
+<!--
+title: TCP の 3ウェイハンドシェイク：なぜ 3 回必要で、どこで使われているか
+date: 2026-12-05
+tags: [tcp, network]
+cover: handshake, globe-with-meridians
+summary: TCP が接続を始めるときの 3ウェイハンドシェイクについて、何をしているか、なぜ 3 回必要か、どの技術で起きているか、使う側が何を意識すればよいかをまとめたメモ。
+-->
+<p>TCP は、データを欠けなく順番どおりに届けるためのプロトコルです。その TCP が通信を始めるとき、データを送る前に必ず行うのが 3ウェイハンドシェイクです。この記事では、それが何で、なぜ 3 回必要で、どの技術で起きていて、使う側は何を意識すればよいかを整理します。</p>
+
+<p>TCP の上に乗る HTTP の話は、別の記事「<a href="../http-versions-quic-https/">HTTP/1.1・HTTP/2・HTTP/3 の違いと、QUIC・HTTPS の関係</a>」にまとめています。</p>
+
+<h2>3ウェイハンドシェイクとは何か</h2>
+
+<p>TCP が通信を始める前に、クライアントとサーバーの間で 3 つのメッセージをやりとりする手順です。これが終わって初めて「接続が確立した」状態になり、データを送れるようになります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="クライアントが SYN を送り、サーバーが SYN と ACK を返し、クライアントが ACK を送って接続が確立する" font-family="sans-serif">
+    <defs>
+      <marker id="tcph-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="120" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="70" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">クライアント</text>
+    <rect x="270" y="10" width="120" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="330" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">サーバー</text>
+    <line x1="70" y1="50" x2="70" y2="246" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="330" y1="50" x2="330" y2="246" stroke="#1a1a1a" stroke-width="1.5"/>
+
+    <text x="200" y="78" text-anchor="middle" font-size="13" fill="#1a1a1a">① SYN（seq = x）</text>
+    <line x1="72" y1="84" x2="326" y2="104" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tcph-arrow)"/>
+
+    <text x="200" y="134" text-anchor="middle" font-size="13" fill="#1a1a1a">② SYN + ACK（seq = y, ack = x+1）</text>
+    <line x1="328" y1="140" x2="74" y2="160" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tcph-arrow)"/>
+
+    <text x="200" y="190" text-anchor="middle" font-size="13" fill="#1a1a1a">③ ACK（ack = y+1）</text>
+    <line x1="72" y1="196" x2="326" y2="216" stroke="#1a1a1a" stroke-width="2" marker-end="url(#tcph-arrow)"/>
+
+    <rect x="10" y="250" width="380" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="275" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">接続確立。ここからデータを送れる</text>
+  </svg>
+  <figcaption>3ウェイハンドシェイク。x と y は、それぞれが自分で選んだ最初のシーケンス番号。</figcaption>
+</figure>
+
+<ol>
+  <li>クライアントが <code>SYN</code> を送る。「接続したい。私の番号は x から始めます」</li>
+  <li>サーバーが <code>SYN + ACK</code> を返す。「x を受け取った。私の番号は y から始めます」</li>
+  <li>クライアントが <code>ACK</code> を送る。「y を受け取った」</li>
+</ol>
+
+<h3>なぜ必要か：番号の開始位置を、互いに確認し合うため</h3>
+
+<p>TCP の仕事は、データを欠けなく順番どおりに届けることです。そのために送るデータへ通し番号（シーケンス番号）を振り、受け取った側は「ここまで受け取った」と番号で返事をします。抜けがあれば送り直し、順番が入れ替わっていれば並べ直します。</p>
+
+<p>このしくみが動くには、<strong>互いの番号がいくつから始まるかを、両方が知っていて、相手が知ったことも確認できている</strong>必要があります。番号の開始位置は接続ごとに変わる値で、決め打ちにはできません。そこで通信の前に交換します。</p>
+
+<p>素直にやると「自分の番号を伝える」「相手が受け取ったと返事する」が双方向に必要なので、メッセージは 4 つです。このうちサーバーの「返事」と「自分の番号の通知」は 1 つにまとめられるので、3 つで済みます。これが「3」の理由です。</p>
+
+<h3>なぜ 2 回では足りないか</h3>
+
+<p>2 回（①と②だけ）で終わらせると、困ることが 2 つあります。</p>
+
+<ul>
+  <li>サーバーは、自分の番号 y がクライアントに届いたかどうか分からないまま通信を始めることになる</li>
+  <li>ネットワークの中で遅れていた古い SYN が後から届いたとき、サーバーはそれを新しい接続要求だと思い込み、存在しない接続を開いてしまう</li>
+</ul>
+
+<p>3 回目があれば、古い SYN に対する返事を受け取ったクライアントが「そんな要求は出していない」と拒否できます。TCP の仕様（RFC 9293）も、3ウェイハンドシェイクの主な理由は、古い重複した接続開始による混乱を防ぐことだと説明しています。</p>
+
+<div class="note">
+  <p>ハンドシェイクでは番号のほかに、1 回に送れる最大サイズ（MSS）などの条件もオプションとして伝え合います。また、接続を終えるときは <code>FIN</code> と <code>ACK</code> を双方向にやりとりする別の手順があります。</p>
+</div>
+
+<h3>どの技術で使われているか</h3>
+
+<p>3ウェイハンドシェイクは TCP の手順なので、TCP の上で動くものすべてで、通信の最初に必ず起きています。逆に、UDP の上で動くものでは起きません。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>例</th><th>3ウェイハンドシェイク</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>TCP に乗るもの</th><td>HTTP/1.1、HTTP/2（HTTPS を含む）、WebSocket、SSH、メール（SMTP）、多くのデータベース接続</td><td>起きる</td></tr>
+      <tr><th>UDP に乗るもの</th><td>HTTP/3（QUIC）、通常の DNS の問い合わせ、音声・ビデオ通話のメディア</td><td>起きない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note warn">
+  <p>「ハンドシェイク」という言葉は TLS や QUIC にも出てきますが、それぞれ別の手順です。「3ウェイハンドシェイク」と言ったら TCP の接続開始のことを指します。TLS や QUIC のハンドシェイクは「<a href="../http-versions-quic-https/">HTTP/1.1・HTTP/2・HTTP/3 の違いと、QUIC・HTTPS の関係</a>」で扱っています。</p>
+</div>
+
+<h2>使い方：自分で書くものではなく、接続すると OS がやってくれる</h2>
+
+<p>3ウェイハンドシェイクは、プログラムが自分で SYN を組み立てて送るものではありません。プログラムが OS に「ここへ接続して」と頼むと、OS が代わりに実行します。使う側が意識するのは、接続する関数と待ち受ける関数だけです。</p>
+
+<pre data-file="client.py"><code class="language-python">import socket
+
+# この 1 行の中で 3ウェイハンドシェイクが行われる。
+# 戻ってきた時点で接続は確立している。
+conn = socket.create_connection(("example.com", 80))
+
+conn.sendall(b"GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+print(conn.recv(200).decode())
+conn.close()</code></pre>
+
+<p>サーバー側は <code>listen()</code> で待ち受けを始め、<code>accept()</code> で接続を受け取ります。<code>accept()</code> が返してくるのは、OS がハンドシェイクを済ませた後の、確立済みの接続です。</p>
+
+<h3>使う側が気にすること：接続には時間がかかるので使い回す</h3>
+
+<p>ハンドシェイクは相手との 1 往復ぶんの待ち時間がかかります。HTTPS ならさらに TLS のハンドシェイクが加わります。そのため実務では、リクエストのたびに接続を作り直さず、一度作った接続を使い回すのが基本です。HTTP の持続的接続（keep-alive）や、データベースのコネクションプールはこのためのしくみです。</p>
+
+<h2>自分の手で確かめる方法</h2>
+
+<p>以下は一般的な道具でできる確認です。出力は環境によって変わります。</p>
+
+<h3>tcpdump で 3 つのパケットを見る</h3>
+
+<p><code>tcpdump</code> でパケットを表示しながら、別の端末から HTTP でアクセスします。</p>
+
+<pre><code class="language-bash"># 端末 1：80 番ポートの TCP パケットを表示する
+sudo tcpdump -n 'tcp port 80'
+
+# 端末 2：アクセスする
+curl http://example.com/</code></pre>
+
+<p>最初の 3 行がハンドシェイクです。<code>Flags</code> の <code>[S]</code> が SYN、<code>[S.]</code> が SYN + ACK、<code>[.]</code> が ACK を表します（下の出力は説明用に短くした例で、アドレスは例示用のものです）。</p>
+
+<pre><code class="language-text">IP 192.0.2.10.51234 > 198.51.100.20.80: Flags [S], seq 1000, ...
+IP 198.51.100.20.80 > 192.0.2.10.51234: Flags [S.], seq 5000, ack 1001, ...
+IP 192.0.2.10.51234 > 198.51.100.20.80: Flags [.], ack 5001, ...</code></pre>
+
+<h3>curl でハンドシェイクにかかった時間を見る</h3>
+
+<pre><code class="language-bash">curl -so /dev/null -w 'TCP 接続まで: %{time_connect}s\n全体: %{time_total}s\n' http://example.com/</code></pre>
+
+<p><code>time_connect</code> が、TCP のハンドシェイクが終わるまでの時間です。途中にプロキシがある環境では、プロキシまでの時間になります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>3ウェイハンドシェイクは、TCP が接続を始めるときの手順。SYN、SYN + ACK、ACK の 3 つをやりとりする</li>
+  <li>目的は、互いのシーケンス番号の開始位置を伝え、届いたことを確認し合うこと。2 回では、古い接続要求による誤った接続を防げない</li>
+  <li>TCP に乗るものすべてで起きる。UDP に乗るもの（HTTP/3 が使う QUIC など）では起きない</li>
+  <li>プログラムからは「接続する」だけで、実行するのは OS。時間がかかるので、接続は使い回すのが基本</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点の仕様にもとづきます。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.rfc-editor.org/rfc/rfc9293.html">RFC 9293: Transmission Control Protocol (TCP)</a>（3ウェイハンドシェイクは 3.5 節）</li>
+  <li><a href="https://curl.se/docs/manpage.html">curl の man ページ</a>（<code>-w</code> の変数）</li>
+</ul>
