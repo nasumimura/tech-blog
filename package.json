@@ -1,0 +1,12 @@
+{
+  "name": "kojilog",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs && pagefind --site dist",
+    "preview": "npm run build && npx --yes serve dist"
+  },
+  "devDependencies": {
+    "pagefind": "^1.3.0"
+  }
+}
