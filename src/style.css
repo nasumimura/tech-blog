@@ -30,7 +30,7 @@ body {
 }
 a { color: var(--link); text-underline-offset: 3px; }
 img, svg { max-width: 100%; height: auto; }
-.wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 20px; }
 [hidden] { display: none !important; }
 .card { background: var(--card); border: var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 
