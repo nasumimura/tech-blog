@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import Prism from 'prismjs';
 import loadLanguages from 'prismjs/components/index.js';
 
@@ -24,6 +25,9 @@ const SITE = {
 const ICONS = JSON.parse(fs.readFileSync(
   path.join(ROOT, 'node_modules/@iconify-json/fluent-emoji-flat/icons.json'), 'utf8')).icons;
 const COVER_COLORS = { blue: '#cfe3ff', yellow: '#ffe07a', coral: '#ffc2b8', mint: '#bfecd6', lilac: '#ddd2ff' };
+
+// CSS/JS の URL に内容のハッシュを付け、更新後に古いキャッシュが使われないようにする
+const asset = (f) => `${f}?v=${createHash('sha1').update(fs.readFileSync(path.join(ROOT, 'src', f))).digest('hex').slice(0, 8)}`;
 
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -118,7 +122,7 @@ function layout({ title, desc, root, main }) {
 <meta property="og:title" content="${esc(pageTitle)}">
 <meta property="og:description" content="${esc(desc || SITE.desc)}">
 <meta property="og:type" content="${title ? 'article' : 'website'}">
-<link rel="stylesheet" href="${root}style.css">
+<link rel="stylesheet" href="${root}${asset('style.css')}">
 </head>
 <body>
 <header class="site-header">
@@ -195,7 +199,7 @@ ${html}
   </div>
 </div>
 <p class="back"><a href="../../">← 記事一覧に戻る</a></p>
-<script src="../../post.js" defer></script>`;
+<script src="../../${asset('post.js')}" defer></script>`;
   return layout({ title: p.title, desc: p.summary, root: '../../', main });
 }
 
@@ -221,7 +225,7 @@ function renderIndex(posts) {
     <h1>${SITE.title}</h1>
     <p>${SITE.desc}</p>
   </div>
-  <img class="hero-photo" src="kojiro.jpg" width="1440" height="960" alt="ソファでくつろぐ猫のコジロウ">
+  <img class="hero-photo" src="${asset('kojiro.jpg')}" width="1440" height="960" alt="ソファでくつろぐ猫のコジロウ">
 </section>
 
 <section class="finder" aria-label="記事を探す">
@@ -245,7 +249,7 @@ ${posts.map((p) => `  <li class="post card" data-slug="${p.slug}" data-tags="${e
   </li>`).join('\n')}
 </ul>
 <p class="empty" id="empty" hidden>条件に合う記事がありません。</p>
-<script type="module" src="index.js"></script>`;
+<script type="module" src="${asset('index.js')}"></script>`;
   return layout({ root: '', main });
 }
 
