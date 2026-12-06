@@ -1,0 +1,209 @@
+<!--
+title: OAuth 2.0：パスワードを渡さずに、権限だけを渡す仕組み
+date: 2026-12-06
+tags: [oauth, authorization, security]
+series: 認証と認可
+order: 5
+cover: key, mobile-phone, hotel
+summary: OAuth 2.0 が何を解決するのかを出発点に、4 つの役割、認可コードフローと PKCE、アクセストークン・リフレッシュトークン・スコープ、用途別のグラントタイプ、実装時の注意点を整理したメモ。
+-->
+<p>OAuth 2.0（オーオース）は、あるアプリに、自分のデータを扱う権限だけを渡すための仕組みです。「このアプリにカレンダーの閲覧を許可しますか？」という画面の裏で動いているのがこれです。2012 年に RFC 6749 として公開されました。</p>
+
+<p>先に結論を言うと、OAuth 2.0 は<strong>認証ではなく認可の仕組み</strong>です。アプリは利用者のパスワードを受け取らず、代わりに「この範囲の操作を、この期間だけしてよい」というアクセストークンを受け取ります。ログインに使うなら、OAuth 2.0 を拡張した OpenID Connect を使います（次の記事で扱います）。シリーズの全体像は「<a href="../authn-authz-overview/">認証と認可の全体像</a>」にまとめています。</p>
+
+<h2>何を解決するのか：パスワードを預ける問題</h2>
+
+<p>たとえば、写真を印刷するサービスに、クラウドストレージの写真を読ませたいとします。OAuth がなければ、印刷サービスにクラウドストレージのパスワードを教えるしかありません。すると印刷サービスは写真の削除もメールの送信もでき、パスワードを変えない限り取り消せず、印刷サービスから漏れればすべてが漏れます。</p>
+
+<p>OAuth 2.0 では、利用者はクラウドストレージ側で「印刷サービスに写真の閲覧だけを許可する」と同意します。印刷サービスが受け取るのは、閲覧だけができて期限のあるアクセストークンです。ホテルで部屋の鍵だけを渡し、マスターキーは渡さないのに似ています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 268" width="400" role="img" aria-label="OAuth なしではアプリにパスワードを渡し、すべての操作ができてしまう。OAuth ありではアプリは範囲と期限の限られたアクセストークンだけを受け取る" font-family="sans-serif">
+    <text x="10" y="22" font-size="14" font-weight="700" fill="#1a1a1a">OAuth なし</text>
+    <rect x="10" y="32" width="380" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="56" font-size="13" fill="#1a1a1a">アプリにパスワードを渡す</text>
+    <text x="24" y="78" font-size="13" fill="#65717b">→ すべての操作ができる、取り消せない、</text>
+    <text x="24" y="98" font-size="13" fill="#65717b">　 漏れたらアカウントごと乗っ取られる</text>
+    <text x="10" y="150" font-size="14" font-weight="700" fill="#1a1a1a">OAuth 2.0</text>
+    <rect x="10" y="160" width="380" height="96" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="184" font-size="13" fill="#1a1a1a">アプリはアクセストークンだけを受け取る</text>
+    <text x="24" y="206" font-size="13" fill="#65717b">→ 範囲が限られる（写真の閲覧だけ）</text>
+    <text x="24" y="226" font-size="13" fill="#65717b">→ 期限がある、アプリごとに取り消せる</text>
+    <text x="24" y="246" font-size="13" fill="#65717b">→ パスワードはアプリに渡らない</text>
+  </svg>
+  <figcaption>OAuth 2.0 は、パスワードの代わりに範囲と期限を絞ったトークンを渡す。</figcaption>
+</figure>
+
+<h2>4 つの役割</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>役割</th><th>意味</th><th>上の例では</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>リソースオーナー</td><td>データの持ち主。権限を与える人</td><td>利用者</td></tr>
+      <tr><td>クライアント</td><td>権限をもらってデータを使うアプリ</td><td>印刷サービス</td></tr>
+      <tr><td>認可サーバー</td><td>利用者の同意を取り、トークンを発行する</td><td>クラウドストレージのログイン・同意画面</td></tr>
+      <tr><td>リソースサーバー</td><td>トークンを確かめて、データを返す API</td><td>クラウドストレージの写真 API</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>クライアントは、秘密の値（クライアントシークレット）を安全に持てるかどうかで 2 種類に分けられます。サーバーで動く Web アプリは持てるのでコンフィデンシャルクライアント、利用者の端末で動くスマホアプリや SPA は中身を見られてしまうのでパブリッククライアントと呼びます。</p>
+
+<h2>認可コードフローと PKCE</h2>
+
+<p>OAuth 2.0 には権限をもらう手順（グラントタイプ）がいくつかありますが、利用者が関わる場面では認可コードフローに PKCE を組み合わせたものが標準です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 452" width="400" role="img" aria-label="1. クライアントは利用者を認可サーバーへリダイレクトする。2. 利用者がログインして同意する。3. 認可サーバーは認可コードを付けてクライアントへリダイレクトする。4. クライアントは認可コードと code_verifier をトークンエンドポイントに送る。5. アクセストークンを受け取り、API を呼ぶ" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="68" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">1. クライアント → 認可サーバー</text>
+    <text x="24" y="56" font-size="13" fill="#65717b">ブラウザをリダイレクト。scope、state、</text>
+    <text x="24" y="72" font-size="13" fill="#65717b">code_challenge を付ける</text>
+    <path d="M200 78 V96" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 90 L200 100 L207 90" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="104" width="380" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="128" font-size="14" font-weight="700" fill="#1a1a1a">2. 利用者がログインして同意する</text>
+    <text x="24" y="148" font-size="13" fill="#65717b">「写真の閲覧を許可しますか？」</text>
+    <path d="M200 160 V178" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 172 L200 182 L207 172" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="186" width="380" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="210" font-size="14" font-weight="700" fill="#1a1a1a">3. 認可サーバー → クライアント</text>
+    <text x="24" y="230" font-size="13" fill="#65717b">リダイレクトで認可コード（短命）を渡す</text>
+    <path d="M200 242 V260" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 254 L200 264 L207 254" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="268" width="380" height="80" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="292" font-size="14" font-weight="700" fill="#1a1a1a">4. クライアント → トークンエンドポイント</text>
+    <text x="24" y="314" font-size="13" fill="#1a1a1a">認可コードと code_verifier を送り、</text>
+    <text x="24" y="334" font-size="13" fill="#1a1a1a">アクセストークンを受け取る（直接通信）</text>
+    <path d="M200 348 V366" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 360 L200 370 L207 360" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="374" width="380" height="68" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="398" font-size="14" font-weight="700" fill="#1a1a1a">5. クライアント → リソースサーバー</text>
+    <text x="24" y="420" font-size="13" fill="#65717b">Authorization: Bearer &lt;アクセストークン&gt;</text>
+  </svg>
+  <figcaption>ブラウザを通るのは短命の認可コードだけで、アクセストークンはクライアントと認可サーバーの直接通信で受け取る。</figcaption>
+</figure>
+
+<p>手順 1 のリダイレクト先は、たとえば次のような URL です（見やすく改行しています）。</p>
+
+<pre><code class="language-text">https://auth.example.com/authorize
+  ?response_type=code
+  &amp;client_id=photo-print-app
+  &amp;redirect_uri=https://print.example.net/callback
+  &amp;scope=photos.read
+  &amp;state=af0ifjsldkj
+  &amp;code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+  &amp;code_challenge_method=S256</code></pre>
+
+<p>手順 4 では、クライアントのサーバーから認可サーバーへ直接リクエストを送ります。</p>
+
+<pre><code class="language-bash">curl -X POST https://auth.example.com/token \
+  -d grant_type=authorization_code \
+  -d code=SplxlOBeZQQYbYS6WxSbIA \
+  -d redirect_uri=https://print.example.net/callback \
+  -d client_id=photo-print-app \
+  -d code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk</code></pre>
+
+<pre data-file="レスポンスの例"><code class="language-json">{
+  "access_token": "eyJhbGciOiJSUzI1NiIs...",
+  "token_type": "Bearer",
+  "expires_in": 3600,
+  "refresh_token": "tGzv3JOkF0XG5Qx2TlKWIA",
+  "scope": "photos.read"
+}</code></pre>
+
+<h3>なぜコードとトークンを分けるのか</h3>
+
+<p>ブラウザのリダイレクトで渡すものは、ブラウザの履歴やログ、悪意のある拡張機能などから漏れる可能性があります。そこでブラウザには使い捨てで短命の認可コードだけを通し、本物のアクセストークンはサーバー間の通信で受け取ります。コンフィデンシャルクライアントは、このときクライアントシークレットでも自分を証明します。</p>
+
+<h3>PKCE：認可コードを横取りされても使えなくする</h3>
+
+<p>PKCE（Proof Key for Code Exchange、ピクシー）は、認可コードを盗まれても、盗んだ人がトークンに換えられないようにする仕組みです（RFC 7636）。クライアントは毎回ランダムな文字列（code_verifier）を作り、そのハッシュ（code_challenge）を手順 1 で送ります。手順 4 では元の code_verifier を送り、認可サーバーはハッシュが一致するかを確かめます。</p>
+
+<pre><code class="language-js">// code_verifier と code_challenge を作る（ブラウザの Web Crypto API）
+const bytes = crypto.getRandomValues(new Uint8Array(32));
+const verifier = base64url(bytes);
+const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+const challenge = base64url(new Uint8Array(hash));
+
+function base64url(buf) {
+  return btoa(String.fromCharCode(...buf))
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}</code></pre>
+
+<p>code_verifier は手元から出ないので、途中で認可コードだけを盗んでも使えません。もともとはシークレットを持てないスマホアプリ向けに作られましたが、今はコンフィデンシャルクライアントでも使うことが推奨されています。</p>
+
+<h2>トークンとスコープ</h2>
+
+<h3>アクセストークン</h3>
+
+<p>API を呼ぶときに <code>Authorization: Bearer</code> ヘッダーで送るトークンです。持っている人なら誰でも使えるベアラートークンなので、有効期限は数分〜1 時間程度と短くするのが普通です。形式は OAuth 2.0 では決められておらず、意味のない文字列（リソースサーバーが認可サーバーに問い合わせて確かめる）の場合と、署名付きの JWT（リソースサーバーが自分で署名を確かめる）の場合があります。</p>
+
+<h3>リフレッシュトークン</h3>
+
+<p>アクセストークンの期限が切れたときに、利用者にもう一度同意を求めずに新しいアクセストークンをもらうためのトークンです。認可サーバーにだけ送り、リソースサーバーには送りません。寿命が長いぶん、漏れたときの影響が大きいので、安全な場所に保存し、使うたびに新しいものに取り替える（ローテーション）運用が勧められています。</p>
+
+<h3>スコープ</h3>
+
+<p>スコープは、トークンで許す操作の範囲です。<code>photos.read</code> や <code>calendar.write</code> のように、名前は認可サーバーごとに決めます。クライアントは必要な分だけを求め、利用者は同意画面でそれを確認します。リソースサーバーは、API ごとに必要なスコープがトークンに含まれているかを確かめます。</p>
+
+<h2>用途別のグラントタイプ</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>グラントタイプ</th><th>使う場面</th><th>現在の扱い</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>認可コード（＋ PKCE）</td><td>利用者がいるアプリ全般（Web、スマホ、SPA）</td><td>標準</td></tr>
+      <tr><td>クライアントクレデンシャル</td><td>利用者のいないサーバー間の通信（バッチ処理など）</td><td>標準</td></tr>
+      <tr><td>デバイス認可</td><td>テレビや CLI など、入力しにくい機器。別の端末でコードを入力して同意する（RFC 8628）</td><td>標準</td></tr>
+      <tr><td>リフレッシュトークン</td><td>アクセストークンの更新</td><td>標準</td></tr>
+      <tr><td>インプリシット</td><td>かつての SPA 向け。トークンを URL で直接受け取る</td><td>使わない（漏れやすい）</td></tr>
+      <tr><td>リソースオーナーパスワードクレデンシャル</td><td>アプリが利用者のパスワードを受け取って交換する</td><td>使わない（OAuth の目的に反する）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>使わないとされている 2 つは、2025 年 1 月に公開された OAuth 2.0 のセキュリティのベストプラクティス（RFC 9700）で非推奨とされています。これらを外し、PKCE を必須にするなどの内容を 1 つにまとめた OAuth 2.1 の策定も進んでいます（2026 年 12 月時点ではまだ Internet-Draft）。</p>
+
+<h2>実装するときの注意</h2>
+
+<ul>
+  <li>state：手順 1 で推測できない値を送り、手順 3 で戻ってきた値と一致するかを確かめる。他人の認可コードを押し付けられる CSRF を防ぐ</li>
+  <li>redirect_uri：認可サーバーには完全一致で登録する。部分一致を許すと、攻撃者のサイトにコードを送らせる抜け道になる</li>
+  <li>トークンの保存場所：ブラウザの localStorage に置くと、XSS で盗まれる。可能ならサーバー側に保持し、ブラウザとは Cookie のセッションでつなぐ構成（BFF）にする</li>
+  <li>スコープは最小限：使わない権限は求めない。漏れたときの被害と、同意画面での利用者の不安が減る</li>
+</ul>
+
+<h2>OAuth 2.0 だけでログインしてはいけない</h2>
+
+<p>アクセストークンは「この API を呼んでよい」という許可証で、「誰がこのアプリにログインしたか」を示すものではありません。宛先もリソースサーバーで、クライアント自身ではありません。アクセストークンを受け取れたことをもってログイン扱いにすると、別のアプリ向けに発行されたトークンを持ち込まれてなりすまされるおそれがあります。</p>
+
+<p>この穴を埋めるために、OAuth 2.0 の上に「ログインした人の情報を、クライアント宛てに署名付きで渡す」仕組みを足したのが OpenID Connect です。次の記事で扱います。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>OAuth 2.0 は認可の仕組み。アプリにパスワードを渡さず、範囲と期限を絞ったアクセストークンを渡す</li>
+  <li>役割はリソースオーナー、クライアント、認可サーバー、リソースサーバーの 4 つ</li>
+  <li>標準は認可コードフロー＋ PKCE。ブラウザには短命の認可コードだけを通し、トークンはサーバー間で受け取る</li>
+  <li>アクセストークンは短命、リフレッシュトークンで更新する。スコープで範囲を絞る</li>
+  <li>インプリシットとパスワードのグラントは使わない。ログインには OpenID Connect を使う</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.rfc-editor.org/rfc/rfc6749.html">RFC 6749: The OAuth 2.0 Authorization Framework</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc6750.html">RFC 6750: Bearer Token Usage</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc7636.html">RFC 7636: Proof Key for Code Exchange (PKCE)</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc8628.html">RFC 8628: OAuth 2.0 Device Authorization Grant</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc9700.html">RFC 9700: Best Current Practice for OAuth 2.0 Security</a></li>
+  <li><a href="https://oauth.net/2.1/">oauth.net: OAuth 2.1</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc7662.html">RFC 7662: OAuth 2.0 Token Introspection</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc9068.html">RFC 9068: JWT Profile for OAuth 2.0 Access Tokens</a></li>
+</ul>

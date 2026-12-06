@@ -1,0 +1,205 @@
+<!--
+title: Microsoft Entra ID：クラウドの IdP と Active Directory との関係
+date: 2026-12-06
+tags: [entra-id, active-directory, authentication]
+series: 認証と認可
+order: 7
+cover: cloud, office-building, key
+summary: Microsoft Entra ID（旧 Azure Active Directory）とは何かを、Active Directory との違い、テナントとアプリの登録、AD と同期するハイブリッド構成と 3 つの認証方式、SAML・OpenID Connect でのアプリ連携、条件付きアクセスとデバイスの順に整理したシリーズのまとめの記事。
+-->
+<p>Microsoft Entra ID は、Microsoft が提供するクラウドの IdP です。Microsoft 365 や Azure へのサインインの土台であり、ほかの SaaS へのログインもまとめて引き受けられます。2023 年に Azure Active Directory（Azure AD）から名前が変わりました。</p>
+
+<p>先に結論を言うと、Entra ID は<strong>「Active Directory をクラウドに置いたもの」ではなく、SAML・OpenID Connect・OAuth 2.0 を話す別の製品</strong>です。多くの組織では、社内の Active Directory と同期させて、同じアカウントで社内とクラウドの両方を使えるようにしています。このシリーズで扱ってきた技術が、ここで 1 つにつながります。</p>
+
+<h2>Active Directory との違い</h2>
+
+<p>名前は似ていますが、得意な場所も話すプロトコルも違います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>Active Directory（AD DS）</th><th>Microsoft Entra ID</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>置き場所</td><td>自社のサーバー（ドメインコントローラー）</td><td>Microsoft のクラウド</td></tr>
+      <tr><td>主な相手</td><td>社内の Windows PC、ファイルサーバー</td><td>Microsoft 365、SaaS、自作の Web アプリや API</td></tr>
+      <tr><td>プロトコル</td><td>Kerberos、LDAP、NTLM</td><td>SAML 2.0、OpenID Connect、OAuth 2.0</td></tr>
+      <tr><td>構造</td><td>フォレスト、ドメイン、OU の階層</td><td>テナント単位で平ら。OU はない</td></tr>
+      <tr><td>PC の設定配布</td><td>グループポリシー</td><td>Microsoft Intune などのデバイス管理</td></tr>
+      <tr><td>アクセスの制御</td><td>グループと ACL</td><td>グループ、ロール、条件付きアクセス</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Entra ID は LDAP で問い合わせたり、Kerberos のチケットを発行してファイルサーバーに入ったり、という AD の役割をそのまま代わりにはできません。逆に AD は、インターネット越しに SaaS へ SAML で認証結果を渡すことを単体ではできません。この役割の違いが、両方を併用する理由です。</p>
+
+<h2>テナントとオブジェクト</h2>
+
+<p>Entra ID では、組織ごとに 1 つのテナントが作られます。テナントは独立した台帳で、<code>example.onmicrosoft.com</code> のような初期ドメインと、テナント ID（GUID）を持ちます。自社のドメイン（<code>example.com</code>）を追加して、サインイン名に使うこともできます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>オブジェクト</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ユーザー</td><td>テナントで作ったユーザー、AD から同期したユーザー、ほかの組織から招いたゲスト</td></tr>
+      <tr><td>グループ</td><td>アクセス許可やライセンスの割り当てに使う。メンバーを条件で自動で決める動的グループもある</td></tr>
+      <tr><td>アプリの登録</td><td>自分で作るアプリを Entra ID に登録したもの。クライアント ID やリダイレクト URI を持つ</td></tr>
+      <tr><td>エンタープライズアプリケーション</td><td>テナントで実際に使うアプリの実体（サービスプリンシパル）。SaaS の SSO 設定や、誰に使わせるかをここで決める</td></tr>
+      <tr><td>ロール</td><td>「グローバル管理者」「ユーザー管理者」など、Entra ID 自体を管理する権限</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>ハイブリッド ID：Active Directory と同期する</h2>
+
+<p>すでに AD を使っている組織では、AD のユーザーとグループを Entra ID に同期して使うのが一般的です。これをハイブリッド ID と呼びます。同期には、社内に置く Microsoft Entra Connect Sync（旧 Azure AD Connect）か、軽量なエージェントを使う Microsoft Entra Cloud Sync を使います。</p>
+
+<figure>
+  <svg viewBox="0 0 400 352" width="400" role="img" aria-label="社内の Active Directory から同期ツールで Entra ID へユーザーとグループを同期する。社内 PC とファイルサーバーは Kerberos で AD を使い、SaaS と Microsoft 365 は SAML や OpenID Connect で Entra ID を使う" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="72" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="13" fill="#65717b">社内</text>
+    <text x="200" y="50" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">Active Directory</text>
+    <text x="200" y="70" text-anchor="middle" font-size="13" fill="#65717b">社内 PC・ファイルサーバーと Kerberos で話す</text>
+    <path d="M200 82 V104" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 98 L200 108 L207 98" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="60" y="112" width="280" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="200" y="134" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">同期ツール</text>
+    <text x="200" y="154" text-anchor="middle" font-size="13" fill="#65717b">Entra Connect Sync / Cloud Sync</text>
+    <path d="M200 164 V186" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 180 L200 190 L207 180" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="194" width="380" height="72" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="218" font-size="13" fill="#65717b">クラウド</text>
+    <text x="200" y="234" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">Microsoft Entra ID</text>
+    <text x="200" y="254" text-anchor="middle" font-size="13" fill="#65717b">同じユーザーとグループを持つ</text>
+    <path d="M200 266 V288" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 282 L200 292 L207 282" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="284" font-size="13" fill="#65717b">SAML / OIDC</text>
+    <rect x="10" y="296" width="380" height="46" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="324" text-anchor="middle" font-size="14" fill="#1a1a1a">Microsoft 365、SaaS、自作のアプリ</text>
+  </svg>
+  <figcaption>AD が社内、Entra ID がクラウドを受け持ち、同期ツールで同じアカウントを両方に持たせる。</figcaption>
+</figure>
+
+<h3>3 つの認証方式</h3>
+
+<p>同期したユーザーがクラウドでサインインするとき、パスワードをどこで確かめるかを 3 つから選びます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>パスワードを確かめる場所</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>パスワードハッシュ同期（PHS）</td><td>Entra ID</td><td>パスワードのハッシュをさらにハッシュ化して同期する。社内のサーバーが止まってもサインインできる。Microsoft の推奨</td></tr>
+      <tr><td>パススルー認証（PTA）</td><td>社内の AD</td><td>社内のエージェントが AD に問い合わせる。パスワードの情報をクラウドに置かない</td></tr>
+      <tr><td>フェデレーション</td><td>社内の AD FS など</td><td>認証を丸ごと社内の IdP に任せ、SAML などで結果を受け取る。構成と運用が最も重い</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>以前はフェデレーション（AD FS）が多く使われていましたが、現在は運用が軽く障害に強いパスワードハッシュ同期が主流で、Microsoft も AD FS からの移行を勧めています。</p>
+
+<h2>アプリとの連携：標準プロトコルを話す</h2>
+
+<p>Entra ID は、シリーズで見てきた標準プロトコルの IdP として振る舞います。どれを使うかは、つなぐアプリが対応しているものに合わせます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>つなぐもの</th><th>使うプロトコル</th><th>Entra ID 側の設定</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>SAML に対応した SaaS</td><td>SAML 2.0</td><td>エンタープライズアプリケーションで SAML の SSO を設定し、メタデータを交換する</td></tr>
+      <tr><td>自作の Web・スマホアプリのログイン</td><td>OpenID Connect</td><td>アプリの登録でクライアント ID とリダイレクト URI を作る</td></tr>
+      <tr><td>API の保護・API の呼び出し</td><td>OAuth 2.0</td><td>API 側のアプリの登録でスコープやアプリのロールを公開し、呼ぶ側に許可を与える</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>OpenID Connect の Discovery の URL は、テナントごとに次の形で公開されています。<code>{tenant}</code> にはテナント ID またはドメイン名が入ります。</p>
+
+<pre><code class="language-text">https://login.microsoftonline.com/{tenant}/v2.0/.well-known/openid-configuration</code></pre>
+
+<p>自作のアプリから使うときは、Microsoft が提供する MSAL（Microsoft Authentication Library）を使うと、トークンの取得・キャッシュ・更新を任せられます。</p>
+
+<h2>条件付きアクセスと MFA</h2>
+
+<p>条件付きアクセスは、「誰が・どこから・どの端末で・どのアプリに」サインインしようとしているかを見て、許可する・MFA を求める・拒否する、を決めるポリシーの仕組みです。AD のグループと ACL が「誰に何を許すか」だけを見ていたのに対し、サインインのたびに状況も見て判断するのが特徴です。</p>
+
+<pre><code class="language-text">もし：利用者が「全社員」で、アプリが「経費精算」で、場所が社外なら
+ならば：MFA を求め、さらに管理されている端末であることを求める</code></pre>
+
+<p>条件付きアクセスは有償のライセンス（Microsoft Entra ID P1 以上）が必要です。無償の範囲でも、全員に MFA を求める既定のセキュリティ設定（セキュリティの既定値群）を有効にできます。</p>
+
+<h2>デバイスも Entra ID に参加させる</h2>
+
+<p>AD で PC をドメインに参加させたように、Entra ID にも PC を参加させられます。参加のしかたは 3 種類あります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>状態</th><th>意味</th><th>向いている端末</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Entra 参加</td><td>Entra ID だけに参加する。AD は不要</td><td>クラウド中心で管理する会社の PC</td></tr>
+      <tr><td>Entra ハイブリッド参加</td><td>AD のドメインと Entra ID の両方に参加する</td><td>AD のグループポリシーも使い続けたい PC</td></tr>
+      <tr><td>Entra 登録</td><td>端末を登録するだけ。サインインは個人のアカウントのまま</td><td>個人所有のスマホや PC（BYOD）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>デバイスの情報は条件付きアクセスの判断材料にもなります。「会社が管理している端末からだけ許可する」といったポリシーは、端末が Entra ID に参加・登録していることが前提です。</p>
+
+<h2>まぎらわしい名前の整理</h2>
+
+<ul>
+  <li>Microsoft Entra は製品群の名前で、Entra ID はその中の IdP の部分です。ほかに、アクセス権の棚卸しなどを扱う ID Governance、社外の顧客向けの External ID などがあります</li>
+  <li>Microsoft Entra Domain Services は、Microsoft が管理する AD 互換のドメインをクラウドに用意するサービスです。Kerberos や LDAP しか話せない古いアプリをクラウドに移すときに使います。Entra ID そのものとは別のサービスです</li>
+  <li>古い資料の「Azure AD」は Entra ID、「Azure AD Connect」は Entra Connect のことです</li>
+</ul>
+
+<h2>シリーズのまとめ：技術どうしの関係</h2>
+
+<p>最後に、シリーズで扱った技術が、1 人の社員の 1 日のどこで使われているかを並べます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>場面</th><th>使われている技術</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>朝、会社の PC にログオンする</td><td>Active Directory ＋ Kerberos（TGT をもらう）</td></tr>
+      <tr><td>社内のファイルサーバーを開く</td><td>Kerberos（サービスチケット）＋ AD のグループと ACL</td></tr>
+      <tr><td>Microsoft 365 のメールを開く</td><td>Entra ID（同期されたアカウント）＋ OpenID Connect / OAuth 2.0</td></tr>
+      <tr><td>契約している SaaS に入る</td><td>Entra ID が IdP となり SAML 2.0 または OpenID Connect で SSO</td></tr>
+      <tr><td>自作の社内ツールが API を呼ぶ</td><td>OAuth 2.0 のアクセストークン</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Microsoft Entra ID はクラウドの IdP（旧 Azure AD）。Active Directory のクラウド版ではなく、SAML・OpenID Connect・OAuth 2.0 を話す別の製品</li>
+  <li>組織ごとにテナントを持ち、ユーザー・グループ・アプリの登録・エンタープライズアプリケーションを管理する</li>
+  <li>AD と同期するハイブリッド ID が一般的。認証方式はパスワードハッシュ同期が主流で推奨</li>
+  <li>条件付きアクセスで、サインインのたびに利用者・場所・端末・アプリを見て MFA や拒否を決められる</li>
+  <li>PC は Entra 参加・ハイブリッド参加・登録の 3 通りで Entra ID に結び付ける</li>
+</ul>
+
+<p>製品名・機能・ライセンスの区分は 2026 年 12 月時点のもので、変わることがあります。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/fundamentals/whatis">Microsoft Learn: Microsoft Entra ID とは</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/fundamentals/new-name">Microsoft Learn: Azure AD から Microsoft Entra ID への名称変更</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/fundamentals/compare">Microsoft Learn: Active Directory と Microsoft Entra ID の比較</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity/hybrid/connect/choose-ad-authn">Microsoft Learn: ハイブリッド ID の認証方法を選択する</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity/conditional-access/overview">Microsoft Learn: 条件付きアクセスとは</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity/devices/overview">Microsoft Learn: デバイス ID とは</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity-platform/v2-protocols-oidc">Microsoft Learn: Microsoft ID プラットフォームでの OpenID Connect</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity/domain-services/overview">Microsoft Learn: Microsoft Entra Domain Services とは</a></li>
+</ul>

@@ -1,0 +1,228 @@
+<!--
+title: Active Directory：ドメインとディレクトリで社内の ID をまとめる仕組み
+date: 2026-12-06
+tags: [active-directory, authentication, authorization]
+series: 認証と認可
+order: 2
+cover: office-building, card-index-dividers, key
+summary: Active Directory（AD DS）とは何かを、ディレクトリサービスの考え方、ドメイン・ドメインコントローラー・OU・フォレストといった構成要素、ドメイン参加とログオン、LDAP・グループポリシー・グループによる認可の順に整理したメモ。
+-->
+<p>Active Directory は、Windows のネットワークで利用者・コンピューター・グループの情報を 1 か所にまとめ、ログオンの認証と権限の管理を引き受ける Microsoft の製品です。正式な機能名は Active Directory Domain Services（AD DS）ですが、単に「AD」と呼ばれることがほとんどです。</p>
+
+<p>先に結論を言うと、AD の役割は<strong>「社内の利用者と PC の台帳（ディレクトリ）を持ち、その台帳をもとに認証・認可・設定配布をする」</strong>ことです。認証そのものには、次の記事で扱う Kerberos というプロトコルを使います。シリーズの全体像は「<a href="../authn-authz-overview/">認証と認可の全体像</a>」にまとめています。</p>
+
+<h2>ディレクトリサービスとは：ID の台帳を 1 か所に置く</h2>
+
+<p>ディレクトリとは、利用者・コンピューター・プリンターなどの情報を、検索しやすい形でまとめた台帳です。電話帳を思い浮かべると近いです。この台帳を持ち、問い合わせに答えるサービスをディレクトリサービスと呼びます。</p>
+
+<p>台帳がないと、PC やサーバーごとにアカウントを作ることになります。10 台あれば 10 か所でパスワードを管理し、退職者が出れば 10 か所で消す必要があります。AD はこの台帳を 1 か所に集め、どの PC からでも同じアカウントでログオンできるようにします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="AD がない場合は PC ごとにアカウントがある。AD がある場合はドメインコントローラーに台帳が 1 つあり、各 PC はそこに問い合わせる" font-family="sans-serif">
+    <text x="10" y="22" font-size="14" font-weight="700" fill="#1a1a1a">台帳がない場合</text>
+    <rect x="10" y="34" width="120" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="70" y="58" text-anchor="middle" font-size="13" fill="#1a1a1a">PC 1</text>
+    <text x="70" y="78" text-anchor="middle" font-size="13" fill="#65717b">アカウント</text>
+    <rect x="140" y="34" width="120" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="58" text-anchor="middle" font-size="13" fill="#1a1a1a">PC 2</text>
+    <text x="200" y="78" text-anchor="middle" font-size="13" fill="#65717b">アカウント</text>
+    <rect x="270" y="34" width="120" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="330" y="58" text-anchor="middle" font-size="13" fill="#1a1a1a">サーバー</text>
+    <text x="330" y="78" text-anchor="middle" font-size="13" fill="#65717b">アカウント</text>
+    <text x="10" y="134" font-size="14" font-weight="700" fill="#1a1a1a">AD がある場合</text>
+    <rect x="80" y="146" width="240" height="60" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="170" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ドメインコントローラー</text>
+    <text x="200" y="192" text-anchor="middle" font-size="13" fill="#1a1a1a">台帳（ディレクトリ）は 1 つ</text>
+    <path d="M70 236 V220 H330 V236 M200 206 V236" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="236" width="120" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="70" y="263" text-anchor="middle" font-size="13" fill="#1a1a1a">PC 1</text>
+    <rect x="140" y="236" width="120" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="263" text-anchor="middle" font-size="13" fill="#1a1a1a">PC 2</text>
+    <rect x="270" y="236" width="120" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="330" y="263" text-anchor="middle" font-size="13" fill="#1a1a1a">サーバー</text>
+  </svg>
+  <figcaption>台帳がなければ機器ごとにアカウントを管理する。AD では台帳をドメインコントローラーに集め、各機器はそこに問い合わせる。</figcaption>
+</figure>
+
+<h2>AD の構成要素</h2>
+
+<p>AD の用語は、入れ物の大きい順に並べると覚えやすくなります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="フォレストの中にドメインがあり、ドメインの中に OU があり、OU の中にユーザー、グループ、コンピューターのオブジェクトがある" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="280" rx="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">フォレスト（AD 全体の境界）</text>
+    <rect x="26" y="46" width="348" height="230" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="40" y="70" font-size="14" font-weight="700" fill="#1a1a1a">ドメイン　example.com</text>
+    <rect x="42" y="82" width="316" height="180" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="56" y="106" font-size="14" font-weight="700" fill="#1a1a1a">OU（管理の単位）</text>
+    <rect x="58" y="118" width="284" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="143" text-anchor="middle" font-size="13" fill="#1a1a1a">ユーザー</text>
+    <rect x="58" y="164" width="284" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="189" text-anchor="middle" font-size="13" fill="#1a1a1a">グループ</text>
+    <rect x="58" y="210" width="284" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="235" text-anchor="middle" font-size="13" fill="#1a1a1a">コンピューター</text>
+  </svg>
+  <figcaption>フォレスト ⊃ ドメイン ⊃ OU ⊃ オブジェクト。台帳に載る 1 件 1 件をオブジェクトと呼ぶ。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>用語</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>オブジェクト</td><td>台帳の 1 件。ユーザー、グループ、コンピューターなど。属性（名前、所属、メールアドレスなど）を持つ</td></tr>
+      <tr><td>OU（組織単位）</td><td>オブジェクトを入れるフォルダー。管理を任せる範囲や、グループポリシーを当てる範囲を決めるのに使う</td></tr>
+      <tr><td>ドメイン</td><td>同じ台帳と同じ認証の仕組みを共有する範囲。DNS と同じ形の名前（例: <code>example.com</code>）を持つ</td></tr>
+      <tr><td>ドメインコントローラー（DC）</td><td>台帳を持ち、認証の要求に答えるサーバー。1 つのドメインに複数台置く</td></tr>
+      <tr><td>ツリー・フォレスト</td><td>複数のドメインの集まり。フォレストが AD 全体の境界で、中のドメインどうしは自動で信頼し合う</td></tr>
+      <tr><td>信頼関係</td><td>あるドメインの利用者が、別のドメインの資源を使えるようにする設定</td></tr>
+      <tr><td>サイト</td><td>物理的なネットワークのまとまり。近くの DC を使わせたり、拠点間の複製を調整したりするのに使う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>ドメインコントローラーは複数台で台帳を複製する</h3>
+
+<p>DC が 1 台だけだと、止まった瞬間に誰もログオンできなくなります。そのため普通は 2 台以上置き、台帳の変更をお互いに複製（レプリケーション）します。どの DC で変更しても他の DC に伝わる方式で、マルチマスターレプリケーションと呼ばれます。ただし一部の役割（スキーマの変更など）は特定の 1 台だけが担い、これを FSMO（操作マスター）の役割と呼びます。</p>
+
+<h3>OU とグループは目的が違う</h3>
+
+<p>OU もグループも「オブジェクトをまとめる」ものなので混同しがちです。OU は管理のための入れ物で、1 つのオブジェクトは 1 つの OU にしか入りません。グループは権限を与えるための名簿で、1 人が複数のグループに入れます。ファイルの共有フォルダーへの権限はグループに与え、PC の設定はグループポリシーで OU に当てる、という使い分けが基本です。</p>
+
+<h2>ドメイン参加とログオンの流れ</h2>
+
+<p>PC が AD の台帳を使えるようにするには、その PC をドメインに参加させます。参加すると台帳にコンピューターオブジェクトが作られ、PC と DC の間で信頼関係（PC 用のパスワード）が結ばれます。以後、その PC ではドメインのアカウントでログオンできます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 324" width="400" role="img" aria-label="PC はまず DNS で DC を探し、DC に Kerberos で認証を求め、チケットを受け取る。その後グループポリシーを読み込んでデスクトップが開く" font-family="sans-serif">
+    <rect x="40" y="10" width="320" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="32" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1. DNS で DC を探す</text>
+    <text x="200" y="52" text-anchor="middle" font-size="13" fill="#65717b">SRV レコードに DC の場所が載っている</text>
+    <path d="M200 62 V82" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 76 L200 86 L207 76" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="90" width="320" height="52" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="112" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">2. DC に Kerberos で認証を求める</text>
+    <text x="200" y="132" text-anchor="middle" font-size="13" fill="#65717b">パスワードそのものは送らない</text>
+    <path d="M200 142 V162" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 156 L200 166 L207 156" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="170" width="320" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="192" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">3. チケットを受け取る</text>
+    <text x="200" y="212" text-anchor="middle" font-size="13" fill="#65717b">所属グループの情報も入っている</text>
+    <path d="M200 222 V242" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 236 L200 246 L207 236" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="250" width="320" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="272" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">4. グループポリシーを適用</text>
+    <text x="200" y="292" text-anchor="middle" font-size="13" fill="#65717b">PC とユーザーの設定が配られる</text>
+  </svg>
+  <figcaption>ドメインのアカウントでログオンするときの大まかな流れ。2 と 3 の詳細は Kerberos の記事で扱う。</figcaption>
+</figure>
+
+<p>手順 1 にあるとおり、AD は DNS に強く依存しています。PC は <code>_ldap._tcp.dc._msdcs.example.com</code> のような SRV レコードを引いて DC の場所を知るので、DNS の設定が壊れるとログオンもできなくなります。「AD のトラブルはまず DNS を疑え」と言われるのはこのためです。</p>
+
+<div class="note">ドメイン名には、自分の組織が持っている DNS 名のサブドメイン（例: <code>ad.example.com</code>）を使うのが Microsoft の推奨です。<code>.local</code> のような登録できない名前は、ほかの仕組みと衝突することがあるため避けます。</div>
+
+<h2>AD を支えるプロトコル</h2>
+
+<p>AD は 1 つのプロトコルでできているわけではなく、既存の標準をいくつも組み合わせています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>プロトコル</th><th>ポート</th><th>AD での役割</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>DNS</td><td>53</td><td>DC の場所を探す</td></tr>
+      <tr><td>Kerberos</td><td>88</td><td>ログオンやサービス利用時の認証</td></tr>
+      <tr><td>LDAP</td><td>389（LDAPS は 636）</td><td>台帳の検索・読み書き</td></tr>
+      <tr><td>SMB</td><td>445</td><td>グループポリシーのファイル（SYSVOL）の配布、ファイル共有</td></tr>
+      <tr><td>NTLM</td><td>（SMB などの中で使う）</td><td>Kerberos が使えないときの古い認証方式</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>LDAP：台帳に問い合わせるための言葉</h3>
+
+<p>LDAP（Lightweight Directory Access Protocol）は、ディレクトリを検索・更新するための標準プロトコルです。AD 専用ではなく、OpenLDAP などほかのディレクトリでも使われます。アプリが「このユーザーはどのグループに入っているか」を AD に問い合わせるときは、たいてい LDAP を使います。</p>
+
+<p>LDAP では、台帳の中の位置を識別名（DN）で表します。右から読むと、ドメイン → OU → 本人の順にたどれます。</p>
+
+<pre><code class="language-text">CN=user01,OU=Staff,DC=example,DC=com
+│          │        └─ ドメイン example.com
+│          └─ OU「Staff」
+└─ 本人（共通名 user01）</code></pre>
+
+<p>Windows では PowerShell の ActiveDirectory モジュールで台帳を引けます。</p>
+
+<pre><code class="language-powershell"># ユーザーの属性と所属グループを表示する
+Get-ADUser user01 -Properties MemberOf, LastLogonDate</code></pre>
+
+<h2>グループポリシー：PC とユーザーの設定を配る</h2>
+
+<p>グループポリシー（GPO、グループポリシーオブジェクト）は、パスワードの長さ、画面ロックまでの時間、ソフトのインストール制限といった設定を、ドメインの PC とユーザーにまとめて配る仕組みです。GPO をサイト・ドメイン・OU に結び付けると、その範囲のオブジェクトに適用されます。</p>
+
+<p>複数の GPO が重なったときは、ローカル → サイト → ドメイン → OU の順に適用され、後から適用されたもの（より利用者に近い OU のもの）が勝ちます。頭文字を取って LSDOU と覚えます。</p>
+
+<h2>認可：グループと ACL で権限を決める</h2>
+
+<p>AD はログオンの認証だけでなく、認可の材料も提供します。ログオンすると、Windows は利用者の SID（セキュリティ識別子）と、所属するすべてのグループの SID を入れたアクセストークンを作ります。ファイルやフォルダーには「どの SID に何を許すか」を書いた ACL（アクセス制御リスト）があり、OS がこの 2 つを照らし合わせて許可するかを決めます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 236" width="400" role="img" aria-label="利用者のアクセストークンにはユーザーとグループの SID が入っている。ファイルの ACL にあるグループと一致すれば読み取りが許可される" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">利用者のアクセストークン</text>
+    <text x="24" y="56" font-size="13" fill="#1a1a1a">ユーザー: user01</text>
+    <text x="24" y="76" font-size="13" fill="#1a1a1a">グループ: 全社員、<tspan font-weight="700">経理</tspan></text>
+    <path d="M200 90 V112" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 106 L200 116 L207 106" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="108" font-size="13" fill="#65717b">照らし合わせる</text>
+    <rect x="10" y="120" width="380" height="80" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="144" font-size="14" font-weight="700" fill="#1a1a1a">フォルダーの ACL</text>
+    <text x="24" y="166" font-size="13" fill="#1a1a1a"><tspan font-weight="700">経理</tspan>: 読み取り・書き込み</text>
+    <text x="24" y="186" font-size="13" fill="#1a1a1a">管理者: フルコントロール</text>
+    <text x="200" y="224" text-anchor="middle" font-size="13" fill="#65717b">「経理」が一致するので読み書きできる</text>
+  </svg>
+  <figcaption>権限は個人ではなくグループに与えておき、人の異動はグループの出し入れで済ませるのが基本。</figcaption>
+</figure>
+
+<h2>AD が苦手なこと</h2>
+
+<p>AD は社内の閉じたネットワークを前提に作られています。Kerberos や LDAP は、インターネット越しに外部のクラウドサービスとやり取りするのには向いていません。そのため、SaaS へのログインには SAML や OpenID Connect といった Web 向けのプロトコルを使い、AD の台帳をそれらに橋渡しする仕組みを組み合わせます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>橋渡しの方法</th><th>概要</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>AD FS</td><td>社内に置く Microsoft のフェデレーションサーバー。AD の認証結果を SAML などで外部に渡す</td></tr>
+      <tr><td>Microsoft Entra ID と同期</td><td>AD の利用者情報をクラウドの IdP に同期し、クラウド側で SAML や OpenID Connect を話す。現在の主流</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Entra ID との関係はシリーズ最後の記事で詳しく扱います。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Active Directory（AD DS）は、利用者・PC・グループの台帳を 1 か所に持ち、認証・認可・設定配布をするディレクトリサービス</li>
+  <li>入れ物はフォレスト ⊃ ドメイン ⊃ OU ⊃ オブジェクト。台帳は複数のドメインコントローラーで複製して持つ</li>
+  <li>DNS で DC を探し、Kerberos で認証し、LDAP で台帳を引き、SMB でグループポリシーを配る。AD は標準プロトコルの組み合わせでできている</li>
+  <li>OU は管理と GPO の単位、グループは権限の単位。権限はグループに与える</li>
+  <li>インターネット越しのクラウドサービスには直接向かないので、AD FS や Entra ID で Web 向けのプロトコルに橋渡しする</li>
+</ul>
+
+<p>内容は 2026 年 12 月時点の Windows Server の AD DS にもとづきます。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://learn.microsoft.com/ja-jp/windows-server/identity/ad-ds/get-started/virtual-dc/active-directory-domain-services-overview">Microsoft Learn: Active Directory Domain Services の概要</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/windows-server/identity/ad-ds/plan/selecting-the-forest-root-domain">Microsoft Learn: フォレスト ルート ドメインの選択</a>（ドメイン名の付け方）</li>
+  <li><a href="https://learn.microsoft.com/ja-jp/troubleshoot/windows-server/active-directory/fsmo-roles">Microsoft Learn: Active Directory の FSMO の役割</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/troubleshoot/windows-server/networking/service-overview-and-network-port-requirements">Microsoft Learn: Windows のサービスとネットワーク ポートの要件</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/powershell/module/activedirectory/get-aduser">Microsoft Learn: Get-ADUser</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc4511.html">RFC 4511: Lightweight Directory Access Protocol (LDAP): The Protocol</a></li>
+</ul>

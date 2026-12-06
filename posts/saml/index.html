@@ -1,0 +1,198 @@
+<!--
+title: SAML 2.0：ブラウザを運び役にした Web の SSO
+date: 2026-12-06
+tags: [saml, authentication, sso]
+series: 認証と認可
+order: 4
+cover: incoming-envelope, handshake, locked
+summary: SAML 2.0 の仕組みを、IdP・SP・ブラウザの役割、SP-initiated のログインの流れ、アサーションの中身、メタデータによる信頼関係の設定、SP が検証すべき項目の順に整理したメモ。OpenID Connect との比較も載せる。
+-->
+<p>SAML（Security Assertion Markup Language、サムル）は、IdP で認証した結果を、別の組織が運営する Web サービスに渡すための標準です。企業が契約している SaaS に、社内のアカウントでログインできるようにする場面で広く使われています。現在使われているのは 2005 年に OASIS で標準になった SAML 2.0 です。</p>
+
+<p>先に結論を言うと、SAML は<strong>「IdP が署名した XML の証明書（アサーション）を、利用者のブラウザに運ばせてサービスに届ける」</strong>仕組みです。IdP とサービスは直接通信しなくてもよく、事前に交換した証明書で署名を確かめるだけで信頼が成り立ちます。シリーズの全体像は「<a href="../authn-authz-overview/">認証と認可の全体像</a>」にまとめています。</p>
+
+<h2>登場人物：IdP・SP・ブラウザ</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>役</th><th>意味</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>IdP（Identity Provider）</td><td>利用者を認証し、アサーションを発行する</td><td>Microsoft Entra ID、AD FS、Okta など</td></tr>
+      <tr><td>SP（Service Provider）</td><td>アサーションを受け取り、ログインさせるサービス</td><td>業務で使う SaaS</td></tr>
+      <tr><td>ユーザーエージェント</td><td>IdP と SP の間でメッセージを運ぶ</td><td>利用者のブラウザ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>SAML の大きな特徴は、IdP と SP の間のメッセージを、利用者のブラウザがリダイレクトやフォーム送信で運ぶことです。このようにブラウザを経由する通信路をフロントチャネルと呼びます。IdP が社内にあって SP から直接届かなくても、ブラウザが両方に届けば動きます。</p>
+
+<h2>ログインの流れ（SP-initiated）</h2>
+
+<p>最もよく使われるのは、利用者がまず SP にアクセスし、SP が IdP に認証を頼む流れです。これを SP-initiated（SP 起点）と呼びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 452" width="400" role="img" aria-label="1. ブラウザが SP にアクセスする。2. SP は AuthnRequest を付けて IdP へリダイレクトする。3. IdP で利用者がログインする。4. IdP は署名付きの SAMLResponse を自動送信するフォームを返す。5. ブラウザが SP の ACS に POST し、SP は署名を検証してログインさせる" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">1. ブラウザ → SP</text>
+    <text x="24" y="56" font-size="13" fill="#65717b">ログインしていない状態でページを開く</text>
+    <path d="M200 70 V88" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 82 L200 92 L207 82" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="96" width="380" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="120" font-size="14" font-weight="700" fill="#1a1a1a">2. SP → ブラウザ → IdP（リダイレクト）</text>
+    <text x="24" y="142" font-size="13" fill="#65717b">URL に AuthnRequest（認証の依頼）を載せる</text>
+    <path d="M200 156 V174" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 168 L200 178 L207 168" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="182" width="380" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="206" font-size="14" font-weight="700" fill="#1a1a1a">3. IdP で利用者を認証</text>
+    <text x="24" y="228" font-size="13" fill="#65717b">パスワードや MFA。済んでいれば省略される</text>
+    <path d="M200 242 V260" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 254 L200 264 L207 254" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="268" width="380" height="80" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="292" font-size="14" font-weight="700" fill="#1a1a1a">4. IdP → ブラウザ</text>
+    <text x="24" y="314" font-size="13" fill="#1a1a1a">署名付きの SAMLResponse を入れた</text>
+    <text x="24" y="334" font-size="13" fill="#1a1a1a">自動送信フォームの HTML を返す</text>
+    <path d="M200 348 V366" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 360 L200 370 L207 360" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="374" width="380" height="68" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="398" font-size="14" font-weight="700" fill="#1a1a1a">5. ブラウザ → SP の ACS（POST）</text>
+    <text x="24" y="420" font-size="13" fill="#65717b">SP が署名と中身を検証し、セッションを作る</text>
+  </svg>
+  <figcaption>SP-initiated の流れ。IdP と SP は直接話さず、メッセージはすべてブラウザが運ぶ。</figcaption>
+</figure>
+
+<p>手順 5 の受け口を ACS（Assertion Consumer Service）と呼びます。SP ごとに決まった URL で、IdP はここ以外にはアサーションを送りません。</p>
+
+<h3>IdP-initiated：IdP のポータルから入る</h3>
+
+<p>利用者がまず IdP のポータル（アプリの一覧画面など）を開き、そこからアプリを選んでログインする流れもあります。これを IdP-initiated と呼び、上の図の 3〜5 だけが起きます。SP からの依頼（AuthnRequest）がないため、SP は「自分が頼んだ応答か」を確かめられません。SP-initiated の方が安全なので、選べるならそちらを使います。</p>
+
+<h2>アサーションの中身</h2>
+
+<p>アサーションは、IdP が「この利用者を、この時刻に、この方法で認証した」と表明する XML の文書です。SAMLResponse の中に入っています。主な部分を抜き出すと次のようになります（実物は名前空間や署名の要素が多く、もっと長くなります）。</p>
+
+<pre data-file="アサーションの例（簡略化）"><code class="language-xml">&lt;saml:Assertion ID="_a1b2c3" IssueInstant="2026-12-06T01:00:00Z"&gt;
+  &lt;saml:Issuer&gt;https://idp.example.com&lt;/saml:Issuer&gt;
+  &lt;ds:Signature&gt;…IdP の秘密鍵による署名…&lt;/ds:Signature&gt;
+  &lt;saml:Subject&gt;
+    &lt;saml:NameID&gt;user01@example.com&lt;/saml:NameID&gt;
+  &lt;/saml:Subject&gt;
+  &lt;saml:Conditions NotBefore="2026-12-06T00:59:00Z"
+                   NotOnOrAfter="2026-12-06T01:05:00Z"&gt;
+    &lt;saml:AudienceRestriction&gt;
+      &lt;saml:Audience&gt;https://sp.example.net&lt;/saml:Audience&gt;
+    &lt;/saml:AudienceRestriction&gt;
+  &lt;/saml:Conditions&gt;
+  &lt;saml:AuthnStatement AuthnInstant="2026-12-06T00:58:30Z"/&gt;
+  &lt;saml:AttributeStatement&gt;
+    &lt;saml:Attribute Name="groups"&gt;
+      &lt;saml:AttributeValue&gt;staff&lt;/saml:AttributeValue&gt;
+    &lt;/saml:Attribute&gt;
+  &lt;/saml:AttributeStatement&gt;
+&lt;/saml:Assertion&gt;</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>要素</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Issuer</td><td>発行した IdP の識別子（エンティティ ID）</td></tr>
+      <tr><td>Signature</td><td>IdP の秘密鍵による XML 署名。改ざんされていないことを示す</td></tr>
+      <tr><td>Subject / NameID</td><td>誰についての表明か。メールアドレスや、IdP が振った不変の ID など</td></tr>
+      <tr><td>Conditions</td><td>有効期間（NotBefore〜NotOnOrAfter）と、宛先の SP（Audience）</td></tr>
+      <tr><td>AuthnStatement</td><td>いつ、どの方法で認証したか</td></tr>
+      <tr><td>AttributeStatement</td><td>氏名、メールアドレス、所属グループなどの属性。SP は認可にも使える</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>メタデータで信頼関係を結ぶ</h2>
+
+<p>SAML を使い始める前に、IdP と SP はお互いの情報を登録し合います。この情報をまとめた XML をメタデータと呼び、ファイルや URL でやり取りします。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>IdP のメタデータに入るもの</th><th>SP のメタデータに入るもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>エンティティ ID</td><td>エンティティ ID</td></tr>
+      <tr><td>SSO の受付 URL</td><td>ACS の URL</td></tr>
+      <tr><td>署名を確かめるための証明書（公開鍵）</td><td>求める NameID の形式、必要なら署名・暗号化用の証明書</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note warn">IdP の署名用の証明書には有効期限があります。期限が来て IdP 側で証明書を更新したのに、SP 側に新しい証明書を登録し忘れると、その SP には誰もログインできなくなります。SAML の障害でよくある原因の 1 つです。</div>
+
+<h3>バインディング：メッセージの運び方</h3>
+
+<p>SAML のメッセージを HTTP でどう運ぶかの決まりをバインディングと呼びます。よく使うのは次の 2 つです。</p>
+
+<ul>
+  <li>HTTP-Redirect：メッセージを圧縮して URL のクエリに載せる。短い AuthnRequest に使う</li>
+  <li>HTTP-POST：メッセージを HTML フォームに入れて自動送信する。長く署名の付いた SAMLResponse に使う</li>
+</ul>
+
+<p>このほか、ブラウザには参照番号だけを運ばせ、SP が IdP に直接本体を取りに行く HTTP-Artifact もあります。</p>
+
+<h2>SP が検証すべきこと</h2>
+
+<p>SAMLResponse はブラウザを通ってくるので、利用者や攻撃者が手を加えられます。SP は受け取ったら少なくとも次を確かめます。</p>
+
+<ul>
+  <li>署名が、登録してある IdP の証明書で正しく検証できる</li>
+  <li>Issuer が、登録してある IdP である</li>
+  <li>Audience が自分のエンティティ ID で、Destination が自分の ACS の URL である</li>
+  <li>現在時刻が有効期間の中にある</li>
+  <li>SP-initiated なら、InResponseTo が自分の送った AuthnRequest の ID と一致する</li>
+  <li>同じアサーションを二度受け付けない（ID を記録しておく）</li>
+</ul>
+
+<p>XML 署名の検証は、署名された要素と実際に読む要素がずれる攻撃（XML Signature Wrapping）など、落とし穴が多いことで知られています。自分で実装せず、広く使われ、更新が続いているライブラリに任せます。</p>
+
+<h2>ログアウトは難しい</h2>
+
+<p>SAML には、1 か所でログアウトするとすべての SP からログアウトさせる SLO（Single Logout）の仕組みもあります。ただし、ブラウザがすべての SP を順に回る必要があり、途中で 1 つでも失敗すると中途半端な状態になります。SP 側が対応していないことも多く、実際には「IdP のセッションを切り、各 SP のセッションは期限切れを待つ」運用もよく見られます。</p>
+
+<h2>SAML と OpenID Connect の比較</h2>
+
+<p>どちらも IdP の認証結果をサービスに渡すための標準で、役割はほぼ同じです。違いは世代と形式にあります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>SAML 2.0</th><th>OpenID Connect</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>標準化</td><td>2005 年（OASIS）</td><td>2014 年（OpenID Foundation）</td></tr>
+      <tr><td>形式</td><td>XML、XML 署名</td><td>JSON、JWT</td></tr>
+      <tr><td>運び方</td><td>ブラウザのリダイレクトとフォーム POST</td><td>リダイレクトでコードを受け取り、サーバー間でトークンを取得</td></tr>
+      <tr><td>得意な場面</td><td>ブラウザで使う企業向け SaaS</td><td>Web に加え、スマホアプリ・SPA・API</td></tr>
+      <tr><td>API の認可</td><td>範囲外</td><td>土台の OAuth 2.0 でアクセストークンも扱える</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>企業向け SaaS の多くは今も SAML に対応しており、すぐになくなるものではありません。新しく作るアプリでは OpenID Connect が選ばれることが多くなっています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>SAML 2.0 は、IdP が署名した XML のアサーションを、ブラウザに運ばせて SP に届ける Web の SSO の標準</li>
+  <li>SP-initiated では、SP が AuthnRequest を付けて IdP にリダイレクトし、IdP が SAMLResponse を SP の ACS にフォームで POST させる</li>
+  <li>アサーションには発行者・対象者・有効期間・宛先・属性が入り、IdP の秘密鍵で署名されている</li>
+  <li>信頼関係はメタデータ（エンティティ ID、URL、証明書）の交換で結ぶ。証明書の期限切れに注意</li>
+  <li>SP は署名・発行者・宛先・期限・InResponseTo を検証する。検証は実績のあるライブラリに任せる</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.oasis-open.org/security/saml/v2.0/">OASIS: SAML 2.0 仕様</a>（Core、Bindings、Profiles、Metadata）</li>
+  <li><a href="https://docs.oasis-open.org/security/saml/Post2.0/sstc-saml-tech-overview-2.0.html">OASIS: SAML V2.0 Technical Overview</a></li>
+  <li><a href="https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html">OWASP: SAML Security Cheat Sheet</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity-platform/single-sign-on-saml-protocol">Microsoft Learn: シングル サインオンの SAML プロトコル</a></li>
+</ul>

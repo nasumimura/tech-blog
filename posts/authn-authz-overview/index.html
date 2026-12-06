@@ -1,0 +1,254 @@
+<!--
+title: 認証と認可の全体像：IdP・SSO・トークンと各技術の地図
+date: 2026-12-05
+tags: [authentication, authorization, security]
+series: 認証と認可
+order: 1
+cover: locked-with-key, identification-card, key
+summary: 認証と認可の違い、IdP と SP、SSO とフェデレーション、トークンという共通の考え方を整理し、Active Directory・Kerberos・SAML・OAuth 2.0・OpenID Connect・Microsoft Entra ID がどこに位置するかを 1 枚の地図にまとめた入口の記事。
+-->
+<p>Active Directory、Kerberos、SAML、OAuth、OpenID Connect、Entra ID。どれも「ログイン」まわりで出てくる言葉ですが、製品とプロトコルが混ざっていて、何が何の代わりなのかが分かりにくくなりがちです。この記事はシリーズの入口として、共通する考え方と、それぞれの位置を整理します。</p>
+
+<p>先に結論を言うと、どの技術も<strong>「信頼できる 1 か所で本人確認をして、その結果を改ざんできない形で各サービスに持ち運ぶ」</strong>ための仕組みです。違いは、使う場所（社内ネットワークかインターネットか）と、運ぶものの形式（チケット、XML、JSON）にあります。</p>
+
+<h2>認証と認可は別のもの</h2>
+
+<p>認証（Authentication、略して AuthN）は「あなたは誰か」を確かめることです。認可（Authorization、略して AuthZ）は「その人に何をしてよいか」を決めることです。ビルにたとえると、受付で身分証を見せて入館証をもらうのが認証、その入館証でどのフロアの扉が開くかが認可です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 272" width="400" role="img" aria-label="利用者はまず認証で本人であることを確かめられ、次に認可でその操作をしてよいかを判定される" font-family="sans-serif">
+    <rect x="130" y="10" width="140" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">利用者</text>
+    <path d="M200 50 V72" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 66 L200 76 L207 66" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="80" width="320" height="64" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="104" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">認証（AuthN）</text>
+    <text x="200" y="126" text-anchor="middle" font-size="13" fill="#1a1a1a">あなたは誰か？ → 「ユーザー A です」</text>
+    <path d="M200 144 V166" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 160 L200 170 L207 160" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="174" width="320" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="198" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">認可（AuthZ）</text>
+    <text x="200" y="220" text-anchor="middle" font-size="13" fill="#1a1a1a">何をしてよいか？ → 「閲覧のみ可」</text>
+    <text x="200" y="262" text-anchor="middle" font-size="13" fill="#65717b">認証できても、認可で断られることはある</text>
+  </svg>
+  <figcaption>認証で「誰か」が決まり、認可で「何ができるか」が決まる。普通は認証が先。</figcaption>
+</figure>
+
+<p>HTTP のステータスコードにもこの区別が表れています。401 は「認証情報がない、または正しくない」、403 は「誰かは分かったが、その操作は許可されていない」という意味です。401 の名前は Unauthorized ですが、意味としては未認証なので、名前に引きずられないよう注意が要ります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>認証（AuthN）</th><th>認可（AuthZ）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>問い</td><td>あなたは誰か</td><td>何をしてよいか</td></tr>
+      <tr><td>材料</td><td>パスワード、端末、生体情報など</td><td>ロール、グループ、スコープ、ポリシー</td></tr>
+      <tr><td>失敗したとき（HTTP）</td><td>401</td><td>403</td></tr>
+      <tr><td>主な技術</td><td>Kerberos、SAML、OpenID Connect</td><td>OAuth 2.0、アクセス制御リスト、RBAC</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>認証の要素と多要素認証</h3>
+
+<p>本人確認の材料は、知っているもの（パスワード、PIN）、持っているもの（スマートフォン、セキュリティキー）、本人そのもの（指紋、顔）の 3 種類に分けられます。種類の違う要素を 2 つ以上組み合わせるのが多要素認証（MFA）です。パスワードを 2 回聞くのは同じ種類なので多要素にはなりません。</p>
+
+<h2>登場人物：IdP と、それを信頼するサービス</h2>
+
+<p>サービスごとにパスワードを持たせると、管理も漏えい対策も大変になります。そこで、本人確認を専門に引き受ける役を 1 か所に置き、各サービスはその結果を信頼する、という分担が生まれました。本人確認をする側を IdP（Identity Provider）と呼びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="利用者は IdP で一度だけ認証し、IdP が発行したトークンを使ってサービス A、B、C を利用する" font-family="sans-serif">
+    <rect x="130" y="10" width="140" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">利用者</text>
+    <path d="M200 50 V72" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 66 L200 76 L207 66" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="66" font-size="13" fill="#65717b">一度だけ認証</text>
+    <rect x="80" y="80" width="240" height="56" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="104" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">IdP</text>
+    <text x="200" y="124" text-anchor="middle" font-size="13" fill="#65717b">本人確認をして、結果に署名する</text>
+    <path d="M200 136 V158" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 152 L200 162 L207 152" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="110" y="166" width="180" height="36" rx="18" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="189" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">トークン（署名付き）</text>
+    <path d="M200 202 V214 M70 214 H330 M70 214 V232 M200 214 V232 M330 214 V232" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M63 226 L70 236 L77 226 M193 226 L200 236 L207 226 M323 226 L330 236 L337 226" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="240" width="120" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="70" y="267" text-anchor="middle" font-size="14" fill="#1a1a1a">サービス A</text>
+    <rect x="140" y="240" width="120" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="267" text-anchor="middle" font-size="14" fill="#1a1a1a">サービス B</text>
+    <rect x="270" y="240" width="120" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="330" y="267" text-anchor="middle" font-size="14" fill="#1a1a1a">サービス C</text>
+  </svg>
+  <figcaption>IdP が本人確認を引き受け、各サービスは IdP の署名を確かめるだけでよくなる。サービスはパスワードを持たない。</figcaption>
+</figure>
+
+<p>IdP を信頼してログインを任せる側の呼び名は、プロトコルによって変わります。同じ役なのに名前が違うことが、この分野をややこしくしている原因の 1 つです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>技術</th><th>本人確認をする側</th><th>任せる側</th><th>運ぶもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Kerberos</td><td>KDC（鍵配布センター）</td><td>サービス</td><td>チケット</td></tr>
+      <tr><td>SAML 2.0</td><td>IdP</td><td>SP（Service Provider）</td><td>アサーション（XML）</td></tr>
+      <tr><td>OpenID Connect</td><td>OP（OpenID Provider）</td><td>RP（Relying Party）</td><td>ID トークン（JWT）</td></tr>
+      <tr><td>OAuth 2.0</td><td>認可サーバー</td><td>クライアント／リソースサーバー</td><td>アクセストークン</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>本人確認をするには、利用者の名前・パスワード・所属グループといった情報をどこかに持っておく必要があります。この保管庫をディレクトリ（ディレクトリサービス）と呼び、Active Directory はその代表的な製品です。</p>
+
+<h2>SSO とフェデレーション</h2>
+
+<p>一度の認証で複数のサービスを使えるようにすることを SSO（シングルサインオン）と呼びます。上の図の形がまさに SSO で、利用者は IdP で一度ログインすれば、サービス A・B・C で改めてパスワードを入れる必要がありません。</p>
+
+<p>フェデレーション（ID フェデレーション）は、この信頼関係を組織やドメインの境界を越えて結ぶことです。たとえば自社の IdP でログインした社員が、別会社が運営するクラウドサービスをそのまま使える状態がこれに当たります。SAML や OpenID Connect は、このフェデレーションのための標準プロトコルです。</p>
+
+<div class="note">SSO は「利用者から見た体験」、フェデレーションは「組織どうしの信頼の結び方」を指す言葉です。フェデレーションで SSO を実現する、という関係になります。</div>
+
+<h2>トークン：認証の結果を持ち運ぶもの</h2>
+
+<p>IdP が本人確認をした結果は、サービスに渡せる形にする必要があります。この「認証済みであることの証明書」をトークンと呼びます。Kerberos ではチケット、SAML ではアサーション、OpenID Connect では ID トークンと、名前と形式は違いますが役割は同じです。</p>
+
+<p>トークンに共通する性質は次の 3 つです。</p>
+
+<ul>
+  <li><strong>改ざんできない</strong>：IdP が暗号で署名（Kerberos では共有鍵で暗号化）しているので、受け取った側は本物かどうかを確かめられる</li>
+  <li>有効期限がある：盗まれても使える時間を短くするため、数分〜数時間で切れるのが普通</li>
+  <li>対象が決まっている：どのサービス向けに発行したかが書かれていて、ほかのサービスでは使えない</li>
+</ul>
+
+<p>多くのトークンは「持っている人が使える」もの（ベアラートークン）なので、盗まれるとそのまま悪用されます。トークンを HTTPS 以外で送らない、ログに書かない、という扱いが大切になるのはこのためです。</p>
+
+<h2>各技術の地図</h2>
+
+<p>ここまでの考え方を土台に、このシリーズで扱う 6 つを並べます。大きく、社内ネットワークの中で使われてきたものと、インターネットやクラウドで使われるものに分かれます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 376" width="400" role="img" aria-label="社内ネットワーク側に Active Directory と Kerberos と LDAP、インターネット側に SAML 2.0、OAuth 2.0、OpenID Connect があり、Microsoft Entra ID は両者をつなぐクラウドの IdP" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="120" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">社内ネットワーク（オンプレミス）</text>
+    <rect x="24" y="46" width="352" height="34" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="68" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Active Directory（製品・ディレクトリ）</text>
+    <rect x="24" y="86" width="172" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="110" y="108" text-anchor="middle" font-size="13" fill="#1a1a1a">Kerberos（認証）</text>
+    <rect x="204" y="86" width="172" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="290" y="108" text-anchor="middle" font-size="13" fill="#1a1a1a">LDAP（問い合わせ）</text>
+
+    <path d="M200 130 V150" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="146" font-size="13" fill="#65717b">同期・連携</text>
+    <rect x="60" y="150" width="280" height="56" rx="10" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="174" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">Microsoft Entra ID</text>
+    <text x="200" y="194" text-anchor="middle" font-size="13" fill="#65717b">クラウドの IdP（製品）</text>
+    <path d="M200 206 V226" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="222" font-size="13" fill="#65717b">標準プロトコルで話す</text>
+
+    <rect x="10" y="226" width="380" height="140" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="250" font-size="14" font-weight="700" fill="#1a1a1a">インターネット・クラウドのサービス</text>
+    <rect x="24" y="262" width="172" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="110" y="287" text-anchor="middle" font-size="13" fill="#1a1a1a">SAML 2.0（認証）</text>
+    <rect x="204" y="262" width="172" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="290" y="287" text-anchor="middle" font-size="13" fill="#1a1a1a">OpenID Connect（認証）</text>
+    <path d="M290 302 V314" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <rect x="204" y="314" width="172" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="290" y="339" text-anchor="middle" font-size="13" fill="#1a1a1a">OAuth 2.0（認可）</text>
+    <text x="110" y="332" text-anchor="middle" font-size="13" fill="#65717b">OIDC は OAuth 2.0</text>
+    <text x="110" y="350" text-anchor="middle" font-size="13" fill="#65717b">の上に乗っている</text>
+  </svg>
+  <figcaption>上が社内ネットワーク、下がインターネット。Entra ID はクラウドの IdP で、Active Directory と同期しつつ、SAML や OpenID Connect でクラウドのサービスとつながる。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>名前</th><th>種類</th><th>ひとことで</th><th>主な場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Active Directory</td><td>製品（Microsoft）</td><td>Windows のドメインで、利用者・PC・グループを管理するディレクトリ</td><td>社内 PC へのログオン、ファイルサーバー</td></tr>
+      <tr><td>Kerberos</td><td>プロトコル</td><td>チケットを使って、パスワードをネットワークに流さずに認証する</td><td>Active Directory のドメインでの認証</td></tr>
+      <tr><td>SAML 2.0</td><td>プロトコル（XML）</td><td>ブラウザを介して、IdP から SP へ認証結果を渡す</td><td>企業向け SaaS の SSO</td></tr>
+      <tr><td>OAuth 2.0</td><td>プロトコル（JSON/HTTP）</td><td>パスワードを渡さずに、アプリへ API を使う権限だけを渡す</td><td>API の利用許可、外部アプリ連携</td></tr>
+      <tr><td>OpenID Connect</td><td>プロトコル（JSON/HTTP）</td><td>OAuth 2.0 に「誰がログインしたか」を伝える仕組みを足したもの</td><td>Web・スマホアプリのログイン</td></tr>
+      <tr><td>Microsoft Entra ID</td><td>製品（Microsoft、クラウド）</td><td>クラウドの IdP。旧称 Azure Active Directory</td><td>Microsoft 365 や SaaS へのサインイン</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>世代の流れ</h3>
+
+<p>大まかな時系列で並べると、技術が生まれた背景が見えてきます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>時期</th><th>出来事</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1980 年代後半〜</td><td>Kerberos が大学の研究プロジェクトとして生まれる。現行の v5 は 2005 年の RFC 4120 で定義</td></tr>
+      <tr><td>2000 年</td><td>Windows 2000 Server で Active Directory が登場。認証に Kerberos を採用</td></tr>
+      <tr><td>2005 年</td><td>SAML 2.0 が OASIS の標準になる。企業間の Web SSO が広がる</td></tr>
+      <tr><td>2012 年</td><td>OAuth 2.0 が RFC 6749 として公開される</td></tr>
+      <tr><td>2014 年</td><td>OpenID Connect Core 1.0 が公開される。スマホアプリや SPA でも扱いやすいログインの標準に</td></tr>
+      <tr><td>2023 年</td><td>Azure Active Directory が Microsoft Entra ID に改称される</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>社内の閉じたネットワークでは Kerberos、ブラウザで組織をまたぐなら SAML、API やスマホアプリの時代には OAuth 2.0 と OpenID Connect、と主戦場が移ってきました。古いものが消えたわけではなく、今も場面ごとに併用されています。</p>
+
+<h2>よくある混同</h2>
+
+<h3>Active Directory と Entra ID は別の製品</h3>
+
+<p>名前が似ていて（旧称は Azure Active Directory）、同じ Microsoft の製品ですが、Entra ID は「Active Directory をクラウドに置いたもの」ではありません。Active Directory は Kerberos や LDAP で社内の PC やサーバーを管理し、Entra ID は SAML や OpenID Connect でクラウドのサービスへのサインインを担います。多くの組織では両方を同期させて使います。詳しくはシリーズの Entra ID の記事で扱います。</p>
+
+<h3>OAuth 2.0 はログインの仕組みではない</h3>
+
+<p>OAuth 2.0 は「このアプリに、自分のデータを読む権限を渡す」ための認可の仕組みです。アクセストークンは「誰がログインしたか」を伝えるためのものではないので、それだけでログインを実装すると安全でない場合があります。ログインに使うなら、その目的で OAuth 2.0 を拡張した OpenID Connect を使います。</p>
+
+<h3>SAML と OpenID Connect は同じ役の別世代</h3>
+
+<p>どちらも「IdP で認証し、その結果をサービスに渡す」ためのものです。SAML は XML とブラウザのリダイレクトが中心で、企業向け SaaS で広く使われています。OpenID Connect は JSON と JWT を使い、スマホアプリや API とも相性がよいので、新しく作るものではこちらが選ばれることが多くなっています。</p>
+
+<h2>このシリーズの読み方</h2>
+
+<p>このあとは、社内ネットワークの技術からインターネットの技術へ進み、最後に両方をつなぐ Entra ID を扱います。</p>
+
+<ol>
+  <li>認証と認可の全体像（この記事）</li>
+  <li><a href="../active-directory/">Active Directory：ドメインとディレクトリで社内の ID をまとめる仕組み</a></li>
+  <li><a href="../kerberos/">Kerberos：チケットでパスワードを流さずに認証する仕組み</a></li>
+  <li><a href="../saml/">SAML 2.0：ブラウザを運び役にした Web の SSO</a></li>
+  <li><a href="../oauth2/">OAuth 2.0：パスワードを渡さずに、権限だけを渡す仕組み</a></li>
+  <li><a href="../openid-connect/">OpenID Connect：OAuth 2.0 の上に「ログイン」を足す仕組み</a></li>
+  <li><a href="../microsoft-entra-id/">Microsoft Entra ID：クラウドの IdP と Active Directory との関係</a></li>
+</ol>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>認証は「誰か」、認可は「何をしてよいか」。HTTP では 401 が未認証、403 が権限なし</li>
+  <li>本人確認は IdP が 1 か所で引き受け、サービスは IdP が署名したトークンを信頼する。これが SSO とフェデレーションの基本形</li>
+  <li>トークンの名前と形式はチケット、アサーション、ID トークンと違っても、改ざんできない・期限がある・対象が決まっている、という性質は共通</li>
+  <li>Active Directory と Entra ID は製品、Kerberos・SAML・OAuth 2.0・OpenID Connect はプロトコル。社内ネットワークでは前者 2 つ、インターネットでは後者が中心</li>
+</ul>
+
+<p>製品の名前と機能は 2026 年 12 月時点のものです。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.rfc-editor.org/rfc/rfc9110.html#name-401-unauthorized">RFC 9110: HTTP Semantics</a>（401 と 403）</li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc4120.html">RFC 4120: The Kerberos Network Authentication Service (V5)</a></li>
+  <li><a href="https://docs.oasis-open.org/security/saml/v2.0/">OASIS: SAML 2.0 仕様</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc6749.html">RFC 6749: The OAuth 2.0 Authorization Framework</a></li>
+  <li><a href="https://openid.net/specs/openid-connect-core-1_0.html">OpenID Connect Core 1.0</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/windows-server/identity/ad-ds/get-started/virtual-dc/active-directory-domain-services-overview">Microsoft Learn: Active Directory Domain Services の概要</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/fundamentals/whatis">Microsoft Learn: Microsoft Entra ID とは</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/fundamentals/new-name">Microsoft Learn: Azure AD から Microsoft Entra ID への名称変更</a></li>
+  <li><a href="https://pages.nist.gov/800-63-4/sp800-63b.html">NIST SP 800-63B: Authentication and Authenticator Management</a>（認証の要素）</li>
+</ul>

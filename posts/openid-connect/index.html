@@ -1,0 +1,200 @@
+<!--
+title: OpenID Connect：OAuth 2.0 の上に「ログイン」を足す仕組み
+date: 2026-12-06
+tags: [oidc, oauth, authentication]
+series: 認証と認可
+order: 6
+cover: identification-card, key, globe-with-meridians
+summary: OpenID Connect が OAuth 2.0 に何を足したのかを、OAuth 2.0 だけでログインしてはいけない理由、ログインの流れ、ID トークン（JWT）の中身と検証手順、Discovery と JWKS、UserInfo の順に整理したメモ。
+-->
+<p>OpenID Connect（OIDC）は、OAuth 2.0 の上に「誰がログインしたか」を伝える仕組みを足した認証の標準です。「Google でログイン」「Microsoft アカウントでサインイン」のようなボタンの多くは、裏で OpenID Connect を使っています。2014 年に OpenID Connect Core 1.0 として公開されました。</p>
+
+<p>先に結論を言うと、OIDC が足した中心は<strong>ID トークン</strong>です。ID トークンは「この IdP が、この利用者を、このアプリのために認証した」ことを示す署名付きの JWT で、アプリはこれを検証してログインさせます。土台の OAuth 2.0 については「<a href="../oauth2/">OAuth 2.0</a>」の記事にまとめています。</p>
+
+<h2>OAuth 2.0 に何を足したのか</h2>
+
+<p>OIDC は OAuth 2.0 の認可コードフローなどをそのまま使い、そこに次のものを足しています。用語も少し変わり、IdP を OP（OpenID Provider）、ログインさせるアプリを RP（Relying Party）と呼びます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>足したもの</th><th>役割</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>openid</code> スコープ</td><td>これを付けて頼むと、OAuth 2.0 ではなく OIDC のリクエストになる</td></tr>
+      <tr><td>ID トークン</td><td>認証の結果。RP 宛てに署名された JWT</td></tr>
+      <tr><td>標準のクレーム</td><td><code>sub</code>、<code>name</code>、<code>email</code> など、利用者の情報の項目名を統一</td></tr>
+      <tr><td>UserInfo エンドポイント</td><td>アクセストークンを使って、利用者のプロフィールを取得する API</td></tr>
+      <tr><td>Discovery</td><td>OP の設定（URL や公開鍵の場所）を決まった URL で公開する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<figure>
+  <svg viewBox="0 0 400 200" width="400" role="img" aria-label="OpenID Connect は OAuth 2.0 の上に乗っている。OAuth 2.0 はアクセストークンで認可を担い、OpenID Connect は ID トークンで認証を担う" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="80" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="38" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">OpenID Connect（認証）</text>
+    <text x="200" y="60" text-anchor="middle" font-size="13" fill="#1a1a1a">ID トークン：誰がログインしたか</text>
+    <text x="200" y="78" text-anchor="middle" font-size="13" fill="#65717b">宛先は RP（ログインさせるアプリ）</text>
+    <rect x="10" y="100" width="380" height="80" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="128" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">OAuth 2.0（認可）</text>
+    <text x="200" y="150" text-anchor="middle" font-size="13" fill="#1a1a1a">アクセストークン：何をしてよいか</text>
+    <text x="200" y="168" text-anchor="middle" font-size="13" fill="#65717b">宛先はリソースサーバー（API）</text>
+  </svg>
+  <figcaption>OIDC は OAuth 2.0 を置き換えるのではなく、その上に乗る。1 回のやり取りで両方のトークンを受け取れる。</figcaption>
+</figure>
+
+<h2>なぜ OAuth 2.0 だけではログインにならないのか</h2>
+
+<p>OAuth 2.0 のアクセストークンは、API を呼ぶための許可証です。中身の形式は決まっておらず、誰の・どのアプリ向けのトークンかをアプリが確かめる標準の方法がありません。</p>
+
+<p>そのため「アクセストークンを受け取れたからログイン成功」とすると、攻撃者は自分が作った別のアプリで利用者から得たアクセストークンを、あなたのアプリに持ち込んでなりすませてしまいます。ID トークンには宛先（<code>aud</code>）として RP の ID が書かれ、OP の署名が付いているので、RP は「自分のために発行された本物の認証結果か」を確かめられます。</p>
+
+<h2>ログインの流れ</h2>
+
+<p>流れは OAuth 2.0 の認可コードフロー＋ PKCE とほぼ同じで、違いはスコープに <code>openid</code> を入れることと、トークンのレスポンスに ID トークンが加わることです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 372" width="400" role="img" aria-label="1. RP は scope=openid と nonce を付けて OP へリダイレクトする。2. 利用者が OP でログインする。3. OP は認可コードを付けて RP へ戻す。4. RP はトークンエンドポイントで ID トークンとアクセストークンを受け取る。5. RP は ID トークンを検証してログインさせる" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">1. RP → OP（リダイレクト）</text>
+    <text x="24" y="56" font-size="13" fill="#65717b">scope=openid profile、state、nonce、PKCE</text>
+    <path d="M200 70 V88" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 82 L200 92 L207 82" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="96" width="380" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="124" font-size="14" font-weight="700" fill="#1a1a1a">2. 利用者が OP でログイン・同意</text>
+    <path d="M200 140 V158" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 152 L200 162 L207 152" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="166" width="380" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="194" font-size="14" font-weight="700" fill="#1a1a1a">3. OP → RP：認可コード</text>
+    <path d="M200 210 V228" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 222 L200 232 L207 222" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="236" width="380" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="260" font-size="14" font-weight="700" fill="#1a1a1a">4. RP → OP のトークンエンドポイント</text>
+    <text x="24" y="282" font-size="13" fill="#65717b">ID トークン＋アクセストークンを受け取る</text>
+    <path d="M200 296 V314" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 308 L200 318 L207 308" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="322" width="380" height="44" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="350" font-size="14" font-weight="700" fill="#1a1a1a">5. RP が ID トークンを検証してログイン</text>
+  </svg>
+  <figcaption>OAuth 2.0 の認可コードフローに、openid スコープ・nonce・ID トークンの検証が加わった形。</figcaption>
+</figure>
+
+<p>nonce は、RP が毎回作るランダムな値です。OP は受け取った nonce を ID トークンの中にそのまま書き込むので、RP は「自分が今送った依頼への応答か」を確かめられ、古い ID トークンの使い回しを防げます。</p>
+
+<h2>ID トークン：署名付きの JWT</h2>
+
+<p>ID トークンは JWT（JSON Web Token、ジョット）という形式です。JWT は、ヘッダー・ペイロード・署名の 3 つを Base64URL でエンコードし、ピリオドでつないだ文字列です。</p>
+
+<pre><code class="language-text">eyJhbGciOiJSUzI1NiIsImtpZCI6IjFlOWdkazcifQ.eyJpc3MiOiJodHRw...（中略）.署名
+└──────── ヘッダー ────────┘ └──── ペイロード ────┘ └ 署名 ┘</code></pre>
+
+<p>ペイロードを Base64URL でデコードすると、次のような JSON が出てきます。この 1 つ 1 つの項目をクレームと呼びます。</p>
+
+<pre data-file="ID トークンのペイロードの例"><code class="language-json">{
+  "iss": "https://op.example.com",
+  "sub": "248289761001",
+  "aud": "my-app-client-id",
+  "exp": 1796524800,
+  "iat": 1796521200,
+  "auth_time": 1796521150,
+  "nonce": "n-0S6_WzA2Mj",
+  "name": "User One",
+  "email": "user01@example.com"
+}</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>クレーム</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>iss</code></td><td>発行者（OP）の識別子</td></tr>
+      <tr><td><code>sub</code></td><td>利用者の識別子。OP の中で一意で、変わらない</td></tr>
+      <tr><td><code>aud</code></td><td>宛先。RP のクライアント ID</td></tr>
+      <tr><td><code>exp</code> / <code>iat</code></td><td>有効期限と発行時刻（UNIX 時間）</td></tr>
+      <tr><td><code>auth_time</code></td><td>利用者が実際に認証した時刻</td></tr>
+      <tr><td><code>nonce</code></td><td>RP が送った値。リプレイ防止に使う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note warn">JWT のペイロードは暗号化されておらず、誰でもデコードして読めます。署名は「改ざんされていないこと」を示すだけで、中身を隠すものではありません。秘密にしたい情報は入れません。</div>
+
+<h3>RP が確かめること</h3>
+
+<ol>
+  <li>署名を、OP の公開鍵（JWKS から取得）で検証する。署名方式（<code>alg</code>）は想定したものだけを受け付け、<code>none</code> は拒否する</li>
+  <li><code>iss</code> が、使っている OP の識別子と一致する</li>
+  <li><code>aud</code> に自分のクライアント ID が含まれる</li>
+  <li><code>exp</code> を過ぎていない</li>
+  <li><code>nonce</code> が、自分が手順 1 で送った値と一致する</li>
+</ol>
+
+<p>自分で実装せず、OP が案内している公式のライブラリや、広く使われている OIDC のライブラリに任せるのが安全です。</p>
+
+<h3>利用者は iss と sub の組で識別する</h3>
+
+<p>アプリの中で利用者をひも付けるキーには、メールアドレスではなく <code>iss</code> と <code>sub</code> の組を使います。メールアドレスは変更されたり、別の人に再利用されたりすることがあるからです。<code>sub</code> は OP の中でしか一意でないので、複数の OP に対応するときは <code>iss</code> と組にします。</p>
+
+<h2>Discovery と JWKS：設定を自動で取得する</h2>
+
+<p>OP は、自分の設定を <code>/.well-known/openid-configuration</code> という決まった URL で JSON として公開しています。RP は発行者の URL さえ分かれば、各エンドポイントの場所や対応している機能をここから取得できます。</p>
+
+<pre data-file="https://op.example.com/.well-known/openid-configuration（抜粋）"><code class="language-json">{
+  "issuer": "https://op.example.com",
+  "authorization_endpoint": "https://op.example.com/authorize",
+  "token_endpoint": "https://op.example.com/token",
+  "userinfo_endpoint": "https://op.example.com/userinfo",
+  "jwks_uri": "https://op.example.com/.well-known/jwks.json",
+  "scopes_supported": ["openid", "profile", "email"]
+}</code></pre>
+
+<p><code>jwks_uri</code> の先には、ID トークンの署名を確かめるための公開鍵の一覧（JWKS、JSON Web Key Set）があります。ID トークンのヘッダーにある <code>kid</code> で、どの鍵を使うかを選びます。OP は定期的に鍵を入れ替えるので、RP は鍵を固定で持たず、JWKS から取り直せるようにしておきます。</p>
+
+<h2>UserInfo：追加のプロフィールを取得する</h2>
+
+<p>ID トークンに入っていない情報は、同時にもらったアクセストークンで UserInfo エンドポイントを呼んで取得できます。どの情報を返すかは、<code>profile</code>（氏名など）、<code>email</code>、<code>address</code>、<code>phone</code> といった標準のスコープで頼みます。</p>
+
+<pre><code class="language-bash">curl https://op.example.com/userinfo \
+  -H "Authorization: Bearer eyJhbGciOiJSUzI1NiIs..."</code></pre>
+
+<h2>ID トークンとアクセストークンの使い分け</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>ID トークン</th><th>アクセストークン</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>目的</td><td>RP に、誰がログインしたかを伝える</td><td>API を呼ぶ許可を示す</td></tr>
+      <tr><td>宛先</td><td>RP（<code>aud</code> がクライアント ID）</td><td>リソースサーバー</td></tr>
+      <tr><td>形式</td><td>必ず JWT</td><td>決まっていない（JWT のことも多い）</td></tr>
+      <tr><td>使い方</td><td>RP が検証し、自分のセッションを作る</td><td>API に <code>Authorization: Bearer</code> で送る</td></tr>
+      <tr><td>やってはいけないこと</td><td>API を呼ぶのに使う</td><td>ログインの証拠として使う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ID トークンを検証したら、RP は自分のセッション（Cookie など）を作り、以後はそのセッションでログイン状態を保つのが一般的です。ID トークンを毎回のリクエストで持ち回るものではありません。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>OpenID Connect は OAuth 2.0 の上に乗る認証の標準。<code>openid</code> スコープを付けると ID トークンが返る</li>
+  <li>OAuth 2.0 のアクセストークンは宛先が API なので、ログインの証拠にはならない。ID トークンは RP 宛てに署名されている</li>
+  <li>ID トークンは JWT。RP は署名・<code>iss</code>・<code>aud</code>・<code>exp</code>・<code>nonce</code> を検証する。中身は誰でも読める</li>
+  <li>利用者は <code>iss</code> と <code>sub</code> の組で識別する。メールアドレスをキーにしない</li>
+  <li>OP の設定と公開鍵は Discovery と JWKS で取得する。鍵は入れ替わる前提で扱う</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://openid.net/specs/openid-connect-core-1_0.html">OpenID Connect Core 1.0</a></li>
+  <li><a href="https://openid.net/specs/openid-connect-discovery-1_0.html">OpenID Connect Discovery 1.0</a></li>
+  <li><a href="https://openid.net/developers/how-connect-works/">OpenID Foundation: How OpenID Connect Works</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc7519.html">RFC 7519: JSON Web Token (JWT)</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc7517.html">RFC 7517: JSON Web Key (JWK)</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc8725.html">RFC 8725: JSON Web Token Best Current Practices</a></li>
+</ul>

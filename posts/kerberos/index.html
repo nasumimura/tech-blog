@@ -1,0 +1,181 @@
+<!--
+title: Kerberos：チケットでパスワードを流さずに認証する仕組み
+date: 2026-12-06
+tags: [kerberos, authentication, active-directory]
+series: 認証と認可
+order: 3
+cover: admission-tickets, dog-face, key
+summary: Kerberos の仕組みを、KDC・TGT・サービスチケットという登場人物と、3 往復のやり取りで何がどの鍵で暗号化されるかに沿って整理したメモ。Active Directory での使われ方、時刻のずれ・SPN といったつまずきどころ、NTLM との違いも扱う。
+-->
+<p>Kerberos（ケルベロス）は、ネットワーク越しに本人確認をするためのプロトコルです。Active Directory のドメインで PC にログオンしたり、ファイルサーバーを開いたりするときに、裏で使われています。名前はギリシャ神話の 3 つの頭を持つ番犬に由来し、利用者・サービス・信頼できる第三者の 3 者で成り立つことを表しています。</p>
+
+<p>先に結論を言うと、Kerberos は<strong>「信頼できる第三者（KDC）が発行するチケットを見せることで、パスワードをネットワークに流さずに本人であることを示す」</strong>仕組みです。一度ログオンすれば、チケットを使ってほかのサービスにもパスワードなしで入れるので、社内ネットワークでの SSO になります。Active Directory 自体については「<a href="../active-directory/">Active Directory</a>」の記事にまとめています。</p>
+
+<h2>前提：KDC だけが全員の鍵を知っている</h2>
+
+<p>Kerberos は共通鍵暗号でできています。利用者とサービスはそれぞれ自分の鍵を持ち、利用者の鍵はパスワードから作られます。そして KDC（Key Distribution Center、鍵配布センター）だけが、全員の鍵を知っています。</p>
+
+<p>ある鍵で暗号化されたものは、同じ鍵を持つ人にしか読めません。KDC はこの性質を使い、「利用者にしか読めない部分」と「サービスにしか読めない部分」を組み合わせたチケットを発行します。これにより、利用者とサービスは一度も直接パスワードを交換せずに、お互いを信頼できます。</p>
+
+<h2>登場人物と用語</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>用語</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>KDC</td><td>チケットを発行する信頼できる第三者。AS と TGS の 2 つの役を持つ。AD ではドメインコントローラーが KDC</td></tr>
+      <tr><td>AS（Authentication Service）</td><td>最初の本人確認をして TGT を発行する役</td></tr>
+      <tr><td>TGS（Ticket Granting Service）</td><td>TGT と引き換えに、個々のサービス用のチケットを発行する役</td></tr>
+      <tr><td>TGT（Ticket Granting Ticket）</td><td>「チケットを発行してもらうためのチケット」。ログオン時に 1 回もらい、期限まで使い回す</td></tr>
+      <tr><td>サービスチケット</td><td>特定のサービス（ファイルサーバーなど）に見せるチケット</td></tr>
+      <tr><td>プリンシパル</td><td>Kerberos で識別される主体。利用者もサービスもプリンシパル</td></tr>
+      <tr><td>レルム</td><td>1 つの KDC が管理する範囲。AD ではドメイン名を大文字にしたもの（例: <code>EXAMPLE.COM</code>）</td></tr>
+      <tr><td>SPN（Service Principal Name）</td><td>サービスの名前。例: <code>HTTP/web.example.com</code>、<code>cifs/files.example.com</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>3 往復の流れ</h2>
+
+<p>Kerberos のやり取りは 3 往復に分かれます。1 往復目でログオンし、2 往復目で使いたいサービスのチケットをもらい、3 往復目でそのチケットをサービスに見せます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="1 往復目でクライアントは AS から TGT をもらう。2 往復目で TGT を TGS に見せてサービスチケットをもらう。3 往復目でサービスチケットをサービスに見せて利用する" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="118" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">1. ログオン時：クライアント ⇄ AS</text>
+    <text x="24" y="60" font-size="13" fill="#1a1a1a">→ AS-REQ：「user01 です」</text>
+    <text x="40" y="78" font-size="13" fill="#65717b">（時刻を自分の鍵で暗号化して添える）</text>
+    <text x="24" y="104" font-size="13" fill="#1a1a1a">← AS-REP：<tspan font-weight="700">TGT</tspan> とセッション鍵</text>
+    <text x="40" y="120" font-size="13" fill="#65717b">（セッション鍵は利用者の鍵で暗号化）</text>
+    <path d="M200 128 V148" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 142 L200 152 L207 142" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="156" width="380" height="118" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="180" font-size="14" font-weight="700" fill="#1a1a1a">2. サービスを使う前：クライアント ⇄ TGS</text>
+    <text x="24" y="206" font-size="13" fill="#1a1a1a">→ TGS-REQ：TGT ＋ 使いたい SPN</text>
+    <text x="40" y="224" font-size="13" fill="#65717b">（オーセンティケーターを添える）</text>
+    <text x="24" y="250" font-size="13" fill="#1a1a1a">← TGS-REP：<tspan font-weight="700">サービスチケット</tspan></text>
+    <text x="40" y="266" font-size="13" fill="#65717b">（サービスの鍵で暗号化されている）</text>
+    <path d="M200 274 V294" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 288 L200 298 L207 288" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="302" width="380" height="108" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="326" font-size="14" font-weight="700" fill="#1a1a1a">3. 利用時：クライアント ⇄ サービス</text>
+    <text x="24" y="352" font-size="13" fill="#1a1a1a">→ AP-REQ：サービスチケット</text>
+    <text x="40" y="370" font-size="13" fill="#65717b">（オーセンティケーターを添える）</text>
+    <text x="24" y="396" font-size="13" fill="#1a1a1a">← AP-REP：サービス側も本物だと示す（任意）</text>
+  </svg>
+  <figcaption>1 は 1 日の最初に 1 回、2 と 3 はサービスごとに行う。2 回目以降の同じサービスは、手元のサービスチケットを使い回す。</figcaption>
+</figure>
+
+<h3>1 往復目：TGT をもらう</h3>
+
+<p>クライアントは「user01 です」と名乗り、現在時刻を自分の鍵（パスワードから作った鍵）で暗号化して添えます。これを事前認証と呼びます。KDC は user01 の鍵を知っているので、復号できて時刻が正しければ本人だと判断できます。</p>
+
+<p>KDC は 2 つのものを返します。1 つはこの先の会話に使うセッション鍵で、利用者の鍵で暗号化されています。もう 1 つが TGT で、中には同じセッション鍵と利用者の情報が入っており、KDC 自身の鍵（AD では <code>krbtgt</code> アカウントの鍵）で暗号化されています。利用者は TGT の中身を読めませんが、そのまま持ち歩いて KDC に見せることはできます。</p>
+
+<h3>2 往復目：サービスチケットをもらう</h3>
+
+<p>ファイルサーバーを開こうとすると、クライアントは TGT と、使いたいサービスの SPN を TGS に送ります。このとき、現在時刻などをセッション鍵で暗号化したオーセンティケーターを添えます。TGS は TGT を自分の鍵で開けてセッション鍵を取り出し、オーセンティケーターを復号できれば、TGT の正当な持ち主だと分かります。</p>
+
+<p>TGS はサービスチケットを発行します。中には利用者の情報と、利用者とサービスが使う新しいセッション鍵が入り、サービスの鍵で暗号化されています。</p>
+
+<h3>3 往復目：サービスに見せる</h3>
+
+<p>クライアントはサービスチケットとオーセンティケーターをサービスに送ります。サービスは自分の鍵でチケットを開け、中のセッション鍵でオーセンティケーターを確かめます。ここでサービスは KDC に問い合わせる必要がありません。自分の鍵で開けられた時点で、KDC が発行した本物だと分かるからです。</p>
+
+<h2>なぜパスワードが流れないのか</h2>
+
+<p>流れを振り返ると、ネットワークを通るのは暗号化された時刻、チケット、オーセンティケーターだけで、パスワードそのものは一度も送られていません。パスワードから作った鍵は、クライアントの中で KDC からの返事を開けるためにだけ使われます。</p>
+
+<p>盗聴されたチケットも、それだけでは使えません。使うにはセッション鍵で作ったオーセンティケーターが必要で、セッション鍵は暗号化されて届いているからです。オーセンティケーターには時刻が入っているので、盗んだものを後で送り直す攻撃（リプレイ攻撃）も防げます。</p>
+
+<h2>Active Directory での Kerberos</h2>
+
+<p>AD はドメインの標準の認証方式として Kerberos を使っています。対応は次のとおりです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>Kerberos の用語</th><th>AD での実体</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>KDC</td><td>各ドメインコントローラー</td></tr>
+      <tr><td>レルム</td><td>ドメイン名の大文字（<code>EXAMPLE.COM</code>）</td></tr>
+      <tr><td>KDC 自身の鍵</td><td><code>krbtgt</code> アカウントのパスワードから作った鍵</td></tr>
+      <tr><td>サービスの鍵</td><td>サービスを動かしているコンピューターまたはサービスアカウントのパスワードから作った鍵</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>AD のチケットには、PAC（Privilege Attribute Certificate）という拡張データが入っています。PAC には利用者の SID と所属グループの SID が書かれていて、サービスはこれを使ってアクセストークンを作り、ACL と照らし合わせます。つまり Kerberos が認証を、PAC が認可の材料の受け渡しを担っています。</p>
+
+<h3>チケットを確かめるコマンド</h3>
+
+<p>Windows では <code>klist</code> で、手元にあるチケットの一覧と有効期限を見られます。Linux や macOS の MIT Kerberos では、<code>kinit</code> で TGT を取得し、<code>klist</code> で確かめます。</p>
+
+<pre><code class="language-bash"># Windows：手元のチケットを一覧する
+klist
+
+# MIT Kerberos：TGT を取得して確かめる
+kinit user01@EXAMPLE.COM
+klist</code></pre>
+
+<h2>つまずきやすいところ</h2>
+
+<h3>時刻がずれると認証できない</h3>
+
+<p>オーセンティケーターや事前認証に時刻を使うため、クライアントと KDC の時計が大きくずれていると認証に失敗します。AD の既定では許容されるずれは 5 分です。ドメインの PC は DC から時刻を合わせる仕組みになっているので、普段は意識しませんが、仮想マシンの時刻がずれたときなどに表に出てきます。</p>
+
+<h3>チケットには期限がある</h3>
+
+<p>AD の既定では、TGT の有効期間は 10 時間、更新できる期間は 7 日です。期限が切れると新しい TGT が必要になります。グループの所属を変えても、チケットを取り直すまで（多くはログオンし直すまで）反映されないのは、グループの情報がチケットの PAC に入っているためです。</p>
+
+<h3>名前で接続しないと Kerberos にならない</h3>
+
+<p>クライアントは接続先の名前から SPN を組み立ててサービスチケットを頼みます。IP アドレスで接続したり、SPN が登録されていない別名で接続したりすると、チケットを頼めず、古い NTLM 認証に落ちることがあります。同じ SPN が 2 つのアカウントに登録されている場合も失敗します。</p>
+
+<h3>サービスアカウントのパスワードは長く複雑に</h3>
+
+<p>サービスチケットはサービスの鍵で暗号化されているため、そのサービスアカウントのパスワードが弱いと、チケットを手に入れた攻撃者に手元で総当たりされるおそれがあります（Kerberoasting と呼ばれる手口）。サービスアカウントには長いパスワードや、AD がパスワードを自動で管理するグループ管理サービスアカウント（gMSA）を使い、暗号方式は古い RC4 ではなく AES を使います。</p>
+
+<h2>NTLM との違い</h2>
+
+<p>NTLM は Kerberos より古い Windows の認証方式です。サーバーが出す乱数（チャレンジ）にパスワード由来の値で答えるチャレンジ／レスポンス方式で、第三者のチケットを使いません。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>Kerberos</th><th>NTLM</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>仕組み</td><td>KDC が発行するチケット</td><td>チャレンジ／レスポンス</td></tr>
+      <tr><td>サーバーの確認</td><td>相互認証できる（サーバーも本物か分かる）</td><td>サーバーが本物かは確かめられない</td></tr>
+      <tr><td>サーバーの負担</td><td>チケットを自分で確かめるだけ</td><td>毎回 DC に問い合わせて確かめる</td></tr>
+      <tr><td>位置づけ</td><td>AD の標準</td><td>Microsoft は非推奨とし、Kerberos への移行を勧めている</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Kerberos は、全員の鍵を知る KDC がチケットを発行し、利用者はチケットを見せて認証する仕組み。パスワードはネットワークに流れない</li>
+  <li>流れは 3 往復。AS で TGT をもらい、TGS でサービスチケットに引き換え、サービスに見せる。TGT は期限まで使い回すので SSO になる</li>
+  <li>チケットは受け取る側の鍵で暗号化されているので、サービスは KDC に問い合わせずに本物か判断できる</li>
+  <li>AD では DC が KDC。チケットの PAC にグループの情報が入り、認可にも使われる</li>
+  <li>時刻のずれ（既定 5 分）、チケットの期限、SPN と接続名の一致がつまずきどころ</li>
+</ul>
+
+<p>既定値は 2026 年 12 月時点の Windows Server の AD DS のものです。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.rfc-editor.org/rfc/rfc4120.html">RFC 4120: The Kerberos Network Authentication Service (V5)</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/windows-server/security/kerberos/kerberos-authentication-overview">Microsoft Learn: Kerberos 認証の概要</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/kerberos-policy">Microsoft Learn: Kerberos ポリシー</a>（チケットの有効期間と時刻のずれの既定値）</li>
+  <li><a href="https://learn.microsoft.com/ja-jp/windows-server/security/group-managed-service-accounts/group-managed-service-accounts-overview">Microsoft Learn: グループ管理サービス アカウントの概要</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/windows-server/administration/windows-commands/klist">Microsoft Learn: klist コマンド</a></li>
+  <li><a href="https://web.mit.edu/kerberos/">MIT Kerberos</a></li>
+</ul>
