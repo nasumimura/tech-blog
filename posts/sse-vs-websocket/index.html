@@ -1,0 +1,487 @@
+<!--
+title: SSE と WebSocket の違いと使い分け
+date: 2026-12-06
+tags: [http, network, sse, websocket]
+series: ネットワーク
+order: 3
+cover: satellite-antenna, left-right-arrow
+summary: サーバーから好きなときに送る仕組みである SSE と WebSocket を、シーケンス図と比較表で整理したメモ。SSE は片方向に流し続ける HTTP、WebSocket は HTTP から乗り換える双方向の通信路。
+-->
+<p>SSE（Server-Sent Events）と WebSocket は、どちらも「サーバーからクライアントへ、好きなときに送る」ための仕組みです。ただし土台が違います。SSE はふつうの HTTP レスポンスのまま流し続け、WebSocket は最初の 1 往復のあと HTTP をやめて別のプロトコルに乗り換えます。</p>
+
+<p>先に結論を言うと、サーバーから送るだけなら SSE で足ります。WebSocket が必要になるのは、クライアントからも絶えず送る場合です。HTTP のバージョンによる違いは「<a href="../http-versions-quic-https/">HTTP/1.1・HTTP/2・HTTP/3 の違い</a>」にまとめています。</p>
+
+<h2>前提：HTTP は「聞かれたら答える」しかできない</h2>
+
+<p>HTTP では、クライアントがリクエストを送り、サーバーがレスポンスを返して 1 回が終わります。サーバー側でイベントが起きても、クライアントが聞きに来るまで伝えられません。この制約を回避する方法は、次の 4 段階で発展してきました。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="ポーリング、ロングポーリング、SSE、WebSocket の通信パターンの違い" font-family="sans-serif">
+    <defs>
+      <marker id="sw-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+      <marker id="sw-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3ea8ff"/></marker>
+      <marker id="sw-ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#65717b"/></marker>
+    </defs>
+    <g font-size="13" fill="#65717b">
+      <text x="30" y="43">C</text><text x="30" y="87">S</text>
+      <text x="30" y="143">C</text><text x="30" y="187">S</text>
+      <text x="30" y="243">C</text><text x="30" y="287">S</text>
+      <text x="30" y="343">C</text><text x="30" y="387">S</text>
+    </g>
+    <g font-size="14" font-weight="700" fill="#1a1a1a">
+      <text x="10" y="18">ポーリング</text>
+      <text x="10" y="118">ロングポーリング</text>
+      <text x="10" y="218">SSE</text>
+      <text x="10" y="318">WebSocket</text>
+    </g>
+    <g stroke="#1a1a1a" stroke-width="1.5">
+      <line x1="50" y1="38" x2="390" y2="38"/><line x1="50" y1="82" x2="390" y2="82"/>
+      <line x1="50" y1="138" x2="390" y2="138"/><line x1="50" y1="182" x2="390" y2="182"/>
+      <line x1="50" y1="238" x2="390" y2="238"/><line x1="50" y1="282" x2="390" y2="282"/>
+      <line x1="50" y1="338" x2="390" y2="338"/><line x1="50" y1="382" x2="390" y2="382"/>
+    </g>
+    <!-- ポーリング -->
+    <g stroke-width="1.8">
+      <line x1="70" y1="40" x2="82" y2="78" stroke="#1a1a1a" marker-end="url(#sw-a)"/>
+      <line x1="96" y1="80" x2="108" y2="42" stroke="#65717b" stroke-dasharray="3 3" marker-end="url(#sw-ag)"/>
+      <line x1="170" y1="40" x2="182" y2="78" stroke="#1a1a1a" marker-end="url(#sw-a)"/>
+      <line x1="196" y1="80" x2="208" y2="42" stroke="#65717b" stroke-dasharray="3 3" marker-end="url(#sw-ag)"/>
+      <line x1="270" y1="40" x2="282" y2="78" stroke="#1a1a1a" marker-end="url(#sw-a)"/>
+      <line x1="296" y1="80" x2="308" y2="42" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+    </g>
+    <text x="330" y="64" font-size="13" fill="#65717b">空振り多</text>
+    <!-- ロングポーリング -->
+    <g stroke-width="1.8">
+      <line x1="70" y1="140" x2="82" y2="178" stroke="#1a1a1a" marker-end="url(#sw-a)"/>
+      <line x1="196" y1="180" x2="208" y2="142" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+      <line x1="216" y1="140" x2="228" y2="178" stroke="#1a1a1a" marker-end="url(#sw-a)"/>
+      <line x1="336" y1="180" x2="348" y2="142" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+    </g>
+    <text x="104" y="165" font-size="13" fill="#65717b">待たせる</text>
+    <text x="250" y="165" font-size="13" fill="#65717b">待たせる</text>
+    <!-- SSE -->
+    <g stroke-width="1.8">
+      <line x1="70" y1="240" x2="82" y2="278" stroke="#1a1a1a" marker-end="url(#sw-a)"/>
+      <line x1="126" y1="280" x2="138" y2="242" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+      <line x1="186" y1="280" x2="198" y2="242" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+      <line x1="246" y1="280" x2="258" y2="242" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+      <line x1="306" y1="280" x2="318" y2="242" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+    </g>
+    <text x="330" y="264" font-size="13" fill="#65717b">1 本のまま</text>
+    <!-- WebSocket -->
+    <g stroke-width="1.8">
+      <line x1="70" y1="340" x2="82" y2="378" stroke="#1a1a1a" marker-end="url(#sw-a)"/>
+      <line x1="96" y1="380" x2="108" y2="342" stroke="#1a1a1a" marker-end="url(#sw-a)"/>
+      <line x1="150" y1="340" x2="162" y2="378" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+      <line x1="196" y1="380" x2="208" y2="342" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+      <line x1="236" y1="380" x2="248" y2="342" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+      <line x1="270" y1="340" x2="282" y2="378" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+      <line x1="316" y1="380" x2="328" y2="342" stroke="#3ea8ff" marker-end="url(#sw-ab)"/>
+    </g>
+    <text x="342" y="364" font-size="13" fill="#65717b">双方向</text>
+  </svg>
+  <figcaption>C＝クライアント、S＝サーバー。下向きがリクエスト、上向きがレスポンス。青がデータ、点線は空振り。上ほど無駄なリクエストが多く、下ほど接続を張りっぱなしにする。</figcaption>
+</figure>
+
+<ul>
+  <li><strong>ポーリング</strong>：一定間隔で聞きに行く。実装は最も簡単だが、空振りが多く、遅延は間隔の長さで決まる</li>
+  <li>ロングポーリング：データが来るまでサーバーが返事を保留する。遅延は小さいが、1 件ごとにリクエストを出し直す</li>
+  <li>SSE：レスポンスを閉じずに、イベントを順に書き足していく。HTTP のまま使える</li>
+  <li>WebSocket：HTTP で握手（ハンドシェイク）してから、双方向の専用プロトコルに乗り換える</li>
+</ul>
+
+<p>SSE はロングポーリングの延長線上にあり、WebSocket は別系統の技術です。両者は競合するというより、「どちら向きに、どれくらいの頻度で送るか」で役割が分かれます。</p>
+
+<h2>全体像：SSE は HTTP のまま、WebSocket は HTTP から乗り換える</h2>
+
+<p>2 つを同じ形のシーケンス図で並べると、違いは 2 つ目の応答に表れます。SSE は <code>200</code> のレスポンスが終わらずに続き、WebSocket は <code>101</code> を境に HTTP ではなくなります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 570" width="400" role="img" aria-label="SSE は 1 本の HTTP レスポンスでサーバーからイベントが流れ続け、WebSocket は 101 で切り替えた後に双方向でフレームが行き交う" font-family="sans-serif">
+    <defs>
+      <marker id="sw-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+      <marker id="sw-bb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3ea8ff"/></marker>
+    </defs>
+    <!-- SSE -->
+    <text x="200" y="20" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">SSE</text>
+    <rect x="20" y="32" width="100" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="70" y="52" text-anchor="middle" font-size="13" fill="#1a1a1a">ブラウザ</text>
+    <rect x="280" y="32" width="100" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="330" y="52" text-anchor="middle" font-size="13" fill="#1a1a1a">サーバー</text>
+    <line x1="70" y1="62" x2="70" y2="240" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <line x1="330" y1="62" x2="330" y2="240" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <line x1="72" y1="92" x2="326" y2="92" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-b)"/>
+    <text x="200" y="86" text-anchor="middle" font-size="13" fill="#1a1a1a">GET /events</text>
+    <line x1="328" y1="124" x2="74" y2="124" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-b)"/>
+    <text x="200" y="118" text-anchor="middle" font-size="13" fill="#1a1a1a">200 text/event-stream</text>
+    <line x1="328" y1="160" x2="74" y2="160" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-bb)"/>
+    <text x="200" y="154" text-anchor="middle" font-size="13" fill="#1a1a1a">data: イベント 1</text>
+    <line x1="328" y1="192" x2="74" y2="192" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-bb)"/>
+    <text x="200" y="186" text-anchor="middle" font-size="13" fill="#1a1a1a">data: イベント 2</text>
+    <line x1="328" y1="224" x2="74" y2="224" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-bb)"/>
+    <text x="200" y="218" text-anchor="middle" font-size="13" fill="#1a1a1a">data: イベント 3</text>
+    <text x="200" y="260" text-anchor="middle" font-size="13" fill="#65717b">同じレスポンスの続き。送るのはサーバーだけ</text>
+    <!-- WebSocket -->
+    <text x="200" y="300" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">WebSocket</text>
+    <rect x="20" y="312" width="100" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="70" y="332" text-anchor="middle" font-size="13" fill="#1a1a1a">ブラウザ</text>
+    <rect x="280" y="312" width="100" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="330" y="332" text-anchor="middle" font-size="13" fill="#1a1a1a">サーバー</text>
+    <line x1="70" y1="342" x2="70" y2="530" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <line x1="330" y1="342" x2="330" y2="530" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <line x1="72" y1="372" x2="326" y2="372" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-b)"/>
+    <text x="200" y="366" text-anchor="middle" font-size="13" fill="#1a1a1a">GET（Upgrade: websocket）</text>
+    <line x1="328" y1="404" x2="74" y2="404" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-b)"/>
+    <text x="200" y="398" text-anchor="middle" font-size="13" fill="#1a1a1a">101 Switching Protocols</text>
+    <line x1="20" y1="420" x2="380" y2="420" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="440" text-anchor="middle" font-size="13" fill="#65717b">ここから HTTP ではない</text>
+    <line x1="72" y1="468" x2="326" y2="468" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-bb)"/>
+    <text x="200" y="462" text-anchor="middle" font-size="13" fill="#1a1a1a">フレーム</text>
+    <line x1="328" y1="496" x2="74" y2="496" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-bb)"/>
+    <text x="200" y="490" text-anchor="middle" font-size="13" fill="#1a1a1a">フレーム</text>
+    <line x1="72" y1="524" x2="326" y2="524" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-bb)"/>
+    <text x="200" y="518" text-anchor="middle" font-size="13" fill="#1a1a1a">フレーム</text>
+    <text x="200" y="558" text-anchor="middle" font-size="13" fill="#65717b">両方向から、いつでも送れる</text>
+  </svg>
+  <figcaption>SSE は最初のリクエストへのレスポンスが閉じずに続く。WebSocket は 101 応答のあと、同じ TCP 接続の上で HTTP とは別のプロトコルになる。</figcaption>
+</figure>
+
+<h2>SSE：終わらない HTTP レスポンス</h2>
+
+<p>SSE は HTML Living Standard で定義されています。サーバーは <code>Content-Type: text/event-stream</code> でレスポンスを返し、接続を閉じずにテキストのイベントを書き足していきます。ブラウザは <code>EventSource</code> API で受け取ります。</p>
+
+<h3>流れるデータの形</h3>
+
+<pre><code class="language-http">HTTP/1.1 200 OK
+Content-Type: text/event-stream
+Cache-Control: no-cache
+
+retry: 3000
+
+id: 41
+event: token
+data: {"text":"こんにちは"}
+
+: keep-alive
+
+id: 42
+event: done
+data: {}
+</code></pre>
+
+<p>1 つのイベントは <code>フィールド: 値</code> の行の集まりで、空行で区切ります。フィールドは <code>data</code>（中身）、<code>event</code>（種類）、<code>id</code>（再開用の番号）、<code>retry</code>（再接続までのミリ秒）の 4 つだけです。コロンで始まる行はコメントで、接続を保つためのハートビートに使います。</p>
+
+<p>中身は <strong>UTF-8 のテキストだけ</strong>です。バイナリを送るときは Base64 などでテキストにする必要があります。</p>
+
+<h3>強み：再接続と再開がブラウザに組み込まれている</h3>
+
+<p>接続が切れると、<code>EventSource</code> は <code>retry</code> の時間だけ待って自動でつなぎ直します。そのとき、最後に受け取った <code>id</code> を <code>Last-Event-ID</code> ヘッダーに入れて送ります。サーバーはその番号より後のイベントを返せば、取りこぼしなく続きを届けられます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="SSE は切断されるとブラウザが自動で再接続し、Last-Event-ID で続きから受け取れる" font-family="sans-serif">
+    <defs>
+      <marker id="sw-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+      <marker id="sw-cb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3ea8ff"/></marker>
+    </defs>
+    <rect x="10" y="12" width="140" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="80" y="32" text-anchor="middle" font-size="13" fill="#1a1a1a">EventSource</text>
+    <rect x="250" y="12" width="140" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="320" y="32" text-anchor="middle" font-size="13" fill="#1a1a1a">サーバー</text>
+    <line x1="80" y1="42" x2="80" y2="290" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <line x1="320" y1="42" x2="320" y2="290" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <line x1="318" y1="76" x2="84" y2="76" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-c)"/>
+    <text x="200" y="70" text-anchor="middle" font-size="13" fill="#1a1a1a">id: 41</text>
+    <line x1="318" y1="108" x2="84" y2="108" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-c)"/>
+    <text x="200" y="102" text-anchor="middle" font-size="13" fill="#1a1a1a">id: 42</text>
+    <line x1="188" y1="126" x2="212" y2="150" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="212" y1="126" x2="188" y2="150" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="222" y="143" font-size="13" fill="#65717b">回線断</text>
+    <text x="90" y="182" font-size="13" fill="#65717b">retry の時間だけ待つ</text>
+    <line x1="82" y1="222" x2="316" y2="222" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-c)"/>
+    <text x="200" y="216" text-anchor="middle" font-size="13" fill="#1a1a1a">GET /events</text>
+    <text x="200" y="240" text-anchor="middle" font-size="13" fill="#1a1a1a">Last-Event-ID: 42</text>
+    <line x1="318" y1="276" x2="84" y2="276" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-cb)"/>
+    <text x="200" y="270" text-anchor="middle" font-size="13" fill="#1a1a1a">id: 43 から再開</text>
+  </svg>
+  <figcaption>再接続も、最後に受け取った ID の送信も、ブラウザが自動で行う。サーバーは ID より後のイベントを返せばよい。</figcaption>
+</figure>
+
+<h3>弱み：片方向で、ヘッダーを自由に付けられない</h3>
+
+<ul>
+  <li>送れるのはサーバーからクライアントの方向だけ。クライアントから送るには、別に POST などを使う</li>
+  <li><code>EventSource</code> は GET しか使えず、<code>Authorization</code> ヘッダーも付けられない。認証は Cookie で行うか、<code>fetch()</code> でレスポンスのストリームを自分で読む（LLM の SDK の多くはこの方法）</li>
+  <li>HTTP/1.1 では、ブラウザが同じ相手に張れる接続が 6 本程度に制限される。SSE のタブを複数開くと詰まる。HTTP/2 以降は 1 本の接続に多重化されるので問題になりにくい</li>
+</ul>
+
+<h3>コード例</h3>
+
+<p>サーバー側は、ヘッダーを返したあと、決まった書式の文字列を書き足していくだけです。Node.js の標準モジュールだけで書くと次のようになります。</p>
+
+<pre data-file="sse-server.mjs"><code class="language-js">import http from 'node:http';
+
+http.createServer((req, res) =&gt; {
+  if (req.url !== '/events') { res.writeHead(404); return res.end(); }
+
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache',
+    'X-Accel-Buffering': 'no', // nginx にバッファリングさせない
+  });
+
+  // 再接続のときはブラウザが Last-Event-ID を送ってくる
+  let id = Number(req.headers['last-event-id'] ?? 0);
+  res.write('retry: 3000\n\n');
+
+  const timer = setInterval(() =&gt; {
+    id += 1;
+    res.write(`id: ${id}\nevent: tick\ndata: ${JSON.stringify({ n: id })}\n\n`);
+  }, 1000);
+
+  req.on('close', () =&gt; clearInterval(timer));
+}).listen(8080);</code></pre>
+
+<p>ブラウザ側は <code>EventSource</code> を作り、<code>event</code> の名前ごとにハンドラーを付けます。</p>
+
+<pre><code class="language-js">const es = new EventSource('/events');
+es.addEventListener('tick', (e) =&gt; {
+  console.log(e.lastEventId, JSON.parse(e.data));
+});
+es.onerror = () =&gt; console.log('切断。ブラウザが自動で再接続する');</code></pre>
+
+<p>POST やヘッダーが必要なときは、<code>fetch()</code> でレスポンスを少しずつ読み、空行で区切って自分で解析します。再接続は自動では行われません。</p>
+
+<pre><code class="language-js">const res = await fetch('/api/chat', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+  body: JSON.stringify({ question }),
+});
+const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+let buf = '';
+for (;;) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  buf += value;
+  const events = buf.split('\n\n');
+  buf = events.pop(); // 最後の 1 つは途中までかもしれないので残す
+  for (const ev of events) {
+    const data = ev.split('\n').filter((l) =&gt; l.startsWith('data:')).map((l) =&gt; l.slice(5).trim()).join('\n');
+    if (data) console.log(JSON.parse(data));
+  }
+}</code></pre>
+
+<h2>WebSocket：HTTP で握手して、別の通信路に乗り換える</h2>
+
+<p>WebSocket は RFC 6455 で定義された独立したプロトコルです。HTTP を使うのは最初のハンドシェイクだけで、<code>101 Switching Protocols</code> が返った時点から、同じ TCP 接続の上を<strong>フレーム</strong>という単位のデータが双方向に流れます。URL のスキームは <code>ws://</code>、TLS で暗号化するときは <code>wss://</code> です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 340" width="400" role="img" aria-label="WebSocket は Upgrade ヘッダー付きの GET と 101 応答で切り替わり、その後はテキスト、バイナリ、ping と pong、close のフレームが流れる" font-family="sans-serif">
+    <defs>
+      <marker id="sw-d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+      <marker id="sw-db" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3ea8ff"/></marker>
+    </defs>
+    <rect x="10" y="12" width="140" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="80" y="32" text-anchor="middle" font-size="13" fill="#1a1a1a">WebSocket API</text>
+    <rect x="250" y="12" width="140" height="30" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="320" y="32" text-anchor="middle" font-size="13" fill="#1a1a1a">サーバー</text>
+    <line x1="80" y1="42" x2="80" y2="330" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <line x1="320" y1="42" x2="320" y2="330" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 4"/>
+    <line x1="82" y1="80" x2="316" y2="80" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-d)"/>
+    <text x="200" y="74" text-anchor="middle" font-size="13" fill="#1a1a1a">GET /chat（Upgrade）</text>
+    <text x="200" y="98" text-anchor="middle" font-size="13" fill="#65717b">Sec-WebSocket-Key</text>
+    <line x1="318" y1="130" x2="84" y2="130" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-d)"/>
+    <text x="200" y="124" text-anchor="middle" font-size="13" fill="#1a1a1a">101 Switching Protocols</text>
+    <text x="200" y="148" text-anchor="middle" font-size="13" fill="#65717b">Sec-WebSocket-Accept</text>
+    <rect x="10" y="160" width="380" height="4" fill="#ecf5ff"/>
+    <line x1="82" y1="196" x2="316" y2="196" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-db)"/>
+    <text x="200" y="190" text-anchor="middle" font-size="13" fill="#1a1a1a">テキスト（JSON など）</text>
+    <line x1="318" y1="228" x2="84" y2="228" stroke="#3ea8ff" stroke-width="2" marker-end="url(#sw-db)"/>
+    <text x="200" y="222" text-anchor="middle" font-size="13" fill="#1a1a1a">バイナリ（音声など）</text>
+    <line x1="318" y1="260" x2="84" y2="260" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-d)"/>
+    <text x="200" y="254" text-anchor="middle" font-size="13" fill="#1a1a1a">ping</text>
+    <line x1="82" y1="292" x2="316" y2="292" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-d)"/>
+    <text x="200" y="286" text-anchor="middle" font-size="13" fill="#1a1a1a">pong（生存確認）</text>
+    <line x1="82" y1="324" x2="316" y2="324" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-d)"/>
+    <text x="200" y="318" text-anchor="middle" font-size="13" fill="#1a1a1a">close（コード＋理由）</text>
+  </svg>
+  <figcaption>ハンドシェイク以降は HTTP のヘッダーもステータスコードもない。どれが質問でどれが回答かといったメッセージの意味は、アプリ側で決める。</figcaption>
+</figure>
+
+<ul>
+  <li>双方向・全二重：どちらからでも、いつでも送れる。フレームのヘッダーは数バイトと小さい</li>
+  <li>テキストもバイナリも送れる：音声などのバイナリを変換せずに流せる</li>
+  <li>その代わり自分で作るものが多い：再接続、取りこぼしの再送、メッセージの種類と順序、認証、アプリ側のハートビートは自分で設計する。ブラウザが面倒を見るのは接続そのものだけ</li>
+  <li>ブラウザの <code>WebSocket</code> API も任意のヘッダーを付けられない。認証は Cookie、URL のクエリに載せる短命のトークン、接続直後の最初のメッセージなどで渡す</li>
+</ul>
+
+<pre><code class="language-js">const ws = new WebSocket('wss://example.com/chat');
+ws.onopen = () =&gt; ws.send(JSON.stringify({ type: 'hello' }));
+ws.onmessage = (e) =&gt; console.log(JSON.parse(e.data));
+ws.onclose = (e) =&gt; console.log('閉じた', e.code); // 再接続は自分で書く</code></pre>
+
+<h2>比較：違いは「向き」と「どこまで HTTP か」</h2>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>項目</th><th>SSE</th><th>WebSocket</th></tr></thead>
+  <tbody>
+    <tr><td>方向</td><td>サーバー → クライアントのみ</td><td>双方向（全二重）</td></tr>
+    <tr><td>土台</td><td>ふつうの HTTP レスポンス</td><td>HTTP で握手後、独自プロトコル（ws / wss）</td></tr>
+    <tr><td>データ</td><td>UTF-8 テキストのみ</td><td>テキストとバイナリ</td></tr>
+    <tr><td>ブラウザ API</td><td>EventSource（GET のみ）、または fetch のストリーム</td><td>WebSocket</td></tr>
+    <tr><td>再接続</td><td>自動。Last-Event-ID で再開</td><td>自分で実装する</td></tr>
+    <tr><td>HTTP/2・HTTP/3</td><td>そのまま多重化される</td><td>拡張仕様（RFC 8441 / RFC 9220）が必要で、対応にばらつきがある</td></tr>
+    <tr><td>中継機器との相性</td><td>ふつうの HTTP として通るが、バッファリングに注意</td><td>Upgrade に対応している必要がある</td></tr>
+    <tr><td>実装の手間</td><td>小さい（行を書き出すだけ）</td><td>大きい（メッセージ設計・状態管理）</td></tr>
+    <tr><td>代表的な用途</td><td>LLM の応答、通知、進捗、ログの追尾</td><td>チャット、共同編集、音声対話、ゲーム</td></tr>
+  </tbody>
+</table></div>
+
+<div class="note">「リアルタイムなら WebSocket」は半分だけ正しい言い方です。サーバーから送る速さ自体は、SSE も WebSocket も大差ありません。差が出るのはクライアントから頻繁に送るときで、そのたびに HTTP リクエストを 1 本ずつ出すか、張りっぱなしの通信路で送るかの違いになります。</div>
+
+<h2>運用：つながりっぱなしの接続をどう通すか</h2>
+
+<p>どちらも「長く開いたままの接続」なので、途中の機器のタイムアウトとバッファリングが一番の落とし穴です。考え方の基本は、<strong>切れない設計ではなく、切れても戻れる設計</strong>にすることです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="ブラウザからプロキシ、ロードバランサー、アプリサーバーまでの各段で、再接続、バッファリング、アイドルタイムアウト、接続の偏りが問題になる" font-family="sans-serif">
+    <defs>
+      <marker id="sw-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="10" y="10" width="140" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="80" y="40" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ブラウザ</text>
+    <rect x="10" y="90" width="140" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="80" y="113" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">CDN・</text>
+    <text x="80" y="131" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">リバースプロキシ</text>
+    <rect x="10" y="170" width="140" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="80" y="200" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ロードバランサー</text>
+    <rect x="10" y="250" width="140" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="80" y="277" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">アプリサーバー</text>
+    <line x1="80" y1="60" x2="80" y2="86" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-e)"/>
+    <line x1="80" y1="140" x2="80" y2="166" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-e)"/>
+    <line x1="80" y1="220" x2="80" y2="246" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-e)"/>
+    <text x="170" y="31" font-size="14" font-weight="700" fill="#1a1a1a">再接続</text>
+    <text x="170" y="50" font-size="13" fill="#65717b">デプロイや回線断で必ず切れる</text>
+    <text x="170" y="111" font-size="14" font-weight="700" fill="#3ea8ff">バッファリング</text>
+    <text x="170" y="130" font-size="13" fill="#65717b">溜めてからまとめて送られる</text>
+    <text x="170" y="191" font-size="14" font-weight="700" fill="#1a1a1a">アイドルタイムアウト</text>
+    <text x="170" y="210" font-size="13" fill="#65717b">無通信が続くと切られる</text>
+    <text x="170" y="268" font-size="14" font-weight="700" fill="#1a1a1a">接続の偏り</text>
+    <text x="170" y="287" font-size="13" fill="#65717b">接続は 1 台に張りつく</text>
+  </svg>
+  <figcaption>経路の各段で起きる問題。どれも「つながりっぱなし」だから起きる。</figcaption>
+</figure>
+
+<h3>タイムアウト：ハートビートを流す</h3>
+
+<p>ロードバランサーやプロキシは、無通信が一定時間続く接続を切ります。たとえば AWS の Application Load Balancer のアイドルタイムアウトは既定で 60 秒です。SSE ならコメント行（<code>: ping</code>）、WebSocket なら ping / pong を 15〜30 秒ごとに送り、無通信の時間を作らないようにします。</p>
+
+<h3>バッファリング：まとめて届く問題</h3>
+
+<p>リバースプロキシや gzip 圧縮がレスポンスを溜め込むと、SSE のイベントが「最後にまとめて届く」状態になります。nginx なら <code>X-Accel-Buffering: no</code> をレスポンスヘッダーに付けるか <code>proxy_buffering off</code> にし、ストリームのパスは圧縮しないようにします。</p>
+
+<h3>スケールアウト：イベントは pub/sub で配る</h3>
+
+<p>接続は特定の 1 台のサーバーに張りつきます。別のサーバーで起きたイベントを全員に配るには、Redis などの pub/sub を経由させて、各サーバーが自分の接続へ流すようにします。WebSocket は接続中の状態を持ちやすく、スティッキーセッションが必要になることもあります。</p>
+
+<h3>デプロイ：切れる前提で取りこぼしを防ぐ</h3>
+
+<p>サーバーを入れ替えると接続は必ず切れます。SSE なら <code>Last-Event-ID</code> で続きから返し、WebSocket ならアプリ側で「どこまで受け取ったか」を送り合う再開処理を作ります。</p>
+
+<h2>使い分け：迷ったら SSE、双方向が本質なら WebSocket</h2>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="サーバーから送るだけなら SSE、クライアントの送信がユーザー操作のときだけなら SSE と POST、常時・高頻度の双方向なら WebSocket" font-family="sans-serif">
+    <defs>
+      <marker id="sw-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="10" y="10" width="210" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="115" y="34" text-anchor="middle" font-size="14" fill="#1a1a1a">クライアントからも</text>
+    <text x="115" y="53" text-anchor="middle" font-size="14" fill="#1a1a1a">送る？</text>
+    <line x1="220" y1="38" x2="256" y2="38" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-f)"/>
+    <text x="238" y="30" text-anchor="middle" font-size="13" fill="#65717b">いいえ</text>
+    <rect x="260" y="10" width="130" height="56" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="325" y="34" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">SSE</text>
+    <text x="325" y="53" text-anchor="middle" font-size="13" fill="#65717b">通知・進捗</text>
+
+    <line x1="115" y1="66" x2="115" y2="106" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-f)"/>
+    <text x="125" y="91" font-size="13" fill="#65717b">はい</text>
+
+    <rect x="10" y="110" width="210" height="72" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="115" y="134" text-anchor="middle" font-size="14" fill="#1a1a1a">送るのはユーザーが</text>
+    <text x="115" y="153" text-anchor="middle" font-size="14" fill="#1a1a1a">操作したときだけ？</text>
+    <text x="115" y="172" text-anchor="middle" font-size="13" fill="#65717b">（質問の送信、ボタン）</text>
+    <line x1="220" y1="146" x2="256" y2="146" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-f)"/>
+    <text x="238" y="138" text-anchor="middle" font-size="13" fill="#65717b">はい</text>
+    <rect x="260" y="118" width="130" height="56" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="325" y="142" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">SSE＋POST</text>
+    <text x="325" y="161" text-anchor="middle" font-size="13" fill="#65717b">LLM のチャット</text>
+
+    <line x1="115" y1="182" x2="115" y2="226" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#sw-f)"/>
+    <text x="125" y="200" font-size="13" fill="#65717b">いいえ</text>
+    <text x="125" y="217" font-size="13" fill="#65717b">（常時・高頻度）</text>
+
+    <rect x="10" y="230" width="210" height="60" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="115" y="255" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">WebSocket</text>
+    <text x="115" y="276" text-anchor="middle" font-size="13" fill="#65717b">音声・共同編集・ゲーム</text>
+  </svg>
+  <figcaption>判断の軸は、通信の向きと、クライアントから送る頻度の 2 つ。</figcaption>
+</figure>
+
+<h3>SSE＋POST が LLM のチャットで定番になった理由</h3>
+
+<p>LLM とのチャットは「質問を 1 回送り、回答を長く流してもらう」形です。質問を POST で送り、そのレスポンスを SSE の書式で流せば、1 往復の HTTP で完結します。ロードバランサー、認証、ログ、WAF といった既存の HTTP の仕組みもそのまま使えます。</p>
+
+<h3>WebSocket が必要になる兆候</h3>
+
+<p>音声を流しながら同時に応答を受けたい、複数人の編集をすぐに互いへ反映したい、サーバーからクライアントに問い合わせて返事を待ちたい、といった要件です。生成の途中で止めるくらいなら、停止用の POST を別に送る方法でも実現できるので、それだけで WebSocket にする必要はありません。</p>
+
+<h2>周辺技術：SSE と WebSocket の親戚</h2>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>技術</th><th>SSE・WebSocket との関係</th></tr></thead>
+  <tbody>
+    <tr><td>fetch＋ReadableStream</td><td>SSE の書式を fetch で受けて自分で解析する方法。POST や Authorization ヘッダーが使えるので、LLM の SDK はこちらを使うことが多い</td></tr>
+    <tr><td>MCP の Streamable HTTP</td><td>MCP（Model Context Protocol）の通信方式。1 つのエンドポイントに POST し、応答を単発の JSON か SSE のストリームで返す。以前の「HTTP+SSE」方式（受信用と送信用の 2 エンドポイント）を置き換えた</td></tr>
+    <tr><td>LLM の API</td><td>OpenAI や Anthropic の API は SSE で応答を流す。Amazon Bedrock のストリーミング API は、AWS 独自のバイナリ形式（event stream encoding）で SSE とは別物。どちらも SDK が吸収するので、アプリ側では意識しないことが多い</td></tr>
+    <tr><td>gRPC のストリーミング</td><td>HTTP/2 の上で双方向のストリーミングができる。主にサーバー間の通信向けで、ブラウザから直接は使いにくい</td></tr>
+    <tr><td>WebTransport</td><td>HTTP/3（QUIC）の上の双方向通信。WebSocket の後継候補だが、2026 年 12 月時点ではまだ普及の途中</td></tr>
+  </tbody>
+</table></div>
+
+<h2>手を動かして確かめる</h2>
+
+<p>上のサーバーのコード例（<code>node sse-server.mjs</code>）や、手元の WebSocket のサンプルを動かしながら、次の点を観察すると違いが目で分かります。</p>
+
+<ol>
+  <li>生の SSE を見る：<code>curl -N http://localhost:8080/events</code>。<code>id:</code>・<code>event:</code>・<code>data:</code> と空行の区切りが、そのまま流れてくる（<code>-N</code> は curl のバッファリングを止めるオプション）</li>
+  <li>開発者ツールで見比べる：Chrome のネットワークのタブで、SSE は 1 件のリクエストの「EventStream」にイベントが増えていく。WebSocket は 101 のあと「Messages」に送受信のフレームが並ぶ</li>
+  <li>自動再接続を見る：サーバーを止めて起動し直す。SSE は <code>retry</code> の間隔でブラウザが勝手につなぎ直し、2 回目のリクエストに <code>Last-Event-ID</code> が付いている。WebSocket は自分で再接続を書かない限り戻らない</li>
+  <li>接続数の制限を見る：HTTP/1.1 のサーバーで、SSE を使うタブを 7 つ開く。7 つ目が待たされる</li>
+  <li>バッファリングを再現する：nginx を前に置き、バッファリングが有効なままだとイベントがまとめて届くこと、<code>X-Accel-Buffering: no</code> で直ることを確かめる</li>
+</ol>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>SSE は終わらない HTTP レスポンス。サーバーから送るだけで、中身は UTF-8 のテキスト</li>
+  <li>SSE は再接続と <code>Last-Event-ID</code> による再開がブラウザに組み込まれている。弱みは片方向であることと、<code>EventSource</code> でヘッダーを付けられないこと</li>
+  <li>WebSocket は HTTP でハンドシェイクしたあと、101 を境に双方向のフレームの通信路へ乗り換える。テキストもバイナリも送れるが、再接続やメッセージ設計は自分で作る</li>
+  <li>どちらも長時間の接続なので、ハートビート、バッファリングの無効化、切れる前提の再接続、pub/sub での配信が必要になる</li>
+  <li>迷ったら SSE（クライアントからの送信は POST）。常時・高頻度の双方向が本質のときだけ WebSocket にする</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点の仕様と主要ブラウザの挙動にもとづきます。同時接続の本数やタイムアウトの既定値は、ブラウザや製品、設定によって変わります。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://html.spec.whatwg.org/multipage/server-sent-events.html">HTML Living Standard: Server-sent events</a></li>
+  <li><a href="https://developer.mozilla.org/ja/docs/Web/API/Server-sent_events/Using_server-sent_events">MDN: サーバー送信イベントの使用</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc6455.html">RFC 6455: The WebSocket Protocol</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc8441.html">RFC 8441: Bootstrapping WebSockets with HTTP/2</a></li>
+  <li><a href="https://www.rfc-editor.org/rfc/rfc9220.html">RFC 9220: Bootstrapping WebSockets with HTTP/3</a></li>
+  <li><a href="https://developer.mozilla.org/ja/docs/Web/API/WebSocket">MDN: WebSocket</a></li>
+  <li><a href="https://modelcontextprotocol.io/specification/2025-06-18/basic/transports">Model Context Protocol: Transports</a></li>
+  <li><a href="https://docs.aws.amazon.com/elasticloadbalancing/latest/application/edit-load-balancer-attributes.html">AWS: Application Load Balancer の属性（アイドルタイムアウト）</a></li>
+  <li><a href="https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_buffering">nginx: proxy_buffering</a></li>
+</ul>
