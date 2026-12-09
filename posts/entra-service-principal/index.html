@@ -1,0 +1,318 @@
+<!--
+title: Entra ID のサービスプリンシパル：アプリが持つ ID と権限
+date: 2026-12-09
+tags: [entra-id, oauth, authorization]
+series: 認証と認可
+order: 8
+cover: robot, key, gear
+summary: Microsoft Entra ID のサービスプリンシパルを、アプリの登録との関係、3 つの種類、資格情報（シークレット・証明書・フェデレーション）、トークンの取り方、権限の与え方、マネージド ID の順に整理する。
+-->
+<p>サービスプリンシパルは、Microsoft Entra ID の中で<strong>アプリやスクリプトが持つ ID</strong>です。人がユーザーアカウントでサインインするように、バッチ処理や CI/CD のパイプラインは、サービスプリンシパルとしてトークンをもらい、API や Azure のリソースを操作します。</p>
+
+<p>まぎらわしいのは「アプリの登録」との関係です。アプリの登録はアプリの設計図で、サービスプリンシパルは各テナントで実際に権限を持つ実体です。この記事では、この関係を出発点に、種類、資格情報、トークンの取り方、権限の与え方を順に見ていきます。Entra ID の全体像は「<a href="../microsoft-entra-id/">Microsoft Entra ID</a>」、トークンの仕組みは「<a href="../oauth2/">OAuth 2.0</a>」の記事にまとめています。</p>
+
+<h2>サービスプリンシパルは「アプリのアカウント」</h2>
+
+<p>Entra ID でトークンを受け取れる主体（セキュリティプリンシパル）は、大きく 2 つに分かれます。人を表すユーザーと、アプリを表すサービスプリンシパルです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>ユーザー</th><th>サービスプリンシパル</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>表すもの</td><td>人</td><td>アプリ、スクリプト、Azure のリソース</td></tr>
+      <tr><td>本人確認</td><td>パスワード、MFA、パスキーなど</td><td>シークレット、証明書、フェデレーション資格情報</td></tr>
+      <tr><td>対話</td><td>ブラウザーでサインイン画面を通る</td><td>画面を通らず、プログラムがトークンを直接もらう</td></tr>
+      <tr><td>権限の付け先</td><td>ユーザーやグループにロールを割り当てる</td><td>サービスプリンシパルにロールやアクセス許可を割り当てる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>人のアカウントをスクリプトに使い回すと、退職や MFA の導入で止まり、だれの操作かも区別できなくなります。アプリにはアプリ専用の ID を持たせ、必要な権限だけを与える、というのがサービスプリンシパルを使う理由です。</p>
+
+<h2>アプリの登録とサービスプリンシパルの関係</h2>
+
+<p>アプリを Entra ID に登録すると、2 つのオブジェクトができます。<strong>アプリケーションオブジェクトは設計図で、サービスプリンシパルはテナントごとの実体</strong>です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="ホームテナントにアプリケーションオブジェクトがあり、それをもとに、ホームテナントとアプリを使うほかのテナントにそれぞれサービスプリンシパルが作られる" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="96" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="13" fill="#65717b">ホームテナント（アプリを作った組織）</text>
+    <text x="200" y="62" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">アプリケーションオブジェクト</text>
+    <text x="200" y="84" text-anchor="middle" font-size="13" fill="#65717b">設計図：クライアント ID、資格情報、</text>
+    <text x="200" y="100" text-anchor="middle" font-size="13" fill="#65717b">リダイレクト URI、必要なアクセス許可</text>
+    <path d="M200 106 V132" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 126 L200 136 L207 126" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="126" font-size="13" fill="#65717b">テナントごとに作る</text>
+    <rect x="10" y="142" width="380" height="96" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="166" font-size="13" fill="#65717b">ホームテナント</text>
+    <text x="200" y="194" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">サービスプリンシパル</text>
+    <text x="200" y="216" text-anchor="middle" font-size="13" fill="#65717b">実体：このテナントでの権限、</text>
+    <text x="200" y="232" text-anchor="middle" font-size="13" fill="#65717b">割り当てられたユーザー、サインインの記録</text>
+    <rect x="10" y="256" width="380" height="96" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="280" font-size="13" fill="#65717b">別のテナント（マルチテナントのアプリを使う組織）</text>
+    <text x="200" y="308" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">サービスプリンシパル</text>
+    <text x="200" y="330" text-anchor="middle" font-size="13" fill="#65717b">同意したときに作られる。</text>
+    <text x="200" y="346" text-anchor="middle" font-size="13" fill="#65717b">権限はこのテナントの管理者が決める</text>
+  </svg>
+  <figcaption>アプリケーションオブジェクトは 1 つ。サービスプリンシパルは、アプリを使うテナントごとに 1 つずつできる。</figcaption>
+</figure>
+
+<p>シングルテナントのアプリ（自分の組織の中だけで使うアプリ）なら、アプリケーションオブジェクトとサービスプリンシパルが 1 つずつ、同じテナントにあるだけです。マルチテナントのアプリでは、ほかの組織の管理者が同意したときに、その組織のテナントにもサービスプリンシパルが作られます。SaaS を Entra ID につないだときに自分のテナントにできるのも、この「ほかの組織のアプリのサービスプリンシパル」です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>アプリケーションオブジェクト</th><th>サービスプリンシパル</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>数</td><td>アプリ 1 つにつき 1 つ</td><td>アプリを使うテナントごとに 1 つ</td></tr>
+      <tr><td>置き場所</td><td>ホームテナントだけ</td><td>アプリを使う各テナント</td></tr>
+      <tr><td>持つもの</td><td>クライアント ID、資格情報、リダイレクト URI、公開するスコープやロール</td><td>そのテナントで与えられた権限、割り当て、サインインの記録</td></tr>
+      <tr><td>ポータルでの場所</td><td>アプリの登録</td><td>エンタープライズアプリケーション</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>3 つの ID を見分ける</h3>
+
+<p>ポータルには GUID がいくつも並ぶので、どれを使えばよいか迷いがちです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>名前</th><th>何の ID か</th><th>使う場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>アプリケーション（クライアント）ID（<code>appId</code>）</td><td>アプリそのもの。どのテナントのサービスプリンシパルでも同じ値</td><td>トークンを取るときの <code>client_id</code></td></tr>
+      <tr><td>アプリの登録のオブジェクト ID</td><td>アプリケーションオブジェクト</td><td>Microsoft Graph でアプリの登録を編集するとき</td></tr>
+      <tr><td>サービスプリンシパルのオブジェクト ID</td><td>そのテナントのサービスプリンシパル</td><td>Azure RBAC のロールの割り当てなど、権限を付けるとき</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note warn">ロールの割り当てで、アプリの登録のオブジェクト ID を指定してしまう間違いはよく起きます。権限の付け先はサービスプリンシパルなので、エンタープライズアプリケーション側に出ているオブジェクト ID を使います。</div>
+
+<h2>サービスプリンシパルの 3 つの種類</h2>
+
+<p>サービスプリンシパルには、作られ方の違う 3 つの種類があります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>作られ方</th><th>資格情報の管理</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>アプリケーション</td><td>アプリの登録から作られる。いちばん一般的</td><td>自分で用意して、期限が来たら入れ替える</td></tr>
+      <tr><td>マネージド ID</td><td>Azure のリソースで有効にすると作られる。アプリの登録は見えない</td><td>Azure が自動で管理する</td></tr>
+      <tr><td>レガシ</td><td>アプリの登録の仕組みができる前に作られた古いアプリ</td><td>サービスプリンシパル自体に資格情報を持つ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>新しく作るのはアプリケーションかマネージド ID のどちらかです。マネージド ID は後の節で詳しく扱います。</p>
+
+<h2>資格情報：アプリが本人だと示す方法</h2>
+
+<p>アプリケーション型のサービスプリンシパルは、アプリの登録に置いた資格情報で本人であることを示します。資格情報は 3 種類あります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>資格情報</th><th>しくみ</th><th>注意点</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>クライアントシークレット</td><td>Entra ID が発行する文字列。パスワードと同じように送る</td><td>漏れるとそのまま使われる。有効期限があり、入れ替えが必要</td></tr>
+      <tr><td>証明書</td><td>公開鍵を登録し、秘密鍵で署名した JWT（クライアントアサーション）を送る</td><td>秘密鍵そのものは送らない。キーコンテナーなどで秘密鍵を守る</td></tr>
+      <tr><td>フェデレーション資格情報</td><td>外部の IdP（GitHub Actions、Kubernetes、ほかのクラウドなど）が発行したトークンを信頼する</td><td>保管する秘密がない。信頼する発行者と subject を正しく絞る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Microsoft は、運用環境ではクライアントシークレットより証明書を使うこと、さらにできるならフェデレーション資格情報やマネージド ID で秘密そのものをなくすことを勧めています。シークレットはソースコードや設定ファイルに紛れ込みやすく、期限切れで突然止まる原因にもなります。</p>
+
+<h3>フェデレーション資格情報（ワークロード ID フェデレーション）</h3>
+
+<p>フェデレーション資格情報は、「この発行者がこの subject に出したトークンなら、このアプリとして認める」という信頼の設定です。たとえば GitHub Actions なら、発行者を <code>https://token.actions.githubusercontent.com</code>、subject を <code>repo:example-org/example-repo:ref:refs/heads/main</code> のように登録します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="GitHub Actions のジョブが GitHub から OIDC トークンをもらい、それを Entra ID に渡して、Entra ID のアクセストークンと交換し、Azure を操作する" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="42" text-anchor="middle" font-size="14" fill="#1a1a1a">1. ジョブが GitHub から OIDC トークンをもらう</text>
+    <path d="M200 62 V84" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 78 L200 88 L207 78" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="92" width="380" height="68" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="120" text-anchor="middle" font-size="14" fill="#1a1a1a">2. そのトークンを Entra ID に渡す</text>
+    <text x="200" y="142" text-anchor="middle" font-size="13" fill="#65717b">発行者と subject が登録と一致するかを確かめる</text>
+    <path d="M200 160 V182" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 176 L200 186 L207 176" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="190" width="380" height="42" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="216" text-anchor="middle" font-size="14" fill="#1a1a1a">3. Entra ID のアクセストークンを受け取る</text>
+    <path d="M200 232 V254" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 248 L200 258 L207 248" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="262" width="380" height="32" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="283" text-anchor="middle" font-size="14" fill="#1a1a1a">4. そのトークンで Azure を操作する</text>
+  </svg>
+  <figcaption>どこにもシークレットを保存せず、外部の IdP のトークンを Entra ID のトークンと交換する。</figcaption>
+</figure>
+
+<p>GitHub のトークンは数分で切れ、決まったリポジトリとブランチのジョブにしか出ません。そのため、シークレットを GitHub に保存しておくより漏えいの影響を小さくできます。</p>
+
+<h2>トークンをもらう：クライアントクレデンシャルフロー</h2>
+
+<p>サービスプリンシパルがトークンを取るときは、OAuth 2.0 のクライアントクレデンシャルフローを使います。人が関わらないので、リダイレクトもサインイン画面もありません。トークンエンドポイントに、クライアント ID と資格情報を直接送るだけです。</p>
+
+<pre><code class="language-bash">curl -X POST "https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token" \
+  -d "grant_type=client_credentials" \
+  -d "client_id={アプリケーション ID}" \
+  -d "client_secret={シークレット}" \
+  -d "scope=https://graph.microsoft.com/.default"</code></pre>
+
+<p><code>scope</code> には「呼びたい API の ID」の後ろに <code>/.default</code> を付けて指定します。これは「この API について、事前に与えられたアプリケーションの権限をすべて」という意味で、クライアントクレデンシャルフローでは個々のスコープを並べず、この形を使います。Azure Resource Manager を呼ぶなら <code>https://management.azure.com/.default</code> です。</p>
+
+<p>返ってきたアクセストークンをデコードすると、次のような値が入っています（抜粋）。</p>
+
+<pre><code class="language-json">{
+  "aud": "https://graph.microsoft.com",
+  "iss": "https://sts.windows.net/{tenant}/",
+  "oid": "{サービスプリンシパルのオブジェクト ID}",
+  "roles": ["User.Read.All"],
+  "idtyp": "app"
+}</code></pre>
+
+<p>人のトークンにある <code>scp</code>（委任されたスコープ）の代わりに、<code>roles</code> に与えられたアプリケーションの権限が入るのが特徴です。<code>oid</code> は、そのテナントのサービスプリンシパルのオブジェクト ID です。実際のアプリでは、このやり取りを MSAL や Azure Identity ライブラリに任せます。</p>
+
+<h2>権限の与え方は 3 系統ある</h2>
+
+<p>サービスプリンシパルを作っただけでは、何の権限もありません。何を操作したいかによって、権限を与える場所が違います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>操作したいもの</th><th>権限のしくみ</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Microsoft Graph や自作の API</td><td>API のアクセス許可（アプリケーションの許可）と管理者の同意</td><td>全ユーザーのプロフィールを読む</td></tr>
+      <tr><td>Azure のリソース</td><td>Azure RBAC のロールの割り当て</td><td>あるリソースグループの共同作成者</td></tr>
+      <tr><td>Entra ID そのものの管理</td><td>Entra ID のロール</td><td>アプリケーション管理者</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>API のアクセス許可：委任とアプリケーション</h3>
+
+<p>API のアクセス許可には 2 種類あります。サービスプリンシパルが自分の権限で動くときに使うのは、アプリケーションの許可です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>委任されたアクセス許可</th><th>アプリケーションの許可</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>だれとして動くか</td><td>サインインした人の代わりに</td><td>アプリ自身として</td></tr>
+      <tr><td>できる範囲</td><td>アプリの許可と、その人の権限の重なった部分</td><td>許可された範囲すべて（テナント全体のこともある）</td></tr>
+      <tr><td>同意</td><td>内容によってはユーザー本人が同意できる</td><td>必ず管理者の同意が必要</td></tr>
+      <tr><td>トークンの中</td><td><code>scp</code></td><td><code>roles</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>アプリケーションの許可は、人の権限で絞られないぶん強力です。たとえば <code>Mail.Read</code> のアプリケーションの許可は、テナントの全員のメールを読めることを意味します。与える前に、本当にアプリ単独で動く必要があるか、もっと狭い許可がないかを確かめます。</p>
+
+<h3>Azure のリソース：Azure RBAC</h3>
+
+<p>Azure のリソースを操作するときは、サブスクリプションやリソースグループなどのスコープを指定して、サービスプリンシパルにロールを割り当てます。Azure CLI では、アプリの登録・サービスプリンシパルの作成・ロールの割り当てを 1 つのコマンドでできます。</p>
+
+<pre><code class="language-bash">az ad sp create-for-rbac \
+  --name example-batch \
+  --role Reader \
+  --scopes /subscriptions/{サブスクリプション ID}/resourceGroups/example-rg</code></pre>
+
+<p>出力にはアプリケーション ID、テナント ID、シークレット（<code>password</code>）が含まれます。シークレットはこのときしか表示されないので、すぐにキーコンテナーなどの安全な場所に保存します。<code>--role</code> を省くと、ロールは割り当てられません（以前の Azure CLI では既定で共同作成者が付いていましたが、2022 年に変わりました）。</p>
+
+<h2>マネージド ID：資格情報を持たないサービスプリンシパル</h2>
+
+<p>マネージド ID は、Azure のリソース（仮想マシン、App Service、Functions、コンテナーなど）に結び付いたサービスプリンシパルです。<strong>資格情報は Azure が自動で作り、入れ替え、外には出しません</strong>。アプリのコードは、リソースの中から専用のエンドポイントにトークンを頼むだけです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>システム割り当て</th><th>ユーザー割り当て</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>作り方</td><td>リソースの設定で有効にする</td><td>独立した Azure リソースとして作り、リソースに付ける</td></tr>
+      <tr><td>寿命</td><td>リソースを消すと一緒に消える</td><td>付けたリソースとは別に残る</td></tr>
+      <tr><td>共有</td><td>そのリソース専用</td><td>複数のリソースで同じ ID を使える</td></tr>
+      <tr><td>向いている場面</td><td>1 つのリソースだけが使う場合</td><td>同じ権限のリソースが多い、作り直すことが多い場合</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Azure Identity ライブラリの <code>DefaultAzureCredential</code> を使うと、Azure 上ではマネージド ID、手元の開発環境では Azure CLI のサインイン、というように、同じコードのまま資格情報を切り替えられます。</p>
+
+<pre><code class="language-python">from azure.identity import DefaultAzureCredential
+from azure.storage.blob import BlobServiceClient
+
+credential = DefaultAzureCredential()
+client = BlobServiceClient(
+    account_url="https://examplestorage.blob.core.windows.net",
+    credential=credential,
+)</code></pre>
+
+<p>マネージド ID も中身はサービスプリンシパルなので、権限の与え方は同じです。ポータルのエンタープライズアプリケーションで、アプリケーションの種類を「マネージド ID」に絞ると一覧できます。</p>
+
+<h2>どの方法を選ぶか</h2>
+
+<p>アプリが動く場所によって、使う ID と資格情報の組み合わせがほぼ決まります。上の行ほど、管理する秘密が少なくて安全です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>アプリが動く場所</th><th>勧められる方法</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Azure のリソースの中</td><td>マネージド ID</td></tr>
+      <tr><td>GitHub Actions、Kubernetes、ほかのクラウドなど、OIDC トークンを出せる環境</td><td>アプリの登録（またはユーザー割り当てマネージド ID）＋ フェデレーション資格情報</td></tr>
+      <tr><td>オンプレミスのサーバーなど、上のどちらも使えない環境</td><td>アプリの登録 ＋ 証明書</td></tr>
+      <tr><td>検証や一時的な用途</td><td>アプリの登録 ＋ クライアントシークレット（短い期限で）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>運用で気をつけること</h2>
+
+<ul>
+  <li><strong>最小権限</strong>：スコープはサブスクリプション全体ではなくリソースグループやリソースに絞る。アプリケーションの許可は必要なものだけにする</li>
+  <li><strong>期限の管理</strong>：シークレットと証明書には期限がある。切れる前に新しいものを追加し、切り替えてから古いものを消す</li>
+  <li><strong>用途ごとに分ける</strong>：1 つのサービスプリンシパルを複数のシステムで使い回さない。権限が膨らみ、どのシステムの操作かも分からなくなる</li>
+  <li><strong>サインインの記録を見る</strong>：サインインログには、ユーザーとは別にサービスプリンシパルとマネージド ID のサインインが記録される。使われていないものは棚卸しして消す</li>
+  <li><strong>所有者を決める</strong>：アプリの登録には所有者を設定できる。所有者は資格情報を追加できるので、所有者が多すぎないかも確かめる</li>
+</ul>
+
+<p>サービスプリンシパルにも条件付きアクセス（場所によるブロックなど）をかけられますが、これにはワークロード ID 向けの追加のライセンスが必要です。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>サービスプリンシパルは、Entra ID でアプリが持つ ID。人のアカウントの代わりに、アプリ専用の ID と権限を持たせる</li>
+  <li>アプリケーションオブジェクト（アプリの登録）は設計図で 1 つ、サービスプリンシパル（エンタープライズアプリケーション）はテナントごとの実体</li>
+  <li>種類はアプリケーション、マネージド ID、レガシの 3 つ</li>
+  <li>資格情報はシークレット、証明書、フェデレーション資格情報。秘密を持たない方法ほど安全</li>
+  <li>トークンはクライアントクレデンシャルフローで取り、<code>scope</code> は <code>{API}/.default</code>。権限は <code>roles</code> に入る</li>
+  <li>権限は、API のアクセス許可、Azure RBAC、Entra ID のロールの 3 系統で与える</li>
+  <li>Azure の中ならマネージド ID、外ならフェデレーション資格情報を第一に考える</li>
+</ul>
+
+<p>画面の名前、CLI の動き、ライセンスの区分は 2026 年 12 月時点のもので、変わることがあります。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity-platform/app-objects-and-service-principals">Microsoft Learn: Microsoft Entra ID のアプリケーション オブジェクトとサービス プリンシパル オブジェクト</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity-platform/v2-oauth2-client-creds-grant-flow">Microsoft Learn: Microsoft ID プラットフォームと OAuth 2.0 クライアント資格情報フロー</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity-platform/permissions-consent-overview">Microsoft Learn: アクセス許可と同意の概要</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/workload-id/workload-identity-federation">Microsoft Learn: ワークロード ID フェデレーション</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/identity/managed-identities-azure-resources/overview">Microsoft Learn: Azure リソースのマネージド ID とは</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/cli/azure/azure-cli-sp-tutorial-1">Microsoft Learn: Azure CLI でサービス プリンシパルを作成する</a></li>
+</ul>
