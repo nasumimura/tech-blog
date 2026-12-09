@@ -1,0 +1,225 @@
+<!--
+title: Java の継承・インターフェース・ポリモーフィズム
+date: 2026-12-09
+tags: [java, object-oriented]
+series: Java の基礎
+order: 4
+cover: deciduous-tree, link
+summary: Java の継承（extends）とインターフェース（implements）、同じ呼び出しで動きが変わるポリモーフィズムを整理する。抽象クラスとインターフェースの使い分け、継承より委譲、sealed とパターンマッチングの switch まで。
+-->
+<p>Java には、クラスどうしの関係を作る仕組みが 2 つあります。既存のクラスを引き継いで作る継承と、「この操作ができる」という約束だけを決めるインターフェースです。どちらも、使う側が相手の具体的なクラスを知らなくても同じ呼び方で扱える、ポリモーフィズムのために使います。</p>
+
+<p>この記事ではそれぞれの書き方と、どちらを選ぶかの考え方をまとめます。クラスそのものの書き方は「<a href="../java-classes-objects/">クラスとオブジェクト</a>」にまとめています。</p>
+
+<h2>継承：既存のクラスを引き継ぐ</h2>
+
+<p><code>extends</code> で親クラス（スーパークラス）を指定すると、子クラス（サブクラス）は親のフィールドとメソッドを引き継ぎます。子クラスでは、メソッドを足したり、親のメソッドを上書き（オーバーライド）したりできます。</p>
+
+<pre><code class="language-java">public class Animal {
+    protected final String name;
+
+    public Animal(String name) {
+        this.name = name;
+    }
+
+    public String speak() {
+        return "...";
+    }
+}
+
+public class Cat extends Animal {
+    public Cat(String name) {
+        super(name);              // 親のコンストラクタを呼ぶ
+    }
+
+    @Override                     // 上書きであることを明示する
+    public String speak() {
+        return name + "：にゃー";
+    }
+}</code></pre>
+
+<ul>
+  <li>Java の継承は 1 つの親だけ（単一継承）。親を指定しなければ <code>Object</code> を継承する</li>
+  <li>子クラスのコンストラクタは、最初に親のコンストラクタを呼ぶ。書かなければ引数なしの <code>super()</code> が自動で入る</li>
+  <li><code>@Override</code> を付けると、上書きのつもりで名前や引数を間違えたときにコンパイルエラーで教えてくれる。必ず付ける</li>
+  <li><code>final</code> を付けたクラスは継承できず、<code>final</code> を付けたメソッドは上書きできない（<code>String</code> は <code>final</code> クラス）</li>
+</ul>
+
+<h2>ポリモーフィズム：同じ呼び出しで動きが変わる</h2>
+
+<p>子クラスのオブジェクトは、親クラスの型の変数に入れられます。その変数でメソッドを呼ぶと、<strong>変数の型ではなく、実際のオブジェクトのクラスのメソッドが動きます</strong>。これがポリモーフィズム（多態性）です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="Animal 型のリストに Cat と Dog のオブジェクトが入っている。同じ speak の呼び出しで、Cat はにゃー、Dog はわんを返す" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="64" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">for (Animal a : animals)</text>
+    <text x="200" y="60" text-anchor="middle" font-size="14" fill="#1a1a1a">a.speak()</text>
+    <path d="M140 74 L100 116" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M100 107 L98 120 L110 115" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M260 74 L300 116" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M290 115 L302 120 L300 107" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="104" text-anchor="middle" font-size="13" fill="#65717b">中身のクラスで決まる</text>
+    <rect x="10" y="126" width="180" height="96" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="100" y="154" text-anchor="middle" font-size="13" fill="#65717b">中身が Cat なら</text>
+    <text x="100" y="180" text-anchor="middle" font-size="14" fill="#1a1a1a">Cat の speak()</text>
+    <text x="100" y="204" text-anchor="middle" font-size="14" fill="#1a1a1a">→「にゃー」</text>
+    <rect x="210" y="126" width="180" height="96" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="154" text-anchor="middle" font-size="13" fill="#65717b">中身が Dog なら</text>
+    <text x="300" y="180" text-anchor="middle" font-size="14" fill="#1a1a1a">Dog の speak()</text>
+    <text x="300" y="204" text-anchor="middle" font-size="14" fill="#1a1a1a">→「わん」</text>
+    <rect x="10" y="242" width="380" height="48" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="200" y="271" text-anchor="middle" font-size="13" fill="#65717b">呼ぶ側のコードは、Cat も Dog も知らなくてよい</text>
+  </svg>
+  <figcaption>呼ぶ側は Animal として扱うだけ。どの speak が動くかは実行時に中身で決まる。</figcaption>
+</figure>
+
+<pre><code class="language-java">List&lt;Animal&gt; animals = List.of(new Cat("コジロウ"), new Dog("ポチ"));
+for (Animal a : animals) {
+    System.out.println(a.speak());
+}
+// コジロウ：にゃー
+// ポチ：わん</code></pre>
+
+<p>新しい動物（<code>Bird</code> など）を足しても、呼ぶ側のループは書き換えずに済みます。変更に強いコードを書くための、オブジェクト指向の中心の考え方です。</p>
+
+<h2>抽象クラス：途中まで作った設計図</h2>
+
+<p><code>abstract</code> を付けたクラスは、それ自体からはオブジェクトを作れません。中身のない抽象メソッドを持てるので、「共通の処理は親で書き、違う部分だけ子クラスに書かせる」形にできます。</p>
+
+<pre><code class="language-java">public abstract class Report {
+    // 流れは親が決める
+    public final String render() {
+        return header() + "\n" + body();
+    }
+
+    private String header() {
+        return "== Report ==";
+    }
+
+    // 子クラスに必ず書かせる
+    protected abstract String body();
+}
+
+public class SalesReport extends Report {
+    @Override
+    protected String body() {
+        return "sales: 100";
+    }
+}</code></pre>
+
+<h2>インターフェース：できることの約束</h2>
+
+<p>インターフェースは、「このメソッドを持っている」という約束だけを決める型です。クラスは <code>implements</code> でインターフェースを実装し、約束したメソッドを書きます。</p>
+
+<pre><code class="language-java">public interface Notifier {
+    void send(String message);                  // 抽象メソッド（public abstract が省略されている）
+
+    default void sendAll(List&lt;String&gt; messages) { // 既定の実装（Java 8 から）
+        messages.forEach(this::send);
+    }
+}
+
+public class EmailNotifier implements Notifier {
+    @Override
+    public void send(String message) { /* メールを送る */ }
+}
+
+public class ChatNotifier implements Notifier {
+    @Override
+    public void send(String message) { /* チャットに投稿する */ }
+}</code></pre>
+
+<ul>
+  <li>1 つのクラスが複数のインターフェースを実装できる（<code>implements A, B</code>）</li>
+  <li>インターフェースにはフィールド（状態）を持たせられない。定数（<code>static final</code>）は持てる</li>
+  <li><code>default</code> メソッドで既定の実装、<code>static</code> メソッドで便利メソッド、<code>private</code> メソッド（Java 9 から）で内部の共通処理を書ける</li>
+</ul>
+
+<p>使う側は <code>Notifier</code> 型だけを知っていればよく、メールかチャットかは差し替えられます。テストでは、偽物の <code>Notifier</code> を渡して送信の代わりに記録させることもできます。</p>
+
+<h2>抽象クラスとインターフェースの使い分け</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>抽象クラス</th><th>インターフェース</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>キーワード</td><td><code>extends</code></td><td><code>implements</code></td></tr>
+      <tr><td>いくつ持てるか</td><td>1 つだけ</td><td>いくつでも</td></tr>
+      <tr><td>状態（フィールド）</td><td>持てる</td><td>持てない（定数のみ）</td></tr>
+      <tr><td>コンストラクタ</td><td>持てる</td><td>持てない</td></tr>
+      <tr><td>表すもの</td><td>「〜の一種」という強い関係と、共通の実装</td><td>「〜ができる」という役割</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>まずインターフェースで考えるのが基本です。型として外に見せるのはインターフェースにし、実装の共通部分をまとめたいときにだけ、抽象クラスを補助として使います。Java の標準ライブラリでも、<code>List</code> がインターフェース、<code>AbstractList</code> が実装を助ける抽象クラス、<code>ArrayList</code> が具体的なクラス、という形になっています。</p>
+
+<h2>継承より委譲</h2>
+
+<p>継承は強い結び付きを作ります。子クラスは親の内部の作りに依存するので、親を変えると子が壊れることがあります。「コードを使い回したいだけ」なら、継承ではなく、そのクラスのオブジェクトをフィールドに持って呼び出す<strong>委譲（コンポジション）</strong>を選びます。</p>
+
+<pre><code class="language-java">// 継承：ArrayList のすべてのメソッドが外から使えてしまう
+class TaskList extends ArrayList&lt;Task&gt; { }
+
+// 委譲：見せたい操作だけを公開できる
+class TaskList {
+    private final List&lt;Task&gt; tasks = new ArrayList&lt;&gt;();
+
+    public void add(Task task) { tasks.add(task); }
+    public int size() { return tasks.size(); }
+}</code></pre>
+
+<p>継承を使うのは、「子は親の一種である」が本当に成り立ち、親のどこでも子を代わりに使えるときに限ります。</p>
+
+<h2>sealed とパターンマッチング</h2>
+
+<p>Java 17 で正式に入った <code>sealed</code> を使うと、継承・実装できるクラスを列挙して限定できます。record と組み合わせると、「図形は円か長方形のどちらか」のように、取りうる形が決まったデータを表せます。</p>
+
+<pre><code class="language-java">public sealed interface Shape permits Circle, Rectangle { }
+public record Circle(double radius) implements Shape { }
+public record Rectangle(double width, double height) implements Shape { }</code></pre>
+
+<p>Java 21 からは、<code>switch</code> で型ごとに分岐し、同時に record の中身を取り出せます。<code>sealed</code> で種類が限られているので、全部の場合を書けば <code>default</code> が要らず、種類を増やしたときには書き漏れをコンパイラが教えてくれます。</p>
+
+<pre><code class="language-java">static double area(Shape shape) {
+    return switch (shape) {
+        case Circle c -&gt; Math.PI * c.radius() * c.radius();
+        case Rectangle(double w, double h) -&gt; w * h;   // record の中身を取り出す
+    };
+}</code></pre>
+
+<p>処理をクラスの中に書くポリモーフィズムに対し、こちらはデータと処理を分けて、処理の側で場合分けする書き方です。種類が固定で、処理の方が増えていくときに向いています。</p>
+
+<h3>instanceof のパターンマッチング</h3>
+
+<p>型を確かめてからキャストする処理も、Java 16 から 1 行で書けます。</p>
+
+<pre><code class="language-diff">- if (obj instanceof String) {
+-     String s = (String) obj;
+-     System.out.println(s.length());
+- }
++ if (obj instanceof String s) {
++     System.out.println(s.length());
++ }</code></pre>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>継承（<code>extends</code>）は親を 1 つだけ。上書きするメソッドには <code>@Override</code> を付ける</li>
+  <li>ポリモーフィズム：親の型で呼んでも、実際のオブジェクトのメソッドが動く</li>
+  <li>抽象クラスは共通の実装と状態を持てる途中までの設計図。インターフェースは役割の約束で、いくつでも実装できる</li>
+  <li>外に見せる型はまずインターフェース。コードの使い回しだけなら継承より委譲</li>
+  <li><code>sealed</code> と record で種類の決まったデータを表し、<code>switch</code> のパターンマッチングで漏れなく分岐できる</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://dev.java/learn/inheritance/">dev.java: Inheritance</a></li>
+  <li><a href="https://dev.java/learn/interfaces/">dev.java: Interfaces</a></li>
+  <li><a href="https://openjdk.org/jeps/409">JEP 409: Sealed Classes</a></li>
+  <li><a href="https://openjdk.org/jeps/441">JEP 441: Pattern Matching for switch</a></li>
+  <li><a href="https://openjdk.org/jeps/440">JEP 440: Record Patterns</a></li>
+</ul>

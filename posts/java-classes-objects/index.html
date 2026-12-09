@@ -1,0 +1,253 @@
+<!--
+title: Java のクラスとオブジェクト：コンストラクタ・アクセス修飾子・record
+date: 2026-12-09
+tags: [java, object-oriented]
+series: Java の基礎
+order: 3
+cover: building-construction, package
+summary: Java のクラスとオブジェクトの基本を整理する。フィールド・メソッド・コンストラクタ、カプセル化とアクセス修飾子、static、パッケージ、equals と hashCode、値をまとめる record と enum まで。
+-->
+<p>Java のプログラムは、クラスを定義し、そこからオブジェクトを作って動かします。<strong>クラスは設計図、オブジェクトはその設計図から作った実体</strong>です。1 つのクラスから、中身の違うオブジェクトをいくつでも作れます。</p>
+
+<p>この記事では、クラスの書き方と、外から触らせる範囲を決めるアクセス修飾子、クラス全体で共有する <code>static</code>、値をまとめるための <code>record</code> までを扱います。継承とインターフェースは次の「<a href="../java-inheritance-interfaces/">継承・インターフェース・ポリモーフィズム</a>」で扱います。</p>
+
+<h2>クラスは設計図、オブジェクトは実体</h2>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="Account クラスという設計図から、new で 2 つのオブジェクトを作る。1 つは owner が Alice で balance が 1000、もう 1 つは owner が Bob で balance が 500" font-family="sans-serif">
+    <rect x="70" y="10" width="260" height="96" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="36" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">class Account（設計図）</text>
+    <text x="200" y="60" text-anchor="middle" font-size="13" fill="#65717b">フィールド：owner、balance</text>
+    <text x="200" y="82" text-anchor="middle" font-size="13" fill="#65717b">メソッド：deposit()、withdraw()</text>
+    <path d="M140 106 L100 150" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M100 141 L98 154 L110 149" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M260 106 L300 150" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M290 149 L302 154 L300 141" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="138" text-anchor="middle" font-size="13" fill="#65717b">new で作る</text>
+    <rect x="10" y="160" width="180" height="120" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="186" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">オブジェクト a</text>
+    <text x="100" y="216" text-anchor="middle" font-size="13" fill="#1a1a1a">owner = "Alice"</text>
+    <text x="100" y="242" text-anchor="middle" font-size="13" fill="#1a1a1a">balance = 1000</text>
+    <rect x="210" y="160" width="180" height="120" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="186" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">オブジェクト b</text>
+    <text x="300" y="216" text-anchor="middle" font-size="13" fill="#1a1a1a">owner = "Bob"</text>
+    <text x="300" y="242" text-anchor="middle" font-size="13" fill="#1a1a1a">balance = 500</text>
+  </svg>
+  <figcaption>同じクラスから作ったオブジェクトは、同じメソッドを持ち、フィールドの値はそれぞれ別に持つ。</figcaption>
+</figure>
+
+<p>オブジェクトはインスタンスとも呼びます。オブジェクトごとに持つフィールドをインスタンスフィールド、オブジェクトに対して呼ぶメソッドをインスタンスメソッドと呼びます。</p>
+
+<h2>フィールド・メソッド・コンストラクタ</h2>
+
+<p>クラスは、データを持つフィールド、処理を書くメソッド、オブジェクトを作るときに呼ばれるコンストラクタでできています。</p>
+
+<pre data-file="Account.java"><code class="language-java">public class Account {
+    // フィールド：オブジェクトごとに持つデータ
+    private final String owner;
+    private long balance;
+
+    // コンストラクタ：クラスと同じ名前で、戻り値の型を書かない
+    public Account(String owner, long balance) {
+        this.owner = owner;     // this は「このオブジェクト自身」
+        this.balance = balance;
+    }
+
+    // 引数の違う別のコンストラクタ（オーバーロード）
+    public Account(String owner) {
+        this(owner, 0);         // 別のコンストラクタを呼ぶ
+    }
+
+    // メソッド
+    public void deposit(long amount) {
+        if (amount &lt;= 0) {
+            throw new IllegalArgumentException("amount must be positive");
+        }
+        balance += amount;
+    }
+
+    public long getBalance() {
+        return balance;
+    }
+}</code></pre>
+
+<pre><code class="language-java">Account a = new Account("Alice", 1000);
+a.deposit(200);
+System.out.println(a.getBalance()); // 1200</code></pre>
+
+<ul>
+  <li>コンストラクタを 1 つも書かなければ、引数のないコンストラクタをコンパイラが自動で用意する。1 つでも書くと、自動では用意されない</li>
+  <li>同じ名前で引数の型や数が違うメソッド・コンストラクタを複数定義することを、オーバーロードと呼ぶ</li>
+  <li>引数とフィールドの名前が同じときは、<code>this.owner</code> のように <code>this</code> でフィールドを指す</li>
+</ul>
+
+<h2>カプセル化とアクセス修飾子</h2>
+
+<p>上の例では、フィールドを <code>private</code> にして、外からは <code>deposit</code> を通してしか残高を変えられないようにしています。こうすると「残高はマイナスの入金で減らない」といったルールをクラスの中で守れます。<strong>データを隠し、決めた入口からだけ操作させる</strong>ことをカプセル化と呼びます。</p>
+
+<p>どこから見えるかは、アクセス修飾子で決めます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>修飾子</th><th>見える範囲</th><th>よく使う場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>public</code></td><td>どこからでも</td><td>外に公開するクラス、メソッド</td></tr>
+      <tr><td><code>protected</code></td><td>同じパッケージと、サブクラス</td><td>継承する側に使わせたいメソッド</td></tr>
+      <tr><td>（何も書かない）</td><td>同じパッケージの中だけ</td><td>パッケージの中だけで使う部品</td></tr>
+      <tr><td><code>private</code></td><td>同じクラスの中だけ</td><td>フィールド、内部の補助メソッド</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>迷ったら狭く始めます。フィールドは <code>private</code> にし、必要なものだけをメソッドで公開します。値を読むだけのメソッドは <code>getBalance()</code> のように <code>get</code> を付けて名付けるのが慣習です（ゲッター）。値を書き換えるセッターは、必要なときだけ作ります。</p>
+
+<h2>static：クラス全体で共有するもの</h2>
+
+<p><code>static</code> を付けたフィールドやメソッドは、オブジェクトではなくクラスに属します。オブジェクトをいくつ作っても 1 つだけで、<code>クラス名.名前</code> で使います。</p>
+
+<pre><code class="language-java">public class Account {
+    public static final long MAX_BALANCE = 1_000_000; // 定数
+    private static int createdCount = 0;               // 全オブジェクトで共有
+
+    public Account(String owner, long balance) {
+        // ...
+        createdCount++;
+    }
+
+    public static int getCreatedCount() {               // static メソッド
+        return createdCount;
+    }
+}
+
+int n = Account.getCreatedCount();</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>インスタンスのもの</th><th><code>static</code> のもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>属する先</td><td>オブジェクト 1 つずつ</td><td>クラス（1 つだけ）</td></tr>
+      <tr><td>呼び方</td><td><code>a.deposit(100)</code></td><td><code>Account.getCreatedCount()</code></td></tr>
+      <tr><td><code>this</code></td><td>使える</td><td>使えない（どのオブジェクトか決まらない）</td></tr>
+      <tr><td>よく使う場面</td><td>オブジェクトの状態を扱う処理</td><td>定数、状態を持たない便利メソッド（<code>Math.max</code> など）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p><code>main</code> メソッドが <code>static</code> なのは、プログラムの開始時にはまだオブジェクトがないからです。書き換えられる <code>static</code> フィールドはどこからでも変えられる共有の状態になり、テストや並行処理で問題を起こしやすいので、定数以外ではなるべく避けます。</p>
+
+<h2>パッケージと import</h2>
+
+<p>パッケージは、クラスを入れるフォルダのようなもので、名前の衝突を防ぎます。パッケージ名は、持っているドメインを逆にした形（<code>com.example.bank</code>）にする慣習があり、ソースファイルの置き場所もそれに合わせます。</p>
+
+<pre data-file="src/main/java/com/example/bank/Account.java"><code class="language-java">package com.example.bank;
+
+import java.util.List;          // 1 つのクラスを取り込む
+import java.time.*;             // パッケージの全クラスを取り込む
+
+public class Account { /* ... */ }</code></pre>
+
+<p><code>String</code> や <code>Math</code> などがある <code>java.lang</code> パッケージだけは、import しなくても使えます。<code>import</code> は名前を短く書くためのもので、ほかのクラスのコードを読み込む命令ではありません。</p>
+
+<h2>equals・hashCode・toString</h2>
+
+<p>すべてのクラスは、暗黙のうちに <code>Object</code> クラスを継承していて、次のメソッドを持っています。そのままでは役に立たないことが多いので、必要に応じて上書き（オーバーライド）します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>メソッド</th><th>元の動き</th><th>上書きする理由</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>equals</code></td><td><code>==</code> と同じ（同じオブジェクトか）</td><td>中身が同じなら等しいとみなしたい</td></tr>
+      <tr><td><code>hashCode</code></td><td>オブジェクトごとに違う値</td><td><code>equals</code> と一緒に必ず上書きする</td></tr>
+      <tr><td><code>toString</code></td><td><code>Account@1b6d3586</code> のような文字列</td><td>ログやデバッグで中身を読みたい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p><strong><code>equals</code> を上書きしたら、<code>hashCode</code> も必ず上書きします</strong>。「<code>equals</code> で等しい 2 つのオブジェクトは、同じ <code>hashCode</code> を返す」という約束があり、これを破ると <code>HashMap</code> や <code>HashSet</code> で見つからなくなります。</p>
+
+<pre><code class="language-java">@Override
+public boolean equals(Object o) {
+    if (this == o) return true;
+    if (!(o instanceof Point p)) return false;
+    return x == p.x &amp;&amp; y == p.y;
+}
+
+@Override
+public int hashCode() {
+    return Objects.hash(x, y);
+}</code></pre>
+
+<p>自分で書くと間違えやすいので、値を表すだけのクラスなら、次の <code>record</code> を使うのが簡単です。</p>
+
+<h2>record：値をまとめるクラス</h2>
+
+<p>Java 16 で正式に入った <code>record</code> は、いくつかの値をまとめて運ぶためのクラスを 1 行で定義する仕組みです。</p>
+
+<pre><code class="language-java">public record Point(int x, int y) { }</code></pre>
+
+<p>この 1 行で、コンパイラが次のものを自動で作ります。</p>
+
+<ul>
+  <li><code>private final</code> なフィールド <code>x</code>、<code>y</code></li>
+  <li>全フィールドを受け取るコンストラクタ</li>
+  <li>値を読むメソッド <code>x()</code>、<code>y()</code>（<code>get</code> は付かない）</li>
+  <li>全フィールドを比べる <code>equals</code> と <code>hashCode</code>、中身を表示する <code>toString</code></li>
+</ul>
+
+<pre><code class="language-java">var p1 = new Point(1, 2);
+var p2 = new Point(1, 2);
+System.out.println(p1.equals(p2)); // true
+System.out.println(p1);            // Point[x=1, y=2]</code></pre>
+
+<p>record のフィールドは変えられません（不変）。値の検査が必要なら、引数の並びを省いた「コンパクトコンストラクタ」に書きます。</p>
+
+<pre><code class="language-java">public record Range(int start, int end) {
+    public Range {
+        if (start &gt; end) {
+            throw new IllegalArgumentException("start must be &lt;= end");
+        }
+    }
+}</code></pre>
+
+<p>record は継承できず、ほかのクラスを継承することもできません（インターフェースの実装はできます）。状態が変わっていくもの（口座の残高など）は通常のクラス、変わらない値の組（座標、期間、API の応答など）は record、と使い分けます。</p>
+
+<h2>enum：決まった値の集まり</h2>
+
+<p>曜日や状態のように、取りうる値が決まっているものは <code>enum</code> で定義します。文字列や数値で表すより、間違った値が入る余地がなくなります。</p>
+
+<pre><code class="language-java">public enum Status {
+    ACTIVE, SUSPENDED, CLOSED
+}
+
+Status s = Status.ACTIVE;
+if (s == Status.CLOSED) { /* ... */ }   // enum は == で比べてよい
+for (Status each : Status.values()) { /* 全部の値を順に */ }</code></pre>
+
+<p>enum もクラスの一種なので、フィールドやメソッドを持たせられます。enum の値は 1 つずつしか存在しないので、<code>==</code> で比べて問題ありません。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>クラスは設計図、オブジェクトは <code>new</code> で作る実体。フィールドはオブジェクトごとに持つ</li>
+  <li>コンストラクタはオブジェクトを作るときに呼ばれる。オーバーロードで複数用意できる</li>
+  <li>フィールドは <code>private</code> にして、メソッドを入口にする（カプセル化）。公開範囲は狭く始める</li>
+  <li><code>static</code> はクラスに 1 つ。定数と状態を持たない便利メソッドに使う</li>
+  <li>パッケージはドメインを逆にした名前にし、フォルダの構成を合わせる</li>
+  <li><code>equals</code> を上書きしたら <code>hashCode</code> も上書きする</li>
+  <li>変わらない値の組は <code>record</code>、決まった選択肢は <code>enum</code></li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://dev.java/learn/classes-objects/">dev.java: Classes and Objects</a></li>
+  <li><a href="https://dev.java/learn/records/">dev.java: Using Record to Model Immutable Data</a></li>
+  <li><a href="https://openjdk.org/jeps/395">JEP 395: Records</a></li>
+  <li><a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html">Java SE 25 API: java.lang.Object</a></li>
+</ul>

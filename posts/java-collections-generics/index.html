@@ -1,0 +1,245 @@
+<!--
+title: Java のコレクションとジェネリクス：List・Set・Map の選び方
+date: 2026-12-09
+tags: [java, type-system]
+series: Java の基礎
+order: 6
+cover: books, package
+summary: Java のコレクションフレームワークの全体像と、List・Set・Map の実装の選び方、変更できないコレクション、要素の順序を扱う SequencedCollection を整理する。後半は型パラメータ、境界、ワイルドカード、型消去といったジェネリクスの基本。
+-->
+<p>コレクションは、複数のオブジェクトをまとめて扱うための標準ライブラリです。<strong>順番に並べるなら List、重複をなくすなら Set、キーで引くなら Map</strong>、というのが選び方の出発点です。</p>
+
+<p>コレクションは、中に入れる型を <code>List&lt;String&gt;</code> のように指定して使います。この仕組みがジェネリクスで、記事の後半で扱います。プリミティブ型をそのまま入れられない理由は「<a href="../java-types-variables/">型と変数</a>」のラッパークラスの節にあります。</p>
+
+<h2>コレクションフレームワークの全体像</h2>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="Collection インターフェースの下に List、Set、Queue があり、それぞれ ArrayList、HashSet、ArrayDeque などの実装がある。Map は Collection とは別の系統で、HashMap などの実装がある" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Collection&lt;E&gt;</text>
+    <path d="M70 54 V80 M200 54 V80 M330 54 V80" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="82" width="120" height="96" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="70" y="106" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">List</text>
+    <text x="70" y="128" text-anchor="middle" font-size="13" fill="#65717b">順番あり</text>
+    <text x="70" y="146" text-anchor="middle" font-size="13" fill="#65717b">重複あり</text>
+    <text x="70" y="168" text-anchor="middle" font-size="13" fill="#1a1a1a">ArrayList</text>
+    <rect x="140" y="82" width="120" height="96" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="106" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Set</text>
+    <text x="200" y="128" text-anchor="middle" font-size="13" fill="#65717b">重複なし</text>
+    <text x="200" y="146" text-anchor="middle" font-size="13" fill="#65717b">　</text>
+    <text x="200" y="168" text-anchor="middle" font-size="13" fill="#1a1a1a">HashSet</text>
+    <rect x="270" y="82" width="120" height="96" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="330" y="106" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Queue</text>
+    <text x="330" y="128" text-anchor="middle" font-size="13" fill="#65717b">先頭から</text>
+    <text x="330" y="146" text-anchor="middle" font-size="13" fill="#65717b">取り出す</text>
+    <text x="330" y="168" text-anchor="middle" font-size="13" fill="#1a1a1a">ArrayDeque</text>
+    <rect x="10" y="210" width="380" height="110" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="24" y="234" font-size="13" fill="#65717b">別の系統</text>
+    <text x="200" y="262" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Map&lt;K, V&gt;</text>
+    <text x="200" y="284" text-anchor="middle" font-size="13" fill="#65717b">キーと値の組。キーは重複なし</text>
+    <text x="200" y="306" text-anchor="middle" font-size="13" fill="#1a1a1a">HashMap</text>
+  </svg>
+  <figcaption>型はインターフェース（List・Set・Map）で受け、実装クラスは作るときにだけ書く。</figcaption>
+</figure>
+
+<p>変数や引数の型は、実装クラスではなくインターフェースで書くのが基本です。あとで実装を差し替えても、使う側のコードを変えずに済みます。</p>
+
+<pre><code class="language-java">List&lt;String&gt; names = new ArrayList&lt;&gt;();   // 右辺の &lt;&gt; は型を推論させる（ダイヤモンド演算子）
+Map&lt;String, Integer&gt; counts = new HashMap&lt;&gt;();</code></pre>
+
+<h2>List：順番に並べる</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>実装</th><th>しくみ</th><th>使う場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>ArrayList</code></td><td>中身は配列。足りなくなると大きな配列に作り直す</td><td>ほとんどの場合はこれ。番号での読み出しが速い</td></tr>
+      <tr><td><code>LinkedList</code></td><td>要素どうしを前後の参照でつなぐ</td><td>実際に速くなる場面は少ない。両端の出し入れなら <code>ArrayDeque</code> の方が向く</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<pre><code class="language-java">List&lt;String&gt; list = new ArrayList&lt;&gt;();
+list.add("b");
+list.add("a");
+list.get(0);          // "b"
+list.contains("a");   // true（中身の比較に equals を使う）
+list.sort(Comparator.naturalOrder()); // [a, b]</code></pre>
+
+<h2>Set：重複をなくす</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>実装</th><th>並び順</th><th>使う場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>HashSet</code></td><td>決まらない</td><td>重複をなくしたい、入っているかを速く調べたい</td></tr>
+      <tr><td><code>LinkedHashSet</code></td><td>入れた順</td><td>重複をなくしつつ、順番も保ちたい</td></tr>
+      <tr><td><code>TreeSet</code></td><td>値の大小順</td><td>常に並べ替えた状態で持ちたい、範囲で取り出したい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Map：キーで引く</h2>
+
+<p>実装の選び方は Set と同じで、<code>HashMap</code>（順番なし）、<code>LinkedHashMap</code>（入れた順）、<code>TreeMap</code>（キーの大小順）の 3 つです。Java 8 以降は、よくある操作を短く書けるメソッドがそろっています。</p>
+
+<pre><code class="language-java">Map&lt;String, Integer&gt; counts = new HashMap&lt;&gt;();
+
+counts.put("apple", 1);
+counts.getOrDefault("banana", 0);        // ないときの既定値
+counts.merge("apple", 1, Integer::sum);  // あれば足し、なければ 1 を入れる
+
+Map&lt;String, List&lt;String&gt;&gt; groups = new HashMap&lt;&gt;();
+groups.computeIfAbsent("fruits", k -&gt; new ArrayList&lt;&gt;()).add("apple"); // なければ作ってから追加
+
+for (var entry : counts.entrySet()) {
+    System.out.println(entry.getKey() + "=" + entry.getValue());
+}</code></pre>
+
+<div class="note warn">HashSet の要素や HashMap のキーにする自作クラスは、<code>equals</code> と <code>hashCode</code> を正しく上書きしておく必要があります。また、入れたあとでキーの中身を変えると見つからなくなるので、キーには record や String のような変わらないものを使います。</div>
+
+<h2>変更できないコレクション</h2>
+
+<p>Java 9 からは、<code>List.of</code>・<code>Set.of</code>・<code>Map.of</code> で、中身を変えられないコレクションを短く作れます。</p>
+
+<pre><code class="language-java">List&lt;String&gt; fixed = List.of("a", "b", "c");
+fixed.add("d");     // UnsupportedOperationException
+
+Map&lt;String, Integer&gt; m = Map.of("a", 1, "b", 2);
+
+List&lt;String&gt; copy = List.copyOf(mutableList); // 変更できないコピーを作る</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>作り方</th><th>元が変わると</th><th>null</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>List.of</code> / <code>List.copyOf</code></td><td>独立したコピー。影響を受けない</td><td>入れられない</td></tr>
+      <tr><td><code>Collections.unmodifiableList(list)</code></td><td>元を覗く窓なので、変更が見える</td><td>元に入っていれば見える</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>メソッドの戻り値や、クラスの外に渡すコレクションは、変更できないものにしておくと、知らないところで中身を変えられる事故を防げます。</p>
+
+<h2>順序のあるコレクションの共通操作</h2>
+
+<p>Java 21 で、順序を持つコレクションに共通のインターフェース <code>SequencedCollection</code> などが入りました。<code>List</code>・<code>Deque</code>・<code>LinkedHashSet</code>・<code>LinkedHashMap</code> などで、先頭と末尾を同じ書き方で扱えます。</p>
+
+<pre><code class="language-java">List&lt;String&gt; list = List.of("a", "b", "c");
+list.getFirst();   // "a"（以前は list.get(0)）
+list.getLast();    // "c"（以前は list.get(list.size() - 1)）
+list.reversed();   // [c, b, a] を逆順に見る</code></pre>
+
+<h2>繰り返しながら削除する</h2>
+
+<p>拡張 <code>for</code> 文でコレクションを回しながら要素を削除すると、<code>ConcurrentModificationException</code> が起きます。条件に合う要素を消すときは <code>removeIf</code> を使います。</p>
+
+<pre><code class="language-java">for (String s : list) {
+    if (s.isEmpty()) list.remove(s);   // ConcurrentModificationException
+}
+
+list.removeIf(String::isEmpty);         // こう書く</code></pre>
+
+<h2>ジェネリクス：型を引数にする</h2>
+
+<p>ジェネリクスは、クラスやメソッドが扱う型を、使うときに指定できるようにする仕組みです。ジェネリクスがないと、取り出すたびにキャストが必要で、違う型を入れても実行するまで気付けません。<strong>型の間違いをコンパイル時に見つけられること</strong>が、ジェネリクスの価値です。</p>
+
+<pre><code class="language-java">List&lt;String&gt; names = new ArrayList&lt;&gt;();
+names.add("Alice");
+names.add(42);           // コンパイルエラー：String のリストに int は入らない
+String first = names.get(0); // キャスト不要</code></pre>
+
+<h3>ジェネリクスのクラスとメソッドを作る</h3>
+
+<pre><code class="language-java">// 型パラメータ T を持つクラス
+public class Box&lt;T&gt; {
+    private final T value;
+    public Box(T value) { this.value = value; }
+    public T get() { return value; }
+}
+
+// 型パラメータを持つメソッド（戻り値の型の前に &lt;T&gt; を書く）
+public static &lt;T&gt; T firstOrDefault(List&lt;T&gt; list, T defaultValue) {
+    return list.isEmpty() ? defaultValue : list.getFirst();
+}
+
+// 境界：T は Comparable を実装した型に限る
+public static &lt;T extends Comparable&lt;T&gt;&gt; T max(List&lt;T&gt; list) {
+    T best = list.getFirst();
+    for (T t : list) {
+        if (t.compareTo(best) &gt; 0) best = t;
+    }
+    return best;
+}</code></pre>
+
+<p>型パラメータの名前は、1 文字の大文字にする慣習があります。<code>T</code>（Type）、<code>E</code>（Element）、<code>K</code>・<code>V</code>（Key・Value）がよく使われます。</p>
+
+<h3>ワイルドカード：? extends と ? super</h3>
+
+<p><code>Integer</code> は <code>Number</code> の子クラスですが、<code>List&lt;Integer&gt;</code> は <code>List&lt;Number&gt;</code> の子ではありません。もし子だとすると、<code>List&lt;Number&gt;</code> として受け取ったリストに <code>Double</code> を入れられてしまうからです。いろいろな型のリストを受け取りたいときは、ワイルドカード <code>?</code> を使います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>書き方</th><th>意味</th><th>できること</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>List&lt;? extends Number&gt;</code></td><td>Number かその子の型のリスト</td><td>要素を Number として取り出せる。入れられない</td></tr>
+      <tr><td><code>List&lt;? super Integer&gt;</code></td><td>Integer かその親の型のリスト</td><td>Integer を入れられる。取り出すと Object</td></tr>
+      <tr><td><code>List&lt;?&gt;</code></td><td>何かの型のリスト</td><td>Object として取り出せる。入れられない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<pre><code class="language-java">// 読むだけなら extends（要素を出してくれる側）
+static double sum(List&lt;? extends Number&gt; numbers) {
+    double total = 0;
+    for (Number n : numbers) total += n.doubleValue();
+    return total;
+}
+sum(List.of(1, 2, 3));        // List&lt;Integer&gt; を渡せる
+sum(List.of(1.5, 2.5));       // List&lt;Double&gt; も渡せる
+
+// 書き込むだけなら super（要素を受け取ってくれる側）
+static void addNumbers(List&lt;? super Integer&gt; out) {
+    out.add(1);
+    out.add(2);
+}</code></pre>
+
+<p>「出すなら extends、入れるなら super」と覚えます。英語では Producer-Extends, Consumer-Super（PECS）と呼ばれます。</p>
+
+<h3>型消去</h3>
+
+<p>ジェネリクスの型の情報は、コンパイル時の検査にだけ使われ、実行時には消えます（型消去）。そのため、次のことはできません。</p>
+
+<ul>
+  <li><code>List&lt;int&gt;</code> のように、型パラメータにプリミティブ型を指定する（<code>List&lt;Integer&gt;</code> を使う）</li>
+  <li><code>new T()</code> や <code>new T[10]</code> のように、型パラメータからオブジェクトや配列を作る</li>
+  <li><code>obj instanceof List&lt;String&gt;</code> のように、実行時に型パラメータまで確かめる</li>
+</ul>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>順番なら List（<code>ArrayList</code>）、重複なしなら Set（<code>HashSet</code>）、キーで引くなら Map（<code>HashMap</code>）</li>
+  <li>順番を保ちたいなら <code>LinkedHash〜</code>、大小順なら <code>Tree〜</code></li>
+  <li>変数の型はインターフェースで書く。外に渡すものは <code>List.of</code> や <code>List.copyOf</code> で変更できなくする</li>
+  <li>Set の要素と Map のキーは、<code>equals</code>・<code>hashCode</code> を正しく持つ、変わらないオブジェクトにする</li>
+  <li>ジェネリクスで型の間違いをコンパイル時に見つける。引数で受けるときは「出すなら extends、入れるなら super」</li>
+  <li>型の情報は実行時に消える（型消去）ので、<code>List&lt;int&gt;</code> や <code>new T()</code> は書けない</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://dev.java/learn/api/collections-framework/">dev.java: The Collections Framework</a></li>
+  <li><a href="https://dev.java/learn/generics/">dev.java: Generics</a></li>
+  <li><a href="https://openjdk.org/jeps/269">JEP 269: Convenience Factory Methods for Collections</a></li>
+  <li><a href="https://openjdk.org/jeps/431">JEP 431: Sequenced Collections</a></li>
+</ul>

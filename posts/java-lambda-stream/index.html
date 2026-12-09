@@ -1,0 +1,246 @@
+<!--
+title: Java のラムダ式と Stream API：関数型インターフェースから Optional まで
+date: 2026-12-09
+tags: [java, functional-programming]
+series: Java の基礎
+order: 7
+cover: cloud-with-lightning, fast-forward-button
+summary: Java のラムダ式と関数型インターフェース、メソッド参照、データを流れとして処理する Stream API（生成・中間操作・終端操作、Collectors）、値がないかもしれないことを表す Optional を整理する。
+-->
+<p>Java 8 で入ったラムダ式は、<strong>処理そのものを値として渡す</strong>ための短い書き方です。並べ替えの比べ方や、絞り込みの条件をメソッドに渡せるようになり、それを土台に、コレクションを流れとして処理する Stream API が作られています。</p>
+
+<p>この記事では、ラムダ式の型である関数型インターフェース、メソッド参照、Stream API、値がないことを表す <code>Optional</code> の順に見ていきます。コレクションそのものは「<a href="../java-collections-generics/">コレクションとジェネリクス</a>」にまとめています。</p>
+
+<h2>ラムダ式</h2>
+
+<p>ラムダ式は <code>(引数) -&gt; 処理</code> の形で書く、名前のないメソッドのようなものです。</p>
+
+<pre><code class="language-java">List&lt;String&gt; names = new ArrayList&lt;&gt;(List.of("Charlie", "alice", "Bob"));
+
+// 以前の書き方：その場で匿名クラスを作る
+names.sort(new Comparator&lt;String&gt;() {
+    @Override
+    public int compare(String a, String b) {
+        return a.compareToIgnoreCase(b);
+    }
+});
+
+// ラムダ式
+names.sort((a, b) -&gt; a.compareToIgnoreCase(b));</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>書き方</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>x -&gt; x * 2</code></td><td>引数が 1 つなら括弧を省ける。式 1 つなら <code>return</code> も省ける</td></tr>
+      <tr><td><code>(a, b) -&gt; a + b</code></td><td>引数が複数なら括弧で囲む</td></tr>
+      <tr><td><code>() -&gt; "hello"</code></td><td>引数なし</td></tr>
+      <tr><td><code>x -&gt; { log(x); return x; }</code></td><td>複数の文は波括弧で囲み、<code>return</code> を書く</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ラムダ式の中からは、外のローカル変数を読めます。ただし、その変数は一度も再代入されていない（実質的に final な）ものに限られます。</p>
+
+<h2>関数型インターフェース</h2>
+
+<p>ラムダ式の型は、抽象メソッドを 1 つだけ持つインターフェース（関数型インターフェース）です。ラムダ式は、その 1 つのメソッドの中身として扱われます。よく使うものは <code>java.util.function</code> パッケージに用意されています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>インターフェース</th><th>メソッド</th><th>形</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Function&lt;T, R&gt;</code></td><td><code>apply</code></td><td>T を受けて R を返す</td><td><code>s -&gt; s.length()</code></td></tr>
+      <tr><td><code>Predicate&lt;T&gt;</code></td><td><code>test</code></td><td>T を受けて真偽を返す</td><td><code>s -&gt; s.isEmpty()</code></td></tr>
+      <tr><td><code>Consumer&lt;T&gt;</code></td><td><code>accept</code></td><td>T を受けて何も返さない</td><td><code>s -&gt; System.out.println(s)</code></td></tr>
+      <tr><td><code>Supplier&lt;T&gt;</code></td><td><code>get</code></td><td>何も受けず T を返す</td><td><code>() -&gt; new ArrayList&lt;&gt;()</code></td></tr>
+      <tr><td><code>UnaryOperator&lt;T&gt;</code></td><td><code>apply</code></td><td>T を受けて同じ型 T を返す</td><td><code>s -&gt; s.trim()</code></td></tr>
+      <tr><td><code>BiFunction&lt;T, U, R&gt;</code></td><td><code>apply</code></td><td>T と U を受けて R を返す</td><td><code>(a, b) -&gt; a + b</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<pre><code class="language-java">Predicate&lt;String&gt; isLong = s -&gt; s.length() &gt; 5;
+isLong.test("banana");                 // true
+isLong.negate().test("banana");        // false（条件を反転）
+
+Function&lt;String, Integer&gt; length = String::length;
+Function&lt;String, Integer&gt; lengthTimes2 = length.andThen(n -&gt; n * 2); // つなげる</code></pre>
+
+<p>自分で関数型インターフェースを作るときは <code>@FunctionalInterface</code> を付けると、抽象メソッドが 1 つでなくなったときにコンパイルエラーで知らせてくれます。</p>
+
+<h2>メソッド参照</h2>
+
+<p>ラムダ式が既存のメソッドを呼ぶだけなら、<code>::</code> を使ったメソッド参照でさらに短く書けます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>メソッド参照</th><th>同じ意味のラムダ式</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>static メソッド</td><td><code>Integer::parseInt</code></td><td><code>s -&gt; Integer.parseInt(s)</code></td></tr>
+      <tr><td>引数のオブジェクトのメソッド</td><td><code>String::toUpperCase</code></td><td><code>s -&gt; s.toUpperCase()</code></td></tr>
+      <tr><td>特定のオブジェクトのメソッド</td><td><code>System.out::println</code></td><td><code>x -&gt; System.out.println(x)</code></td></tr>
+      <tr><td>コンストラクタ</td><td><code>ArrayList::new</code></td><td><code>() -&gt; new ArrayList&lt;&gt;()</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Stream API：データを流れとして処理する</h2>
+
+<p>Stream API は、コレクションなどの要素を、絞り込み・変換・集計の操作をつないだ流れとして処理する仕組みです。「どうやって回すか」ではなく「何をしたいか」を並べて書けます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 344" width="400" role="img" aria-label="ストリームは、ソースから作り、filter や map などの中間操作を 0 回以上つなぎ、最後に toList や count などの終端操作を 1 回呼ぶ。終端操作を呼んだときに初めて処理が動く" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1. ソースから作る</text>
+    <text x="200" y="60" text-anchor="middle" font-size="13" fill="#65717b">list.stream()、Stream.of(...)</text>
+    <path d="M200 74 V98" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 92 L200 102 L207 92" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="106" width="380" height="88" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="132" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">2. 中間操作（0 回以上つなぐ）</text>
+    <text x="200" y="156" text-anchor="middle" font-size="13" fill="#65717b">filter、map、sorted、distinct ...</text>
+    <text x="200" y="178" text-anchor="middle" font-size="13" fill="#65717b">新しいストリームを返すだけで、まだ動かない</text>
+    <path d="M200 194 V218" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 212 L200 222 L207 212" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="226" width="380" height="88" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="252" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">3. 終端操作（1 回だけ）</text>
+    <text x="200" y="276" text-anchor="middle" font-size="13" fill="#65717b">toList、count、collect、forEach ...</text>
+    <text x="200" y="298" text-anchor="middle" font-size="13" fill="#65717b">ここで初めて全体が動き、結果が出る</text>
+    <text x="200" y="336" text-anchor="middle" font-size="13" fill="#65717b">使い終わったストリームは再利用できない</text>
+  </svg>
+  <figcaption>ストリームは「作る → つなぐ → 締める」の 3 段。終端操作までは何も実行されない（遅延評価）。</figcaption>
+</figure>
+
+<pre><code class="language-java">record Item(String name, String category, int price) { }
+
+List&lt;Item&gt; items = List.of(
+    new Item("pen", "stationery", 120),
+    new Item("notebook", "stationery", 300),
+    new Item("apple", "food", 150),
+    new Item("bread", "food", 250));
+
+// 200 円以上の商品名を、価格の高い順に
+List&lt;String&gt; names = items.stream()
+    .filter(i -&gt; i.price() &gt;= 200)
+    .sorted(Comparator.comparingInt(Item::price).reversed())
+    .map(Item::name)
+    .toList();   // [notebook, bread]</code></pre>
+
+<h3>よく使う中間操作</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>操作</th><th>すること</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>filter(条件)</code></td><td>条件に合う要素だけを残す</td></tr>
+      <tr><td><code>map(変換)</code></td><td>要素を別の値に変える</td></tr>
+      <tr><td><code>flatMap(変換)</code></td><td>要素をストリームに変え、それらを 1 本につなぐ（リストのリストを平らにする）</td></tr>
+      <tr><td><code>sorted()</code> / <code>sorted(比べ方)</code></td><td>並べ替える</td></tr>
+      <tr><td><code>distinct()</code></td><td>重複を除く（<code>equals</code> で判定）</td></tr>
+      <tr><td><code>limit(n)</code> / <code>skip(n)</code></td><td>先頭の n 個だけにする / 先頭の n 個を飛ばす</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>よく使う終端操作</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>操作</th><th>結果</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>toList()</code></td><td>変更できない List（Java 16 から）</td></tr>
+      <tr><td><code>collect(Collectors.〜)</code></td><td>Map や文字列など、いろいろな形に集める</td></tr>
+      <tr><td><code>count()</code></td><td>要素の数</td></tr>
+      <tr><td><code>anyMatch</code> / <code>allMatch</code> / <code>noneMatch</code></td><td>条件に合うものがあるか / すべて合うか / 1 つもないか</td></tr>
+      <tr><td><code>findFirst()</code> / <code>min</code> / <code>max</code></td><td>要素 1 つを <code>Optional</code> で返す</td></tr>
+      <tr><td><code>reduce</code></td><td>要素を 1 つの値にたたみ込む</td></tr>
+      <tr><td><code>forEach</code></td><td>要素ごとに処理する（戻り値なし）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>Collectors で集める</h3>
+
+<pre><code class="language-java">// カテゴリごとにグループ分け → Map&lt;String, List&lt;Item&gt;&gt;
+var byCategory = items.stream()
+    .collect(Collectors.groupingBy(Item::category));
+
+// カテゴリごとの合計金額 → stationery=420、food=400（Map の並び順は決まらない）
+var totals = items.stream()
+    .collect(Collectors.groupingBy(Item::category,
+             Collectors.summingInt(Item::price)));
+
+// 名前をカンマでつなぐ → "pen, notebook, apple, bread"
+String joined = items.stream()
+    .map(Item::name)
+    .collect(Collectors.joining(", "));
+
+// 名前 → 価格 の Map（キーが重複すると IllegalStateException）
+Map&lt;String, Integer&gt; priceByName = items.stream()
+    .collect(Collectors.toMap(Item::name, Item::price));</code></pre>
+
+<h3>数値のストリーム</h3>
+
+<p>数値を合計・平均するときは、<code>mapToInt</code> などでプリミティブ型のストリーム（<code>IntStream</code>・<code>LongStream</code>・<code>DoubleStream</code>）に変えると、ボクシングなしで計算でき、<code>sum</code> や <code>average</code> も使えます。</p>
+
+<pre><code class="language-java">int total = items.stream().mapToInt(Item::price).sum();   // 820
+IntStream.rangeClosed(1, 5).forEach(System.out::println); // 1 から 5</code></pre>
+
+<h2>Optional：値がないかもしれない</h2>
+
+<p><code>Optional&lt;T&gt;</code> は、値が 1 つあるか、ないかのどちらかを表す入れ物です。メソッドが <code>null</code> を返す代わりに使うと、「ないかもしれない」ことが型で分かり、呼ぶ側に扱いを忘れさせません。</p>
+
+<pre><code class="language-java">Optional&lt;Item&gt; cheapest = items.stream()
+    .min(Comparator.comparingInt(Item::price));
+
+String name = cheapest
+    .map(Item::name)          // 中身があれば変換
+    .orElse("なし");           // なければ既定値
+
+Item item = cheapest.orElseThrow();   // なければ NoSuchElementException
+
+cheapest.ifPresent(i -&gt; System.out.println(i.name())); // あるときだけ処理</code></pre>
+
+<ul>
+  <li><code>Optional</code> は、主に<strong>メソッドの戻り値</strong>に使うためのもの。フィールドや引数の型、コレクションの要素には使わない</li>
+  <li><code>get()</code> を確かめずに呼ぶと、値がないときに例外になる。<code>orElse</code>・<code>orElseThrow</code>・<code>map</code> などを使う</li>
+  <li>コレクションを返すメソッドは、<code>Optional&lt;List&lt;T&gt;&gt;</code> ではなく空のリストを返す</li>
+</ul>
+
+<h2>使うときの注意</h2>
+
+<ul>
+  <li>中間操作のラムダ式の中で、外の変数やコレクションを書き換えない（副作用を持たせない）。結果は終端操作で受け取る</li>
+  <li>長くなりすぎたら、途中の結果に名前を付けて分けるか、普通の <code>for</code> 文に戻す。読みやすい方を選ぶ</li>
+  <li><code>parallelStream()</code> で並列にできるが、要素が多く 1 つずつの処理が重いとき以外はかえって遅くなることが多い。測ってから使う</li>
+  <li>ラムダ式の中では検査例外を投げられない。扱いは「<a href="../java-exceptions/">例外処理</a>」の記事を参照</li>
+</ul>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ラムダ式は処理を値として渡す短い書き方。型は抽象メソッドが 1 つの関数型インターフェース</li>
+  <li><code>Function</code>・<code>Predicate</code>・<code>Consumer</code>・<code>Supplier</code> の 4 つを押さえる。メソッドを呼ぶだけならメソッド参照</li>
+  <li>Stream は「作る → 中間操作をつなぐ → 終端操作で締める」。終端操作までは実行されない</li>
+  <li>集計は <code>Collectors</code>（<code>groupingBy</code>・<code>joining</code>・<code>toMap</code>）、数値は <code>IntStream</code> など</li>
+  <li><code>Optional</code> は戻り値で「ないかもしれない」を表す。<code>get()</code> ではなく <code>orElse</code> などで取り出す</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://dev.java/learn/lambdas/">dev.java: Lambda Expressions</a></li>
+  <li><a href="https://dev.java/learn/api/streams/">dev.java: The Stream API</a></li>
+  <li><a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/function/package-summary.html">Java SE 25 API: java.util.function</a></li>
+  <li><a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/Optional.html">Java SE 25 API: java.util.Optional</a></li>
+</ul>

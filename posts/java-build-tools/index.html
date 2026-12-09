@@ -1,0 +1,274 @@
+<!--
+title: Java のビルドと実行：Maven・Gradle と JAR
+date: 2026-12-09
+tags: [java, build-tools]
+series: Java の基礎
+order: 8
+cover: hammer-and-wrench, package
+summary: Java のビルドツール Maven と Gradle の役割、標準のフォルダ構成、依存関係の書き方と推移的な依存、ラッパー、JAR ファイルの中身とクラスパス、java コマンドでの実行と主な起動オプションを整理する。
+-->
+<p>小さなプログラムは <code>javac</code> と <code>java</code> だけで動かせますが、ライブラリを使い、テストを書き、配布するようになると、手作業では回りません。<strong>コンパイル・依存ライブラリの取得・テスト・パッケージ化をまとめて自動でやる</strong>のが、Maven や Gradle といったビルドツールです。</p>
+
+<p>この記事は「Java の基礎」シリーズの最後として、ビルドツールの役割と、できあがった JAR ファイルを動かすまでをまとめます。<code>javac</code> と <code>java</code> の基本は「<a href="../java-overview/">Java の全体像</a>」にあります。</p>
+
+<h2>ビルドツールがすること</h2>
+
+<figure>
+  <svg viewBox="0 0 400 352" width="400" role="img" aria-label="ビルドツールは、設定ファイルを読み、依存ライブラリをリポジトリから取得し、ソースをコンパイルし、テストを実行し、JAR ファイルにまとめる" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="44" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="38" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">設定ファイル（pom.xml / build.gradle.kts）</text>
+    <path d="M200 54 V76" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 70 L200 80 L207 70" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="84" width="380" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="108" text-anchor="middle" font-size="14" fill="#1a1a1a">1. 依存ライブラリを取得する</text>
+    <text x="200" y="128" text-anchor="middle" font-size="13" fill="#65717b">Maven Central などのリポジトリから</text>
+    <path d="M200 140 V160" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 154 L200 164 L207 154" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="168" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="193" text-anchor="middle" font-size="14" fill="#1a1a1a">2. ソースをコンパイルする</text>
+    <path d="M200 208 V228" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 222 L200 232 L207 222" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="236" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="261" text-anchor="middle" font-size="14" fill="#1a1a1a">3. テストを実行する</text>
+    <path d="M200 276 V296" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 290 L200 300 L207 290" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="304" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="329" text-anchor="middle" font-size="14" fill="#1a1a1a">4. JAR ファイルにまとめる</text>
+  </svg>
+  <figcaption>設定ファイルに「何を使い、何を作るか」を書けば、あとはコマンド 1 つで同じ手順が再現される。</figcaption>
+</figure>
+
+<p>手順が設定ファイルに書かれているので、だれの PC でも CI でも、同じ結果を再現できます。開発者が IDE で開くときも、IDE はこの設定ファイルを読んでプロジェクトを組み立てます。</p>
+
+<h2>標準のフォルダ構成</h2>
+
+<p>Maven が決めたフォルダ構成は、Gradle でも既定として使われ、Java のプロジェクトの共通の形になっています。</p>
+
+<pre><code class="language-text">my-app/
+├── pom.xml または build.gradle.kts
+└── src/
+    ├── main/
+    │   ├── java/          … アプリのソース（com/example/App.java）
+    │   └── resources/     … 設定ファイルなど、JAR に含めるファイル
+    └── test/
+        ├── java/          … テストのソース
+        └── resources/     … テスト用のファイル</code></pre>
+
+<p>ビルドの結果は、Maven なら <code>target/</code>、Gradle なら <code>build/</code> に出力されます。どちらもバージョン管理には入れません。</p>
+
+<h2>Maven</h2>
+
+<p>Maven は、XML の <code>pom.xml</code> にプロジェクトの情報と依存関係を書きます。手順は「ライフサイクル」として決まっていて、自分で手順を書くより、決まった流れに乗る考え方です。</p>
+
+<pre data-file="pom.xml"><code class="language-xml">&lt;project xmlns="http://maven.apache.org/POM/4.0.0"&gt;
+  &lt;modelVersion&gt;4.0.0&lt;/modelVersion&gt;
+
+  &lt;!-- このプロジェクトの座標 --&gt;
+  &lt;groupId&gt;com.example&lt;/groupId&gt;
+  &lt;artifactId&gt;my-app&lt;/artifactId&gt;
+  &lt;version&gt;1.0.0&lt;/version&gt;
+
+  &lt;properties&gt;
+    &lt;maven.compiler.release&gt;25&lt;/maven.compiler.release&gt;
+  &lt;/properties&gt;
+
+  &lt;dependencies&gt;
+    &lt;dependency&gt;
+      &lt;groupId&gt;org.junit.jupiter&lt;/groupId&gt;
+      &lt;artifactId&gt;junit-jupiter&lt;/artifactId&gt;
+      &lt;version&gt;5.13.4&lt;/version&gt;
+      &lt;scope&gt;test&lt;/scope&gt;
+    &lt;/dependency&gt;
+  &lt;/dependencies&gt;
+&lt;/project&gt;</code></pre>
+
+<p>ライブラリは <code>groupId:artifactId:version</code> の 3 つ（座標）で指定します。コマンドではライフサイクルのフェーズを指定し、そのフェーズまでの手順が順に実行されます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>コマンド</th><th>すること</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>mvn compile</code></td><td>アプリのソースをコンパイルする</td></tr>
+      <tr><td><code>mvn test</code></td><td>コンパイルしてテストを実行する</td></tr>
+      <tr><td><code>mvn package</code></td><td>テストまで通したうえで JAR を作る</td></tr>
+      <tr><td><code>mvn verify</code></td><td>package に加えて、結合テストなどの検査まで行う</td></tr>
+      <tr><td><code>mvn install</code></td><td>作った JAR を手元のリポジトリ（<code>~/.m2</code>）に登録し、ほかのプロジェクトから使えるようにする</td></tr>
+      <tr><td><code>mvn clean</code></td><td><code>target/</code> を消す。<code>mvn clean package</code> のようにつなげて使う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>Gradle</h2>
+
+<p>Gradle は、設定をプログラム（Kotlin または Groovy）で書きます。新しく作るプロジェクトでは、Kotlin で書く <code>build.gradle.kts</code> が既定になっています。手順は「タスク」の組み合わせで、細かく作り込めるのが特徴です。</p>
+
+<pre data-file="build.gradle.kts"><code class="language-kotlin">plugins {
+    application
+}
+
+group = "com.example"
+version = "1.0.0"
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.20.0")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.13.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+application {
+    mainClass = "com.example.App"
+}
+
+tasks.test {
+    useJUnitPlatform()
+}</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>コマンド</th><th>すること</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>./gradlew build</code></td><td>コンパイル、テスト、JAR 作成までまとめて行う</td></tr>
+      <tr><td><code>./gradlew test</code></td><td>テストを実行する</td></tr>
+      <tr><td><code>./gradlew run</code></td><td>アプリを実行する（application プラグイン）</td></tr>
+      <tr><td><code>./gradlew dependencies</code></td><td>依存関係を木の形で表示する</td></tr>
+      <tr><td><code>./gradlew clean</code></td><td><code>build/</code> を消す</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Gradle は、前回から変わっていないタスクを飛ばし、結果をキャッシュするので、大きなプロジェクトでも 2 回目以降のビルドが速いです。</p>
+
+<h2>Maven と Gradle の比べ方</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>Maven</th><th>Gradle</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>設定ファイル</td><td><code>pom.xml</code>（XML）</td><td><code>build.gradle.kts</code>（Kotlin）など</td></tr>
+      <tr><td>考え方</td><td>決まったライフサイクルに乗る。どのプロジェクトも同じ形</td><td>タスクを組み合わせる。柔軟だが、書き方の自由度が高い</td></tr>
+      <tr><td>速さ</td><td>標準的</td><td>差分ビルドとキャッシュで速い</td></tr>
+      <tr><td>よく使われる場面</td><td>業務の Web アプリやライブラリで広く使われる</td><td>Android の標準。大きなマルチプロジェクト</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>どちらも同じ Maven リポジトリの形式を使うので、使えるライブラリは同じです。既存のプロジェクトでは、すでに使われている方に合わせます。</p>
+
+<h2>ラッパーでバージョンをそろえる</h2>
+
+<p>Maven と Gradle には、ビルドツールそのもののバージョンをプロジェクトに固定する「ラッパー」があります。<code>mvnw</code> や <code>gradlew</code> というスクリプトをリポジトリに入れておくと、初回の実行時に決まったバージョンのツールを自動で取ってきて使います。</p>
+
+<pre><code class="language-bash">./mvnw package     # Maven Wrapper
+./gradlew build    # Gradle Wrapper（Windows では gradlew.bat）</code></pre>
+
+<p>各自の PC に入っているツールのバージョンの違いで結果が変わる、という問題を防げるので、<code>mvn</code> や <code>gradle</code> を直接使うより、ラッパーを使うのが一般的です。</p>
+
+<h2>依存関係</h2>
+
+<h3>スコープ：どこで使うか</h3>
+
+<p>依存ライブラリは、使う場面（コンパイル時か、実行時か、テストだけか）を指定して書きます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>使う場面</th><th>Maven の scope</th><th>Gradle の構成</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>コンパイルにも実行にも使う</td><td><code>compile</code>（既定）</td><td><code>implementation</code></td></tr>
+      <tr><td>実行時だけ（JDBC ドライバーなど）</td><td><code>runtime</code></td><td><code>runtimeOnly</code></td></tr>
+      <tr><td>コンパイル時だけ。実行環境が用意する</td><td><code>provided</code></td><td><code>compileOnly</code></td></tr>
+      <tr><td>テストだけ</td><td><code>test</code></td><td><code>testImplementation</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>推移的な依存とバージョンの衝突</h3>
+
+<p>ライブラリ A が B を使っていれば、A を指定するだけで B も自動で入ります（推移的な依存）。便利な反面、別々のライブラリが同じライブラリの違うバージョンを求めると、どれか 1 つが選ばれ、思わぬバージョンで動くことがあります。</p>
+
+<pre><code class="language-bash">./mvnw dependency:tree      # Maven：実際に使われる依存を木で表示
+./gradlew dependencies      # Gradle：同じく木で表示</code></pre>
+
+<p>実行時に <code>NoSuchMethodError</code> や <code>ClassNotFoundException</code> が出たら、まず依存の木を見て、どのバージョンが選ばれているかを確かめます。関連するライブラリのバージョンをまとめて決めるには、BOM（Bill of Materials）という、バージョンの一覧だけを持つ設定を読み込む方法があります。</p>
+
+<h2>JAR ファイルと実行</h2>
+
+<p>JAR（Java ARchive）は、コンパイルした <code>.class</code> ファイルとリソースを ZIP 形式でまとめたファイルです。中の <code>META-INF/MANIFEST.MF</code> に、起動するクラス（<code>Main-Class</code>）などの情報が書かれます。</p>
+
+<pre><code class="language-bash"># Main-Class が書かれた JAR はこれで起動できる
+java -jar my-app.jar
+
+# クラスパスを指定し、起動するクラスを名前で指定する
+java -cp "my-app.jar:lib/*" com.example.App    # Windows では区切りが ; になる</code></pre>
+
+<p>クラスパスは、JVM がクラスを探す場所の一覧です。依存ライブラリが見つからないと <code>ClassNotFoundException</code> や <code>NoClassDefFoundError</code> になります。</p>
+
+<h3>依存を含めた JAR</h3>
+
+<p>ふつうの JAR には自分のクラスしか入らないので、実行するには依存ライブラリの JAR も並べる必要があります。配布を簡単にしたいときは、依存をすべて 1 つにまとめた JAR（fat JAR、uber JAR）を作ります。</p>
+
+<ul>
+  <li>Maven：Maven Shade Plugin や Maven Assembly Plugin</li>
+  <li>Gradle：Shadow プラグイン（コミュニティ製）</li>
+  <li>Spring Boot：専用のプラグインが、実行できる JAR を作る</li>
+</ul>
+
+<h2>起動時のよく使うオプション</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>オプション</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>-Xmx2g</code> / <code>-Xms2g</code></td><td>ヒープの最大 / 初期の大きさ</td></tr>
+      <tr><td><code>-Dkey=value</code></td><td>システムプロパティを渡す。コードでは <code>System.getProperty("key")</code> で読む</td></tr>
+      <tr><td><code>-XX:MaxRAMPercentage=75.0</code></td><td>使えるメモリに対する割合でヒープの上限を決める。コンテナで動かすときに使う</td></tr>
+      <tr><td><code>-ea</code></td><td><code>assert</code> 文を有効にする（既定では無効）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<pre><code class="language-bash">java -Xmx512m -Dapp.env=dev -jar my-app.jar</code></pre>
+
+<p>JVM はコンテナのメモリ制限を認識します。コンテナでは、固定の <code>-Xmx</code> より、割合で決める <code>-XX:MaxRAMPercentage</code> の方が、制限を変えたときに設定を直さずに済みます。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ビルドツールは、依存の取得・コンパイル・テスト・JAR 作成を設定ファイルどおりに再現する</li>
+  <li>フォルダ構成は <code>src/main/java</code>・<code>src/test/java</code> が共通の形</li>
+  <li>Maven は XML とライフサイクル（<code>mvn package</code>）、Gradle は Kotlin などで書くタスク（<code>./gradlew build</code>）</li>
+  <li>ラッパー（<code>mvnw</code>・<code>gradlew</code>）でツールのバージョンをそろえる</li>
+  <li>依存はスコープを指定する。推移的な依存のバージョン衝突は、依存の木で確かめる</li>
+  <li>JAR は <code>java -jar</code> で起動。依存も含めて配るなら fat JAR</li>
+</ul>
+
+<p>コード例のライブラリのバージョンは例として書いたもので、使うときは最新のものを確かめてください（2026 年 12 月時点）。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html">Apache Maven: Introduction to the Build Lifecycle</a></li>
+  <li><a href="https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html">Apache Maven: Introduction to the Dependency Mechanism</a></li>
+  <li><a href="https://docs.gradle.org/current/userguide/building_java_projects.html">Gradle User Manual: Building Java Projects</a></li>
+  <li><a href="https://docs.gradle.org/current/userguide/gradle_wrapper.html">Gradle User Manual: The Gradle Wrapper</a></li>
+  <li><a href="https://docs.oracle.com/en/java/javase/25/docs/specs/man/java.html">Java SE 25: The java Command</a></li>
+</ul>

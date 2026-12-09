@@ -1,0 +1,178 @@
+<!--
+title: Java の例外処理：検査例外・非検査例外と try-with-resources
+date: 2026-12-09
+tags: [java, error-handling]
+series: Java の基礎
+order: 5
+cover: warning, ambulance
+summary: Java の例外を、クラスの階層、検査例外と非検査例外の違い、try-catch-finally と try-with-resources、throw と throws、独自の例外と原因の連鎖の順に整理し、例外を扱うときの指針をまとめる。
+-->
+<p>Java では、処理を続けられない問題が起きると<strong>例外</strong>というオブジェクトが投げられ、呼び出し元へさかのぼって、受け止める <code>catch</code> を探します。どこでも受け止められなければ、スレッドが止まり、スタックトレースが表示されます。</p>
+
+<p>Java の例外には、扱いを必ずコードに書かせる「検査例外」と、書かなくてもよい「非検査例外」があります。この区別と、ファイルなどを確実に閉じる try-with-resources が、この記事の中心です。</p>
+
+<h2>例外のクラスの階層</h2>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="Throwable の下に Error と Exception がある。Exception の下に RuntimeException があり、RuntimeException とその子は非検査例外、それ以外の Exception は検査例外" font-family="sans-serif">
+    <rect x="120" y="10" width="160" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Throwable</text>
+    <path d="M160 50 L100 82" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M240 50 L300 82" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="84" width="180" height="66" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="108" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Error</text>
+    <text x="100" y="130" text-anchor="middle" font-size="13" fill="#65717b">JVM の深刻な問題</text>
+    <text x="100" y="145" text-anchor="middle" font-size="13" fill="#65717b">（OutOfMemoryError）</text>
+    <rect x="210" y="84" width="180" height="66" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="108" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Exception</text>
+    <text x="300" y="130" text-anchor="middle" font-size="13" fill="#65717b">検査例外</text>
+    <text x="300" y="145" text-anchor="middle" font-size="13" fill="#65717b">（IOException など）</text>
+    <path d="M300 150 V182" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="160" y="184" width="230" height="80" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="275" y="208" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">RuntimeException</text>
+    <text x="275" y="230" text-anchor="middle" font-size="13" fill="#65717b">非検査例外</text>
+    <text x="275" y="250" text-anchor="middle" font-size="13" fill="#65717b">（NullPointerException など）</text>
+    <text x="10" y="292" font-size="13" fill="#65717b">非検査：Error、RuntimeException とその子</text>
+    <text x="10" y="316" font-size="13" fill="#65717b">検査：それ以外の Exception の子</text>
+  </svg>
+  <figcaption>RuntimeException の下かどうかで、検査例外か非検査例外かが決まる。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>検査例外</th><th>非検査例外</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>クラス</td><td><code>Exception</code> の子のうち、<code>RuntimeException</code> 以外</td><td><code>RuntimeException</code> とその子、<code>Error</code> とその子</td></tr>
+      <tr><td>コンパイラの扱い</td><td><code>catch</code> するか <code>throws</code> で宣言しないとエラー</td><td>何も書かなくてよい</td></tr>
+      <tr><td>表すもの</td><td>正しく書いても外の事情で起きうる問題</td><td>主にプログラムの誤り</td></tr>
+      <tr><td>例</td><td><code>IOException</code>、<code>SQLException</code></td><td><code>NullPointerException</code>、<code>IllegalArgumentException</code>、<code>IndexOutOfBoundsException</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p><code>Error</code> はメモリ不足のように、アプリでは回復できない問題を表します。ふつうは <code>catch</code> しません。</p>
+
+<h2>try-catch-finally</h2>
+
+<p>例外が起きうる処理を <code>try</code> で囲み、起きたときの処理を <code>catch</code> に書きます。<code>finally</code> は、例外が起きても起きなくても最後に必ず実行されます。</p>
+
+<pre><code class="language-java">try {
+    int n = Integer.parseInt(input);
+    System.out.println(100 / n);
+} catch (NumberFormatException e) {
+    System.out.println("数値ではありません: " + input);
+} catch (ArithmeticException e) {
+    System.out.println("0 では割れません");
+} finally {
+    System.out.println("終了");
+}</code></pre>
+
+<ul>
+  <li><code>catch</code> は上から順に調べられる。親クラスの例外を先に書くと、子の <code>catch</code> には届かない（コンパイルエラーになる）</li>
+  <li>同じ処理をする例外は <code>catch (IOException | SQLException e)</code> のようにまとめられる（マルチキャッチ）</li>
+  <li><code>finally</code> の中で <code>return</code> したり例外を投げたりすると、元の例外が消えてしまうので避ける</li>
+</ul>
+
+<h2>try-with-resources：確実に閉じる</h2>
+
+<p>ファイル、ネットワークの接続、データベースの接続などは、使い終わったら必ず閉じる必要があります。Java 7 からの try-with-resources を使うと、<code>try</code> の後ろの括弧で開いたものが、ブロックを抜けるときに自動で閉じられます。</p>
+
+<pre><code class="language-java">try (var reader = Files.newBufferedReader(Path.of("input.txt"));
+     var writer = Files.newBufferedWriter(Path.of("output.txt"))) {
+    String line;
+    while ((line = reader.readLine()) != null) {
+        writer.write(line.toUpperCase());
+        writer.newLine();
+    }
+} catch (IOException e) {
+    throw new UncheckedIOException(e);
+}
+// reader と writer は、例外が起きても開いたのと逆の順で閉じられる</code></pre>
+
+<p>対象にできるのは <code>AutoCloseable</code> インターフェースを実装したクラスです。<code>finally</code> で自分で閉じる書き方より短く、閉じるときの例外で元の例外が消えることもありません（閉じるときの例外は、元の例外に「抑制された例外」として付く）。<strong>閉じる必要があるものは、必ず try-with-resources で開きます</strong>。</p>
+
+<h2>throw と throws</h2>
+
+<p><code>throw</code> は例外を投げる文、<code>throws</code> はメソッドが投げうる検査例外を宣言する書き方です。</p>
+
+<pre><code class="language-java">// 引数がおかしいときは、非検査例外を投げてすぐ止める
+public void setAge(int age) {
+    if (age &lt; 0) {
+        throw new IllegalArgumentException("age must be &gt;= 0: " + age);
+    }
+    this.age = age;
+}
+
+// 検査例外は、自分で扱わないなら throws で呼び出し元に任せる
+public String load(Path path) throws IOException {
+    return Files.readString(path);
+}</code></pre>
+
+<p>引数の検査でよく使う標準の例外は次のとおりです。自分で例外クラスを作る前に、まずこれらで足りないかを考えます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>例外</th><th>使う場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>IllegalArgumentException</code></td><td>引数の値がおかしい</td></tr>
+      <tr><td><code>IllegalStateException</code></td><td>オブジェクトの今の状態では、その操作ができない</td></tr>
+      <tr><td><code>NullPointerException</code></td><td>null を受け付けない引数に null が来た（<code>Objects.requireNonNull</code> で投げる）</td></tr>
+      <tr><td><code>UnsupportedOperationException</code></td><td>その操作に対応していない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>独自の例外と原因の連鎖</h2>
+
+<p>アプリ固有の失敗を表したいときは、例外クラスを自分で作ります。下の層で起きた例外を包んで投げ直すときは、<strong>元の例外を原因（cause）として渡します</strong>。渡さないと、スタックトレースから本当の原因が消えてしまいます。</p>
+
+<pre><code class="language-java">public class OrderNotFoundException extends RuntimeException {
+    public OrderNotFoundException(String orderId, Throwable cause) {
+        super("order not found: " + orderId, cause);
+    }
+}
+
+try {
+    return repository.find(orderId);
+} catch (SQLException e) {
+    throw new OrderNotFoundException(orderId, e);  // e を原因として残す
+}</code></pre>
+
+<p>スタックトレースでは、包んだ例外の下に <code>Caused by:</code> として元の例外が表示されます。</p>
+
+<h2>例外を扱うときの指針</h2>
+
+<ul>
+  <li>握りつぶさない：空の <code>catch</code> や、ログを出すだけで処理を続けるコードは、問題を隠す。対処できないなら投げ直す</li>
+  <li>扱える場所で catch する：リトライする、既定値を使う、利用者にメッセージを返す、など意味のある対処ができる層で受け止める。それ以外の層では素通りさせる</li>
+  <li>狭く catch する：<code>catch (Exception e)</code> は想定外の誤りまで飲み込む。具体的な例外を指定する</li>
+  <li>流れの制御に使わない：ループの終わりや分岐を例外で表さない。例外は遅く、読みにくい</li>
+  <li>メッセージに手がかりを入れる：どの値で失敗したかを入れる。ただしパスワードなどの秘密は入れない</li>
+</ul>
+
+<h3>検査例外とラムダ式</h3>
+
+<p>次の記事で扱うラムダ式の中では、検査例外をそのまま投げられません。<code>Function</code> などの標準の関数型インターフェースが <code>throws</code> を宣言していないためです。ラムダ式の中で検査例外が起きる処理は、<code>try-catch</code> で非検査例外（<code>IOException</code> なら <code>UncheckedIOException</code>）に包んで投げ直すのが一般的です。近年のライブラリには、検査例外を使わず非検査例外だけで設計するものも多くあります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>例外は呼び出し元へさかのぼり、最初に合う <code>catch</code> で受け止められる</li>
+  <li><code>RuntimeException</code> の下は非検査例外（主にプログラムの誤り）、それ以外の <code>Exception</code> は検査例外で、扱いを書かないとコンパイルエラー</li>
+  <li>閉じる必要があるものは try-with-resources で開く</li>
+  <li>引数の誤りは <code>IllegalArgumentException</code> などの標準の例外で止める</li>
+  <li>包んで投げ直すときは、元の例外を cause として渡す</li>
+  <li>握りつぶさず、対処できる場所で、具体的な例外だけを catch する</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://dev.java/learn/exceptions/">dev.java: Exceptions</a></li>
+  <li><a href="https://docs.oracle.com/javase/tutorial/essential/exceptions/tryResourceClose.html">The Java Tutorials: The try-with-resources Statement</a></li>
+  <li><a href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-11.html">The Java Language Specification, Java SE 25: Chapter 11. Exceptions</a></li>
+</ul>
