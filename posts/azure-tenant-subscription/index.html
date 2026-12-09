@@ -1,0 +1,332 @@
+<!--
+title: Azure のアカウント・テナント・サブスクリプション：組織で使うときの階層
+date: 2026-12-09
+tags: [azure, entra-id, governance]
+cover: office-building, file-cabinet, credit-card
+summary: Azure で混同しやすい「アカウント」「テナント」「サブスクリプション」「管理グループ」「リソースグループ」「課金アカウント」を、ID・課金・リソース管理の 3 つの軸に分けて整理し、権限の継承と組織での分け方の例までまとめる。
+-->
+<p>Azure を組織で使うと、「アカウント」「テナント」「サブスクリプション」「管理グループ」「リソースグループ」と、入れ物のような言葉がたくさん出てきます。どれも「何かをまとめる単位」なので、しばらく触らないと区別がつかなくなります。</p>
+
+<p>整理のこつは、<strong>「誰が（ID）」「誰が払うか（課金）」「何をどこに置くか（リソース管理）」の 3 つの軸に分けて考えること</strong>です。テナントは ID の入れ物、課金アカウントは支払いの入れ物、管理グループとリソースグループはリソースの入れ物で、サブスクリプションはその 3 つが交わる結び目にあたります。</p>
+
+<h2>3 つの軸で分ける</h2>
+
+<p>まず、それぞれの言葉がどの軸に属するかを並べます。同じ「アカウント」という言葉が、ID の軸と課金の軸の両方に出てくるのが混乱のもとです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>軸</th><th>入れ物</th><th>決めること</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ID</td><td>Microsoft Entra テナント（ディレクトリ）、ユーザー、グループ</td><td>誰がサインインできるか</td></tr>
+      <tr><td>課金</td><td>課金アカウント、課金プロファイルなど</td><td>使った分を誰に請求するか</td></tr>
+      <tr><td>リソース管理</td><td>管理グループ、サブスクリプション、リソースグループ、リソース</td><td>何をどこに置き、誰に何を許すか</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="上にテナント（ID の軸）、下に課金アカウント（課金の軸）があり、真ん中のサブスクリプションが両方につながる。サブスクリプションの下にリソースグループとリソースがぶら下がる" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="64" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="32" font-size="13" fill="#65717b">ID の軸</text>
+    <text x="200" y="50" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">Microsoft Entra テナント</text>
+    <text x="200" y="67" text-anchor="middle" font-size="13" fill="#65717b">ユーザーとグループ。誰がサインインできるか</text>
+    <path d="M200 74 V102" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="93" font-size="13" fill="#65717b">信頼する（必ず 1 つ）</text>
+    <rect x="70" y="104" width="260" height="60" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="130" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">サブスクリプション</text>
+    <text x="200" y="151" text-anchor="middle" font-size="13" fill="#65717b">3 つの軸が交わる結び目</text>
+    <path d="M200 164 V192" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="183" font-size="13" fill="#65717b">請求先（必ず 1 つ）</text>
+    <rect x="10" y="194" width="380" height="64" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="216" font-size="13" fill="#65717b">課金の軸</text>
+    <text x="200" y="234" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">課金アカウント</text>
+    <text x="200" y="251" text-anchor="middle" font-size="13" fill="#65717b">契約と請求書。誰が払うか</text>
+    <rect x="10" y="282" width="380" height="88" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="24" y="304" font-size="13" fill="#65717b">リソース管理の軸（サブスクリプションの中）</text>
+    <text x="200" y="330" text-anchor="middle" font-size="14" fill="#1a1a1a">リソースグループ</text>
+    <text x="200" y="356" text-anchor="middle" font-size="14" fill="#1a1a1a">リソース（VM、ストレージ、DB など）</text>
+  </svg>
+  <figcaption>サブスクリプションは、ID の軸ではテナントを 1 つ信頼し、課金の軸では請求先を 1 つ持つ。リソースはその中に置く。</figcaption>
+</figure>
+
+<h2>「アカウント」という言葉の 3 つの意味</h2>
+
+<p>Azure の文脈で「アカウント」と言うとき、指しているものは主に 3 つあります。どれのことかを先に見分けると、話がかみ合います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>呼び方</th><th>正体</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Microsoft アカウント（個人用アカウント）</td><td>個人向けの ID。Outlook.com や Xbox と共通</td><td><code>someone@outlook.com</code></td></tr>
+      <tr><td>職場または学校アカウント</td><td>組織の Entra テナントに作られたユーザー</td><td><code>user@example.com</code>（テナントのユーザー）</td></tr>
+      <tr><td>課金アカウント</td><td>Microsoft との契約と請求の単位。人ではない</td><td>「〇〇社の Microsoft 顧客契約」</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>「Azure アカウントを作る」は、多くの場合、サインインする ID を用意し、課金アカウントとサブスクリプションを作るところまでをひとまとめに指しています。個人の Microsoft アカウントで Azure に登録すると、その人用のテナントも自動で作られます。組織で使うときは、職場または学校アカウントでサインインするのが基本です。</p>
+
+<h2>テナント：ID の入れ物</h2>
+
+<p>テナント（Microsoft Entra テナント、ポータル上では「ディレクトリ」とも表示される）は、ユーザー・グループ・アプリの登録を収める台帳です。テナント ID（GUID）と、<code>example.onmicrosoft.com</code> のような初期ドメインを持ちます。Entra ID 自体の詳しい話は<a href="../microsoft-entra-id/">Microsoft Entra ID の記事</a>にまとめています。</p>
+
+<p>テナントは Azure 専用のものではありません。同じテナントが Microsoft 365 のサインインにも使われます。組織は通常 1 つのテナントを持ち、その中に Azure のサブスクリプションを必要な数だけ作ります。</p>
+
+<p>1 人の人が複数のテナントに出入りすることもあります。ほかの組織にゲスト（B2B コラボレーション）として招かれると、Azure ポータルの「ディレクトリの切り替え」で、見えるテナントを切り替えられるようになります。</p>
+
+<h2>サブスクリプション：課金と管理の境界</h2>
+
+<p>サブスクリプションは、リソースを作るための契約の単位です。リソースは必ずどれか 1 つのサブスクリプションに属します。サブスクリプションは次の 3 つの境界を兼ねています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>境界</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>課金の境界</td><td>使用料はサブスクリプション単位で集計され、紐づいた課金アカウントに請求される</td></tr>
+      <tr><td>アクセス管理の境界</td><td>ロールの割り当てやポリシーをサブスクリプション単位でまとめてかけられる</td></tr>
+      <tr><td>上限（クォータ）の境界</td><td>vCPU 数などのクォータや、作れるリソース数の上限はサブスクリプションごとに数える</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>テナントとの関係は「1 対多」</h3>
+
+<p>1 つのサブスクリプションは、必ず 1 つのテナントだけを信頼します。そのテナントのユーザーやグループ、サービスプリンシパルにだけ、サブスクリプションの中の権限を与えられます。逆に 1 つのテナントは、いくつものサブスクリプションを持てます。</p>
+
+<div class="note warn">サブスクリプションを別のテナントに移すと（ディレクトリの変更）、そのサブスクリプションにあった Azure RBAC のロール割り当てとカスタムロールは削除されます。マネージド ID や Key Vault のように、テナント ID を内部に持つリソースも設定し直しが必要です。移す前に、何が影響を受けるかを公式ドキュメントで確かめます。</div>
+
+<h2>リソース管理の階層</h2>
+
+<p>リソース管理の軸は、上から管理グループ、サブスクリプション、リソースグループ、リソースの 4 段の木になっています。この木の各段を「スコープ」と呼び、権限やポリシーをかける場所になります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 520" width="400" role="img" aria-label="テナントの中に、ルート管理グループ、その下に管理グループ（最大 6 階層）、その下にサブスクリプション、リソースグループ、リソースが縦に並ぶ" font-family="sans-serif">
+    <rect x="6" y="6" width="388" height="508" rx="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="20" y="28" font-size="13" fill="#65717b">Entra テナント（1 つ）</text>
+    <rect x="40" y="42" width="320" height="58" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="66" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">ルート管理グループ</text>
+    <text x="200" y="88" text-anchor="middle" font-size="13" fill="#65717b">テナントに 1 つ。すべての頂点</text>
+    <path d="M200 100 V124" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 118 L200 128 L207 118" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="130" width="320" height="58" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="154" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">管理グループ</text>
+    <text x="200" y="176" text-anchor="middle" font-size="13" fill="#65717b">入れ子にできる（ルートを除き最大 6 階層）</text>
+    <path d="M200 188 V212" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 206 L200 216 L207 206" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="218" width="320" height="58" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="242" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">サブスクリプション</text>
+    <text x="200" y="264" text-anchor="middle" font-size="13" fill="#65717b">課金・アクセス・上限の境界</text>
+    <path d="M200 276 V300" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 294 L200 304 L207 294" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="306" width="320" height="58" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="330" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">リソースグループ</text>
+    <text x="200" y="352" text-anchor="middle" font-size="13" fill="#65717b">入れ子にできない。一緒に消すものをまとめる</text>
+    <path d="M200 364 V388" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 382 L200 392 L207 382" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="40" y="394" width="320" height="58" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="418" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">リソース</text>
+    <text x="200" y="440" text-anchor="middle" font-size="13" fill="#65717b">VM、ストレージ アカウント、DB など</text>
+    <text x="200" y="484" text-anchor="middle" font-size="13" fill="#65717b">上でかけた権限とポリシーは下へ継承される</text>
+  </svg>
+  <figcaption>リソース管理の階層。上の段でかけたロールの割り当てとポリシーは、下の段すべてに効く。</figcaption>
+</figure>
+
+<h3>管理グループ：サブスクリプションを束ねる</h3>
+
+<p>管理グループは、複数のサブスクリプションをまとめてポリシーや権限をかけるための入れ物です。テナントごとにルート管理グループ（ポータルでは「Tenant Root Group」）が 1 つあり、その下に管理グループを入れ子で作れます。</p>
+
+<ul>
+  <li>管理グループもサブスクリプションも、親は 1 つだけ</li>
+  <li>深さはルートとサブスクリプションの段を除いて最大 6 階層</li>
+  <li>1 つのテナントに作れる管理グループは最大 10,000 個</li>
+  <li>管理グループはリソースを直接は持たない。持つのはサブスクリプションと子の管理グループだけ</li>
+</ul>
+
+<p>課金とは関係がない点に注意します。管理グループの木は「どうガバナンスをかけたいか」で組み、請求の分け方とは別に考えます。</p>
+
+<h3>リソースグループ：一緒に生きて一緒に消すもの</h3>
+
+<p>リソースグループは、サブスクリプションの中でリソースをまとめる入れ物です。リソースは必ず 1 つのリソースグループに属し、リソースグループは入れ子にできません。</p>
+
+<p>まとめ方の目安は<strong>「ライフサイクルが同じものを 1 つにする」</strong>ことです。リソースグループを削除すると中のリソースもすべて消えるので、一緒に作って一緒に捨てるもの（あるアプリの Web サーバーと DB など）をまとめます。リソースグループ自体にもリージョンがありますが、これはメタデータの保存場所で、中のリソースは別のリージョンに置けます。</p>
+
+<h2>権限は上から継承される</h2>
+
+<p>Azure のリソースへの権限は Azure RBAC（ロールベースのアクセス制御）で与えます。ロールの割り当ては「誰に（ユーザー・グループ・サービスプリンシパル）」「どのロールを」「どのスコープで」の 3 つの組み合わせです。上のスコープで割り当てたロールは、その下のすべてに継承されます。</p>
+
+<pre><code class="language-text">管理グループ「本番」で「閲覧者」を割り当てる
+  → その下のすべてのサブスクリプション、リソースグループ、リソースを読める
+
+リソースグループ「app-web-rg」で「共同作成者」を割り当てる
+  → そのリソースグループの中だけ作成・変更・削除できる</code></pre>
+
+<p>よく使う組み込みロールは次のとおりです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>ロール</th><th>できること</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>所有者（Owner）</td><td>すべての操作と、ほかの人へのロールの割り当て</td></tr>
+      <tr><td>共同作成者（Contributor）</td><td>すべての操作。ただしロールの割り当てはできない</td></tr>
+      <tr><td>閲覧者（Reader）</td><td>見るだけ</td></tr>
+      <tr><td>ユーザー アクセス管理者</td><td>ロールの割り当てだけを管理する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>Entra のロールと Azure のロールは別物</h3>
+
+<p>「グローバル管理者」のような Entra ID のロールと、「所有者」のような Azure RBAC のロールは、別々の仕組みです。Entra のロールはテナント（ユーザーやアプリの登録）を管理する権限で、Azure のリソースへの権限は含みません。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>Entra ID のロール</th><th>Azure RBAC のロール</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>管理するもの</td><td>ユーザー、グループ、アプリの登録、ライセンス</td><td>VM、ストレージなどの Azure リソース</td></tr>
+      <tr><td>かける場所</td><td>テナント全体（一部は管理単位）</td><td>管理グループ、サブスクリプション、リソースグループ、リソース</td></tr>
+      <tr><td>例</td><td>グローバル管理者、ユーザー管理者</td><td>所有者、共同作成者、閲覧者</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>例外として、グローバル管理者は「アクセスの昇格」を有効にすると、ルートスコープ（<code>/</code>）のユーザー アクセス管理者になれます。サブスクリプションの所有者が誰もいなくなったときなどの救済用で、作業が終わったら元に戻します。</p>
+
+<p>Azure Policy も同じスコープの木にかけられ、下に継承されます。RBAC が「誰が操作できるか」を決めるのに対し、ポリシーは「どんなリソースなら作ってよいか」（許可するリージョン、必須のタグなど）を決めます。</p>
+
+<h2>課金の階層</h2>
+
+<p>課金の軸は、Microsoft との契約の種類によって階層の形が変わります。どの契約でも、一番下にサブスクリプションがぶら下がる点は同じです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>契約の種類</th><th>主な利用者</th><th>階層</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Microsoft Online Services Program（MOSA）</td><td>Web から従量課金で申し込んだ個人・小規模</td><td>課金アカウント → サブスクリプション</td></tr>
+      <tr><td>Enterprise Agreement（EA）</td><td>大企業（従来型の契約）</td><td>登録（エンロールメント） → 部門 → アカウント → サブスクリプション</td></tr>
+      <tr><td>Microsoft 顧客契約（MCA）</td><td>現在の標準的な契約</td><td>課金アカウント → 課金プロファイル → 請求書セクション → サブスクリプション</td></tr>
+      <tr><td>Microsoft Partner Agreement（MPA）</td><td>CSP パートナー経由の購入</td><td>課金アカウント（パートナー） → 顧客 → サブスクリプション</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>MCA の場合、課金プロファイルが請求書 1 通に対応し、請求書セクションでその中の費用を部署ごとなどに分けて表示します。課金の階層にも「課金アカウント所有者」「課金プロファイル共同作成者」などの専用のロールがあり、これも Azure RBAC とは別です。</p>
+
+<div class="note">課金の木と管理グループの木は、同じサブスクリプションを別の観点でぶら下げた 2 本の木です。請求書セクションを移しても管理グループは変わらず、その逆も同じです。</div>
+
+<h2>組織での分け方の例</h2>
+
+<p>Microsoft の Cloud Adoption Framework（CAF）は、組織で Azure を使い始めるときの設計の指針として「ランディングゾーン」という構成を示しています。管理グループの木は、おおむね次のような形が推奨されています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 470" width="400" role="img" aria-label="ルート管理グループの下に組織の管理グループ、その下にプラットフォーム、ランディングゾーン、サンドボックス、廃止予定の 4 つの管理グループがある。プラットフォームの下に ID・管理・接続、ランディングゾーンの下に社内向けとインターネット向けがある" font-family="sans-serif">
+    <rect x="80" y="10" width="240" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">ルート管理グループ</text>
+    <path d="M200 50 V66" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="80" y="66" width="240" height="40" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="91" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">組織の管理グループ</text>
+    <path d="M200 106 V114 H30 V422" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+
+    <path d="M30 140 H50" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="50" y="122" width="340" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="64" y="145" font-size="14" font-weight="700" fill="#1a1a1a">プラットフォーム</text>
+    <text x="380" y="145" text-anchor="end" font-size="13" fill="#65717b">全体で共有する基盤</text>
+    <text x="70" y="180" font-size="13" fill="#1a1a1a">├ ID（ドメインコントローラーなど）</text>
+    <text x="70" y="202" font-size="13" fill="#1a1a1a">├ 管理（ログ、監視）</text>
+    <text x="70" y="224" font-size="13" fill="#1a1a1a">└ 接続（ハブのネットワーク）</text>
+
+    <path d="M30 262 H50" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="50" y="244" width="340" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="64" y="267" font-size="14" font-weight="700" fill="#1a1a1a">ランディングゾーン</text>
+    <text x="380" y="267" text-anchor="end" font-size="13" fill="#65717b">業務アプリを置く</text>
+    <text x="70" y="302" font-size="13" fill="#1a1a1a">├ 社内向け（Corp）</text>
+    <text x="70" y="324" font-size="13" fill="#1a1a1a">└ インターネット向け（Online）</text>
+
+    <path d="M30 364 H50" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="50" y="346" width="340" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="64" y="369" font-size="14" font-weight="700" fill="#1a1a1a">サンドボックス</text>
+    <text x="380" y="369" text-anchor="end" font-size="13" fill="#65717b">試す場所</text>
+
+    <path d="M30 422 H50" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="50" y="404" width="340" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="64" y="427" font-size="14" font-weight="700" fill="#1a1a1a">廃止予定</text>
+    <text x="380" y="427" text-anchor="end" font-size="13" fill="#65717b">片付け待ち</text>
+  </svg>
+  <figcaption>CAF のランディングゾーンにおける管理グループの木の例。末端の管理グループの下に、用途ごとのサブスクリプションを置く。</figcaption>
+</figure>
+
+<p>ポイントは、管理グループを「部署」ではなく<strong>「かけたいポリシーが同じもの」</strong>で分けることです。たとえばインターネット向けの管理グループにはパブリック IP を許すポリシー、社内向けには禁止するポリシー、というように、木の形がそのままガバナンスの形になります。</p>
+
+<h3>サブスクリプションを分ける基準</h3>
+
+<p>サブスクリプションは 1 つにまとめるより、用途ごとに分けるのが一般的です。分ける理由になりやすいのは次のようなものです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>基準</th><th>分ける理由</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>環境（本番・開発）</td><td>本番だけ権限を絞り、開発は自由にする。開発の暴走が本番のクォータを食わない</td></tr>
+      <tr><td>アプリやチーム</td><td>費用をそのまま担当ごとに集計できる。権限の範囲もはっきりする</td></tr>
+      <tr><td>プラットフォームの役割</td><td>ネットワークのハブや監視の基盤を、業務アプリから切り離して管理する</td></tr>
+      <tr><td>上限</td><td>サブスクリプションごとのクォータやリソース数の上限に当たらないようにする</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>テナントは逆に、できるだけ 1 つにまとめるのが基本です。テナントを分けると、ユーザーやグループ、条件付きアクセスの設定もすべて分かれ、管理の手間が大きく増えます。</p>
+
+<h2>迷いやすい場面の早見表</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>場面</th><th>見ているもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ポータルで「ディレクトリの切り替え」が出る</td><td>テナント。ゲストとして別の組織に招かれている</td></tr>
+      <tr><td>ポータルでリソースが見えない</td><td>選んでいるテナントか、サブスクリプションのフィルター、または RBAC の権限</td></tr>
+      <tr><td>グローバル管理者なのに VM を作れない</td><td>Entra のロールしか持っておらず、Azure RBAC のロールがない</td></tr>
+      <tr><td>請求書が部署ごとに分かれていない</td><td>課金の階層（MCA なら課金プロファイルや請求書セクション）の設計</td></tr>
+      <tr><td>全サブスクリプションに同じルールをかけたい</td><td>管理グループに Azure Policy を割り当てる</td></tr>
+      <tr><td>サブスクリプションを別の組織へ渡したい</td><td>請求の移管とディレクトリの変更は別の操作。ロール割り当ての消失に注意</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ID（テナント）・課金（課金アカウント）・リソース管理（管理グループ以下）の 3 つの軸に分けて考える</li>
+  <li>「アカウント」は、個人の Microsoft アカウント、職場または学校アカウント、課金アカウントのどれかを指す</li>
+  <li>サブスクリプションは 1 つのテナントを信頼し、1 つの請求先を持つ。課金・アクセス・上限の境界になる</li>
+  <li>リソース管理は 管理グループ → サブスクリプション → リソースグループ → リソース の木で、RBAC とポリシーは上から継承される</li>
+  <li>Entra のロールと Azure RBAC のロール、課金のロールはそれぞれ別の仕組み</li>
+  <li>組織ではテナントは 1 つ、サブスクリプションは用途ごとに分け、管理グループの木でガバナンスをかける</li>
+</ul>
+
+<p>契約の種類、名称、上限の数値は 2026 年 12 月時点の理解に基づくもので、変わることがあります。数値を使うときは公式ドキュメントで確かめます。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://learn.microsoft.com/ja-jp/azure/governance/management-groups/overview">Microsoft Learn: 管理グループとは</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/azure/azure-resource-manager/management/overview">Microsoft Learn: Azure Resource Manager とは</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/entra/fundamentals/how-subscriptions-associated-directory">Microsoft Learn: Azure サブスクリプションを Microsoft Entra テナントに関連付けまたは追加する</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/azure/role-based-access-control/rbac-and-directory-admin-roles">Microsoft Learn: Azure のロール、Microsoft Entra のロール、従来のサブスクリプション管理者のロール</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/azure/role-based-access-control/elevate-access-global-admin">Microsoft Learn: すべての Azure サブスクリプションと管理グループを管理する目的でアクセス権限を昇格させる</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/azure/cost-management-billing/manage/view-all-accounts">Microsoft Learn: 課金アカウントと課金スコープ</a></li>
+  <li><a href="https://learn.microsoft.com/ja-jp/azure/cloud-adoption-framework/ready/landing-zone/design-area/resource-org-management-groups">Microsoft Learn: CAF 管理グループの設計</a></li>
+</ul>
