@@ -1,0 +1,278 @@
+<!--
+title: Java の型と変数：プリミティブ型と参照型
+date: 2026-12-09
+tags: [java, type-system]
+series: Java の基礎
+order: 2
+cover: input-numbers, label, abacus
+summary: Java の型を、値そのものを持つプリミティブ型と、オブジェクトへの参照を持つ参照型に分けて整理する。8 つのプリミティブ型、型変換、null、== と equals の違い、ラッパークラスとオートボクシング、var、final、String の性質まで。
+-->
+<p>Java の変数には必ず型があり、型は<strong>プリミティブ型と参照型の 2 種類</strong>に分かれます。プリミティブ型の変数は数値などの値そのものを持ち、参照型の変数はオブジェクトの置き場所（参照）を持ちます。</p>
+
+<p>この違いが分かると、<code>==</code> と <code>equals</code> の使い分け、<code>null</code> で落ちる理由、メソッドに渡した値が書き換わる・書き換わらない理由が、すべて同じ理屈で説明できます。シリーズの全体像は「<a href="../java-overview/">Java の全体像</a>」にまとめています。</p>
+
+<h2>型は 2 種類：プリミティブ型と参照型</h2>
+
+<p>変数に何が入っているかを図にすると、違いがはっきりします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="変数 count には値 5 がそのまま入っている。変数 name には参照が入っていて、その矢印の先にヒープ上の String オブジェクト Java がある" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="140" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="13" fill="#65717b">変数</text>
+    <text x="30" y="70" font-size="14" fill="#1a1a1a">int count</text>
+    <rect x="200" y="50" width="120" height="32" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="260" y="71" text-anchor="middle" font-size="14" fill="#1a1a1a">5</text>
+    <text x="30" y="118" font-size="14" fill="#1a1a1a">String name</text>
+    <rect x="200" y="98" width="120" height="32" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="260" y="119" text-anchor="middle" font-size="14" fill="#1a1a1a">参照</text>
+    <path d="M260 130 V214" stroke="#3ea8ff" stroke-width="2"/>
+    <path d="M253 208 L260 218 L267 208" fill="none" stroke="#3ea8ff" stroke-width="2"/>
+    <rect x="10" y="170" width="380" height="120" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="194" font-size="13" fill="#65717b">ヒープ（オブジェクトの置き場所）</text>
+    <rect x="180" y="222" width="160" height="50" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="260" y="244" text-anchor="middle" font-size="13" fill="#65717b">String オブジェクト</text>
+    <text x="260" y="263" text-anchor="middle" font-size="14" fill="#1a1a1a">"Java"</text>
+  </svg>
+  <figcaption>プリミティブ型の変数は値そのものを、参照型の変数はオブジェクトへの参照を持つ。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>プリミティブ型</th><th>参照型</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>変数が持つもの</td><td>値そのもの</td><td>オブジェクトへの参照</td></tr>
+      <tr><td>種類</td><td>決まった 8 つだけ</td><td>クラス、インターフェース、配列、enum、record など</td></tr>
+      <tr><td>名前の書き方</td><td>小文字（<code>int</code>、<code>double</code>）</td><td>大文字始まり（<code>String</code>、<code>List</code>）</td></tr>
+      <tr><td>null</td><td>入れられない</td><td>入れられる（何も指していない状態）</td></tr>
+      <tr><td>メソッド</td><td>持たない</td><td>持つ（<code>name.length()</code> など）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>8 つのプリミティブ型</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>型</th><th>大きさ</th><th>入るもの</th><th>リテラルの例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>byte</code></td><td>8 ビット</td><td>-128〜127 の整数</td><td><code>(byte) 10</code></td></tr>
+      <tr><td><code>short</code></td><td>16 ビット</td><td>約 ±3 万の整数</td><td><code>(short) 1000</code></td></tr>
+      <tr><td><code>int</code></td><td>32 ビット</td><td>約 ±21 億の整数。整数の標準</td><td><code>42</code>、<code>1_000_000</code></td></tr>
+      <tr><td><code>long</code></td><td>64 ビット</td><td>約 ±922 京の整数</td><td><code>42L</code></td></tr>
+      <tr><td><code>float</code></td><td>32 ビット</td><td>単精度の浮動小数点数</td><td><code>3.14f</code></td></tr>
+      <tr><td><code>double</code></td><td>64 ビット</td><td>倍精度の浮動小数点数。小数の標準</td><td><code>3.14</code></td></tr>
+      <tr><td><code>char</code></td><td>16 ビット</td><td>UTF-16 の 1 単位（1 文字）</td><td><code>'A'</code></td></tr>
+      <tr><td><code>boolean</code></td><td>規定なし</td><td><code>true</code> か <code>false</code></td><td><code>true</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ふだん使うのは、整数なら <code>int</code>（足りなければ <code>long</code>）、小数なら <code>double</code> です。大きさは OS や CPU によらず、どの環境でも同じです。</p>
+
+<h3>整数のあふれと小数の誤差</h3>
+
+<p>整数の計算が型の範囲を超えても、エラーにはならず、黙って反対側に回り込みます。小数は 2 進数で表すため、10 進数のきりのよい値でも誤差が出ます。</p>
+
+<pre><code class="language-java">int max = Integer.MAX_VALUE;        // 2147483647
+System.out.println(max + 1);        // -2147483648（あふれて負になる）
+System.out.println(Math.addExact(max, 1)); // ArithmeticException で止まる
+
+System.out.println(0.1 + 0.2);      // 0.30000000000000004</code></pre>
+
+<p>あふれを見逃したくない計算には <code>Math.addExact</code> などを使います。金額のように誤差が許されない値は、<code>double</code> ではなく <code>BigDecimal</code> で扱います。</p>
+
+<h3>型変換</h3>
+
+<p>小さい型から大きい型へは、自動で変換されます（拡大変換）。大きい型から小さい型へは、値が欠けるおそれがあるので、キャストで明示しないとコンパイルエラーになります（縮小変換）。</p>
+
+<pre><code class="language-java">int i = 100;
+long l = i;           // OK：int → long は自動
+double d = i;         // OK：int → double も自動
+
+double price = 9.99;
+int n = (int) price;  // キャストが必要。小数点以下は切り捨てで 9
+
+System.out.println(5 / 2);    // 2（int どうしの割り算は整数）
+System.out.println(5 / 2.0);  // 2.5（片方が double なら double）</code></pre>
+
+<h2>参照型と null</h2>
+
+<p>プリミティブ型以外は、すべて参照型です。参照型の変数には <code>null</code>（どのオブジェクトも指していない）を入れられます。<code>null</code> の変数でメソッドを呼ぶと、<code>NullPointerException</code>（NPE）が起きます。</p>
+
+<pre><code class="language-java">String name = null;
+name.length();  // NullPointerException</code></pre>
+
+<p>Java 14 以降は、NPE のメッセージに「どの変数が null だったか」が表示されるようになり、原因を追いやすくなりました。null になりうる値をどう扱うかは、7 本目で扱う <code>Optional</code> も関係します。</p>
+
+<h3>メソッドに渡すと何が起きるか</h3>
+
+<p>Java の引数は、<strong>いつでも値のコピーが渡されます</strong>。参照型の場合、コピーされるのは参照（矢印）なので、オブジェクトの中身を変えると呼び出し元からも見えますが、変数に別のオブジェクトを入れ直しても呼び出し元には影響しません。</p>
+
+<pre><code class="language-java">static void change(int x, List&lt;String&gt; list) {
+    x = 99;                  // 呼び出し元の変数は変わらない
+    list.add("added");       // 同じオブジェクトを指しているので、呼び出し元にも見える
+    list = new ArrayList&lt;&gt;(); // 引数の変数を付け替えるだけ。呼び出し元は元のリストのまま
+}</code></pre>
+
+<h2>== と equals の違い</h2>
+
+<p><code>==</code> は変数に入っているものを比べます。プリミティブ型なら値を比べますが、参照型では「同じオブジェクトを指しているか」を比べます。中身が同じかを比べたいときは <code>equals</code> を使います。</p>
+
+<figure>
+  <svg viewBox="0 0 400 230" width="400" role="img" aria-label="変数 a と b がそれぞれ別の String オブジェクトを指している。どちらも中身は abc。a == b は false、a.equals(b) は true" font-family="sans-serif">
+    <rect x="30" y="10" width="140" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="100" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">a</text>
+    <rect x="230" y="10" width="140" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="300" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">b</text>
+    <path d="M100 50 V82" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M93 76 L100 86 L107 76" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M300 50 V82" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M293 76 L300 86 L307 76" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="30" y="90" width="140" height="48" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="100" y="119" text-anchor="middle" font-size="14" fill="#1a1a1a">"abc"</text>
+    <rect x="230" y="90" width="140" height="48" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="300" y="119" text-anchor="middle" font-size="14" fill="#1a1a1a">"abc"</text>
+    <rect x="10" y="158" width="380" height="64" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="184" text-anchor="middle" font-size="14" fill="#1a1a1a">a == b → false（別のオブジェクト）</text>
+    <text x="200" y="208" text-anchor="middle" font-size="14" fill="#1a1a1a">a.equals(b) → true（中身が同じ）</text>
+  </svg>
+  <figcaption>参照型の == は「同じものか」、equals は「中身が等しいか」を比べる。</figcaption>
+</figure>
+
+<pre><code class="language-java">String a = new String("abc");
+String b = new String("abc");
+System.out.println(a == b);       // false
+System.out.println(a.equals(b));  // true
+
+String c = "abc";
+String d = "abc";
+System.out.println(c == d);       // true になるが、たまたま</code></pre>
+
+<p>最後の例が <code>true</code> になるのは、同じ文字列リテラルは JVM が 1 つのオブジェクトを使い回すからです。こうした内部の都合に頼らず、<strong>参照型の比較は常に <code>equals</code></strong> と覚えておけば間違えません。null かもしれない値どうしを比べるときは <code>Objects.equals(a, b)</code> が安全です。自分で作るクラスで <code>equals</code> を使えるようにする方法は、3 本目で扱います。</p>
+
+<h2>ラッパークラスとオートボクシング</h2>
+
+<p>プリミティブ型にはそれぞれ、値を包んでオブジェクトとして扱うためのラッパークラスがあります。<code>List</code> などのコレクションは参照型しか入れられないので、数値を入れるときはラッパークラスを使います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>プリミティブ型</th><th>ラッパークラス</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>int</code></td><td><code>Integer</code></td></tr>
+      <tr><td><code>long</code> / <code>double</code> / <code>boolean</code></td><td><code>Long</code> / <code>Double</code> / <code>Boolean</code></td></tr>
+      <tr><td><code>char</code></td><td><code>Character</code></td></tr>
+      <tr><td><code>byte</code> / <code>short</code> / <code>float</code></td><td><code>Byte</code> / <code>Short</code> / <code>Float</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>プリミティブ型とラッパークラスの変換は、コンパイラが自動で入れてくれます。これをオートボクシング（包む）とアンボクシング（取り出す）と呼びます。</p>
+
+<pre><code class="language-java">List&lt;Integer&gt; scores = new ArrayList&lt;&gt;();
+scores.add(80);            // int → Integer（オートボクシング）
+int first = scores.get(0); // Integer → int（アンボクシング）</code></pre>
+
+<h3>ボクシングの落とし穴</h3>
+
+<p>自動で変換されるぶん、見えないところで問題が起きます。</p>
+
+<ul>
+  <li><code>null</code> の <code>Integer</code> を <code>int</code> に取り出そうとすると、NPE が起きる</li>
+  <li><code>Integer</code> どうしを <code>==</code> で比べると、-128〜127 の範囲だけ同じオブジェクトが使い回されるため、小さい数では <code>true</code>、大きい数では <code>false</code> になる</li>
+  <li>大量の数値をラッパークラスで扱うと、オブジェクトの生成でメモリと時間を余計に使う</li>
+</ul>
+
+<pre><code class="language-java">Integer x = 127, y = 127;
+System.out.println(x == y);       // true
+Integer p = 128, q = 128;
+System.out.println(p == q);       // false
+System.out.println(p.equals(q));  // true</code></pre>
+
+<h2>var：ローカル変数の型推論</h2>
+
+<p>Java 10 からは、ローカル変数の宣言で型の代わりに <code>var</code> と書けます。右辺から型をコンパイラが決めるだけで、型が実行時に変わる動的型付けになるわけではありません。</p>
+
+<pre><code class="language-java">var names = new ArrayList&lt;String&gt;();  // ArrayList&lt;String&gt; 型になる
+names = "abc";                         // コンパイルエラー：型は途中で変わらない
+
+var count = 0;    // int
+var total = 0L;   // long</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>使える</th><th>使えない</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>メソッドの中のローカル変数、<code>for</code> の変数、try-with-resources の変数</td><td>フィールド、メソッドの引数と戻り値、初期値のない宣言、<code>null</code> だけの初期化</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>右辺を見れば型が明らかなとき（<code>new</code> している、など）に使うと、読みやすくなります。メソッドの戻り値を受けるときのように型が見えなくなる場面では、型を書いた方が親切です。</p>
+
+<h2>final と定数</h2>
+
+<p><code>final</code> を付けた変数には、一度しか代入できません。参照型の場合、変えられないのは「どのオブジェクトを指すか」で、オブジェクトの中身は変えられる点に注意します。</p>
+
+<pre><code class="language-java">final List&lt;String&gt; list = new ArrayList&lt;&gt;();
+list.add("ok");            // OK：中身は変えられる
+list = new ArrayList&lt;&gt;();  // コンパイルエラー：付け替えはできない
+
+// クラスで共有する定数は static final で、名前は大文字とアンダースコア
+static final int MAX_RETRY = 3;</code></pre>
+
+<p>ローカル変数とフィールドで、初期値の扱いも違います。フィールドは代入しなくても <code>0</code>・<code>false</code>・<code>null</code> などの既定値が入りますが、ローカル変数は代入する前に読むとコンパイルエラーになります。</p>
+
+<h2>String は不変</h2>
+
+<p><code>String</code> は参照型ですが、特別な扱いが多い型です。いちばん大事な性質は、<strong>一度作った文字列の中身は変えられない</strong>（不変）ことです。<code>toUpperCase()</code> や <code>+</code> での連結は、元の文字列を変えずに新しい文字列を作って返します。</p>
+
+<pre><code class="language-java">String s = "java";
+s.toUpperCase();          // 結果を捨てているので s は "java" のまま
+s = s.toUpperCase();      // 新しい文字列 "JAVA" に付け替える
+
+// ループで何度も連結するときは StringBuilder を使う
+var sb = new StringBuilder();
+for (int i = 0; i &lt; 3; i++) {
+    sb.append(i).append(",");
+}
+String result = sb.toString(); // "0,1,2,"</code></pre>
+
+<p>Java 15 からは、複数行の文字列をテキストブロック（<code>"""</code> で囲む）で書けます。JSON や SQL を埋め込むときに、改行や引用符をエスケープせずに済みます。</p>
+
+<pre><code class="language-java">String json = """
+    {
+      "name": "example",
+      "count": 3
+    }
+    """;</code></pre>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>型はプリミティブ型（値そのもの）と参照型（オブジェクトへの参照）の 2 種類</li>
+  <li>プリミティブ型は 8 つ。ふだんは <code>int</code>・<code>long</code>・<code>double</code>・<code>boolean</code>。整数のあふれと小数の誤差に注意し、金額は <code>BigDecimal</code></li>
+  <li>参照型には <code>null</code> が入り、null でメソッドを呼ぶと NPE になる</li>
+  <li>引数は常に値のコピー。参照型ではコピーされるのが参照なので、中身の変更は呼び出し元にも見える</li>
+  <li>参照型の比較は <code>==</code> ではなく <code>equals</code></li>
+  <li>ラッパークラスとの変換は自動だが、null のアンボクシングと <code>Integer</code> の <code>==</code> に注意</li>
+  <li><code>var</code> は型推論で、静的型付けのまま。<code>final</code> は再代入の禁止で、中身の不変ではない</li>
+  <li><code>String</code> は不変。繰り返しの連結は <code>StringBuilder</code>、複数行はテキストブロック</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-4.html">The Java Language Specification, Java SE 25: Chapter 4. Types, Values, and Variables</a></li>
+  <li><a href="https://dev.java/learn/language-basics/primitive-types/">dev.java: Primitive Types</a></li>
+  <li><a href="https://openjdk.org/jeps/286">JEP 286: Local-Variable Type Inference</a></li>
+  <li><a href="https://openjdk.org/jeps/358">JEP 358: Helpful NullPointerExceptions</a></li>
+  <li><a href="https://openjdk.org/jeps/378">JEP 378: Text Blocks</a></li>
+</ul>
