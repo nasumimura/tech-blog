@@ -1,0 +1,241 @@
+<!--
+title: Java の全体像：JDK・JVM とプログラムが動くまで
+date: 2026-12-09
+tags: [java, jvm]
+series: Java の基礎
+order: 1
+cover: hot-beverage, gear, package
+summary: Java の基礎シリーズの入口。JDK・JRE・JVM の関係、ソースコードがバイトコードになり JVM で動くまでの流れ、最小のプログラム、リリースの周期と LTS、JDK の配布元の選び方を整理する。
+-->
+<p>Java は、ソースコードを一度<strong>バイトコード</strong>という中間の形にコンパイルし、それを各 OS の上の JVM（Java 仮想マシン）が実行する言語です。この 2 段構えのおかげで、同じコンパイル結果が Windows でも Linux でも macOS でも動きます。</p>
+
+<p>この記事は「Java の基礎」シリーズの入口として、Java を動かすための道具（JDK）と、プログラムが動くまでの流れ、バージョンの考え方をまとめます。文法の話は 2 本目以降で扱います。内容は 2026 年 12 月時点の最新 LTS である Java 25 を基準にしています。</p>
+
+<h2>Java の特徴</h2>
+
+<p>Java は 1995 年に Sun Microsystems が公開し、現在は Oracle が中心となって、オープンソースの OpenJDK として開発されています。大きな特徴は次の 4 つです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>特徴</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>静的型付け</td><td>変数や引数の型をコンパイル時に確かめる。型の間違いは実行前に見つかる</td></tr>
+      <tr><td>オブジェクト指向</td><td>プログラムをクラスとオブジェクトの組み合わせで作る</td></tr>
+      <tr><td>JVM の上で動く</td><td>バイトコードにコンパイルし、JVM が実行する。OS ごとに作り直さなくてよい</td></tr>
+      <tr><td>メモリの自動管理</td><td>使わなくなったオブジェクトはガベージコレクション（GC）が片付ける。自分で解放しない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>名前が似ている JavaScript とは、文法の一部が似ているだけの別の言語です。</p>
+
+<h2>JDK・JRE・JVM の関係</h2>
+
+<p>Java の道具立ては 3 つの言葉で説明されます。外側ほど多くのものを含む、入れ子の関係です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="JDK の中に JRE があり、JRE の中に JVM がある入れ子の関係。JDK は開発ツール、JRE は標準ライブラリ、JVM はバイトコードの実行を受け持つ" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="310" rx="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="28" y="40" font-size="16" font-weight="700" fill="#1a1a1a">JDK</text>
+    <text x="28" y="62" font-size="13" fill="#65717b">開発に使う一式</text>
+    <text x="28" y="82" font-size="13" fill="#65717b">javac（コンパイラ）、jar、jshell、jlink など</text>
+    <rect x="30" y="100" width="340" height="200" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="48" y="128" font-size="16" font-weight="700" fill="#1a1a1a">JRE</text>
+    <text x="48" y="150" font-size="13" fill="#65717b">実行に必要なもの</text>
+    <text x="48" y="170" font-size="13" fill="#65717b">標準ライブラリ（java.lang、java.util など）</text>
+    <rect x="50" y="190" width="300" height="90" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="68" y="218" font-size="16" font-weight="700" fill="#1a1a1a">JVM</text>
+    <text x="68" y="242" font-size="13" fill="#65717b">バイトコードを読み込んで実行する</text>
+    <text x="68" y="262" font-size="13" fill="#65717b">JIT コンパイラ、ガベージコレクション</text>
+  </svg>
+  <figcaption>JDK ⊃ JRE ⊃ JVM。開発する人は JDK を入れれば全部そろう。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>名前</th><th>正式名</th><th>役割</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>JDK</td><td>Java Development Kit</td><td>開発用の一式。コンパイラや各種ツールと、実行環境を含む</td></tr>
+      <tr><td>JRE</td><td>Java Runtime Environment</td><td>実行用の一式。JVM と標準ライブラリ</td></tr>
+      <tr><td>JVM</td><td>Java Virtual Machine</td><td>バイトコードを実行するプログラム。OS ごとに別の実装がある</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note">Java 11 以降、Oracle は JRE を単体では配布していません。開発でも実行でも JDK を入れるのが基本です。配布用に小さな実行環境が欲しいときは、JDK の <code>jlink</code> で必要なモジュールだけを集めた実行環境を作ります。</div>
+
+<h2>ソースコードが動くまで</h2>
+
+<p>Java のプログラムは、コンパイルと実行の 2 段階で動きます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 452" width="400" role="img" aria-label="Hello.java を javac でコンパイルして Hello.class のバイトコードを作り、JVM がクラスローダーで読み込み、検証し、インタプリターと JIT コンパイラで実行する" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="34" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Hello.java</text>
+    <text x="200" y="53" text-anchor="middle" font-size="13" fill="#65717b">人が書くソースコード</text>
+    <path d="M200 62 V88" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 82 L200 92 L207 82" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="82" font-size="13" fill="#65717b">javac でコンパイル</text>
+    <rect x="10" y="96" width="380" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="120" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Hello.class</text>
+    <text x="200" y="139" text-anchor="middle" font-size="13" fill="#65717b">バイトコード（OS に依存しない）</text>
+    <path d="M200 148 V174" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 168 L200 178 L207 168" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="168" font-size="13" fill="#65717b">java コマンドで実行</text>
+    <rect x="10" y="182" width="380" height="216" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="28" y="206" font-size="15" font-weight="700" fill="#1a1a1a">JVM</text>
+    <rect x="30" y="218" width="340" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="245" text-anchor="middle" font-size="13" fill="#1a1a1a">1. クラスローダーが .class を読み込む</text>
+    <rect x="30" y="272" width="340" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="299" text-anchor="middle" font-size="13" fill="#1a1a1a">2. バイトコードが正しい形かを検証する</text>
+    <rect x="30" y="326" width="340" height="60" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="350" text-anchor="middle" font-size="13" fill="#1a1a1a">3. インタプリターで実行し、よく通る部分は</text>
+    <text x="200" y="370" text-anchor="middle" font-size="13" fill="#1a1a1a">JIT コンパイラが機械語にして速くする</text>
+    <path d="M200 398 V418" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 412 L200 422 L207 412" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="444" text-anchor="middle" font-size="14" fill="#1a1a1a">OS と CPU の上で動く</text>
+  </svg>
+  <figcaption>コンパイルは一度だけ。できた .class は、どの OS の JVM でも同じように動く。</figcaption>
+</figure>
+
+<h3>バイトコードと JVM</h3>
+
+<p>バイトコードは、特定の CPU ではなく JVM のための命令の並びです。OS や CPU の違いは JVM が吸収するので、<code>.class</code> ファイルを作り直さずに別の OS へ持っていけます。これが「Write once, run anywhere」と呼ばれる Java の性質です。</p>
+
+<h3>JIT コンパイラ</h3>
+
+<p>JVM は最初、バイトコードを 1 命令ずつ解釈して実行します。何度も呼ばれるメソッドを見つけると、JIT（Just-In-Time）コンパイラがその部分を実行中に機械語へ変換し、以後はそれを使います。そのため Java のプログラムは、起動直後より、しばらく動いたあとの方が速くなります。標準の JVM である HotSpot では、軽く速く変換する C1 と、時間をかけて強く最適化する C2 の 2 つを段階的に使います。</p>
+
+<h2>最小のプログラムと実行のしかた</h2>
+
+<p>昔からの書き方では、クラスを 1 つ作り、その中に <code>public static void main(String[] args)</code> というメソッドを書きます。プログラムはこの <code>main</code> から始まります。</p>
+
+<pre data-file="Hello.java"><code class="language-java">public class Hello {
+    public static void main(String[] args) {
+        System.out.println("Hello, Java");
+    }
+}</code></pre>
+
+<pre><code class="language-bash">javac Hello.java   # Hello.class ができる
+java Hello         # クラス名を指定して実行する（.class は付けない）</code></pre>
+
+<p><code>public</code> なクラスの名前とファイル名は一致させる決まりがあります。<code>Hello</code> クラスなら <code>Hello.java</code> です。</p>
+
+<h3>Java 25 からの短い書き方</h3>
+
+<p>Java 25 では、小さなプログラムをクラス宣言なしで書けるようになりました（コンパクトソースファイルとインスタンス main メソッド。JEP 512）。学習やちょっとしたスクリプトに向いた書き方です。</p>
+
+<pre data-file="Hello.java"><code class="language-java">void main() {
+    IO.println("Hello, Java");
+}</code></pre>
+
+<p><code>IO</code> は Java 25 で <code>java.lang</code> に入った、コンソールの入出力を簡単にするクラスです。大きなプログラムでは、従来どおりクラスを宣言して書きます。</p>
+
+<h3>コンパイルせずに直接実行する</h3>
+
+<p>Java 11 以降は、ソースファイルを <code>java</code> コマンドに直接渡して実行できます。裏でメモリ上にコンパイルしてから実行するので、<code>.class</code> ファイルは残りません。Java 22 からは、複数のソースファイルからなるプログラムもこの方法で動かせます。</p>
+
+<pre><code class="language-bash">java Hello.java</code></pre>
+
+<p>1 行ずつ試したいときは、JDK に入っている対話環境 <code>jshell</code> が便利です。</p>
+
+<h2>バージョンと LTS</h2>
+
+<p>Java は <strong>6 か月ごと（3 月と 9 月）に新しいバージョンが出ます</strong>。そのうち 2 年に 1 回（9 月）のものが LTS（長期サポート）版で、各社が何年も修正を出し続けます。LTS でない版は、次の版が出ると更新が止まります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>LTS 版</th><th>リリース</th><th>この版で入った主な機能（例）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Java 8</td><td>2014 年 3 月</td><td>ラムダ式、Stream API</td></tr>
+      <tr><td>Java 11</td><td>2018 年 9 月</td><td>ソースファイルの直接実行、HTTP クライアント</td></tr>
+      <tr><td>Java 17</td><td>2021 年 9 月</td><td>record、sealed クラス（正式化）</td></tr>
+      <tr><td>Java 21</td><td>2023 年 9 月</td><td>仮想スレッド、switch のパターンマッチング</td></tr>
+      <tr><td>Java 25</td><td>2025 年 9 月</td><td>コンパクトソースファイル、モジュールのインポート宣言</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>業務のアプリでは、LTS 版を選び、次の LTS 版が出たら計画的に上げていくのが一般的です。古い資料の書き方が今は短く書けることも多いので、資料を読むときは何版の話かを確かめます。</p>
+
+<h3>手元のバージョンを確かめる</h3>
+
+<pre><code class="language-bash">java -version    # 実行に使われる JVM のバージョン
+javac -version   # コンパイラのバージョン</code></pre>
+
+<p>複数の JDK を入れていると、<code>java</code> と <code>javac</code> で違う版が使われていることがあります。どの JDK を使うかは、環境変数 <code>JAVA_HOME</code> と <code>PATH</code> で決まります。</p>
+
+<h2>JDK はどこから入手するか</h2>
+
+<p>JDK の中身は、どれもオープンソースの OpenJDK から作られています。複数の企業や団体が、それをビルドして配布しています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>配布物</th><th>提供元</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Eclipse Temurin</td><td>Eclipse Adoptium（業界団体のプロジェクト）</td></tr>
+      <tr><td>Amazon Corretto</td><td>Amazon</td></tr>
+      <tr><td>Microsoft Build of OpenJDK</td><td>Microsoft</td></tr>
+      <tr><td>Azul Zulu</td><td>Azul</td></tr>
+      <tr><td>Oracle OpenJDK ビルド（jdk.java.net）</td><td>Oracle。最新版のみで、次の版が出ると更新が止まる</td></tr>
+      <tr><td>Oracle JDK</td><td>Oracle。商用サポート付き</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>機能の差はほとんどなく、違いは更新を何年続けるかとライセンスの条件です。特に Oracle JDK は、版や時期によって無償で使える条件が変わってきたので、業務で使う前に最新の条件を確かめます。迷ったら、無償で LTS の更新が続く Temurin や Corretto を選ぶのが無難です。</p>
+
+<h2>シリーズの地図</h2>
+
+<p>このシリーズでは、次の順で Java の基礎を見ていきます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>順番</th><th>テーマ</th><th>扱うこと</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1</td><td>Java の全体像（この記事）</td><td>JDK・JVM、動くまでの流れ、バージョン</td></tr>
+      <tr><td>2</td><td>型と変数</td><td>プリミティブ型と参照型、ラッパークラス、<code>var</code>、<code>==</code> と <code>equals</code></td></tr>
+      <tr><td>3</td><td>クラスとオブジェクト</td><td>コンストラクタ、アクセス修飾子、<code>static</code>、パッケージ、<code>record</code></td></tr>
+      <tr><td>4</td><td>継承・インターフェース・ポリモーフィズム</td><td>抽象クラスとインターフェースの使い分け、<code>sealed</code></td></tr>
+      <tr><td>5</td><td>例外処理</td><td>検査例外と非検査例外、try-with-resources</td></tr>
+      <tr><td>6</td><td>コレクションとジェネリクス</td><td>List・Set・Map の選び方、型パラメータ</td></tr>
+      <tr><td>7</td><td>ラムダ式と Stream API</td><td>関数型インターフェース、Stream、<code>Optional</code></td></tr>
+      <tr><td>8</td><td>ビルドと実行</td><td>Maven・Gradle、依存関係、JAR</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Java はソースコードをバイトコードにコンパイルし、JVM が実行する。同じ .class がどの OS でも動く</li>
+  <li>JDK ⊃ JRE ⊃ JVM。開発でも実行でも JDK を入れるのが基本</li>
+  <li>JVM は最初インタプリターで実行し、よく通る部分を JIT コンパイラで機械語にする</li>
+  <li><code>javac</code> でコンパイルして <code>java</code> で実行する。<code>java Hello.java</code> で直接実行もできる</li>
+  <li>6 か月ごとにリリースされ、2 年ごとの LTS 版（8、11、17、21、25）を使うのが一般的</li>
+  <li>JDK は OpenJDK をもとに各社が配布している。違いは更新期間とライセンス</li>
+</ul>
+
+<p>バージョンの情報と配布物の条件は 2026 年 12 月時点のもので、変わることがあります。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://openjdk.org/">OpenJDK</a></li>
+  <li><a href="https://openjdk.org/projects/jdk/25/">OpenJDK: JDK 25</a></li>
+  <li><a href="https://openjdk.org/jeps/512">JEP 512: Compact Source Files and Instance Main Methods</a></li>
+  <li><a href="https://openjdk.org/jeps/330">JEP 330: Launch Single-File Source-Code Programs</a></li>
+  <li><a href="https://openjdk.org/jeps/458">JEP 458: Launch Multi-File Source-Code Programs</a></li>
+  <li><a href="https://www.oracle.com/java/technologies/java-se-support-roadmap.html">Oracle: Java SE サポート・ロードマップ</a></li>
+  <li><a href="https://adoptium.net/">Eclipse Adoptium（Temurin）</a></li>
+</ul>
