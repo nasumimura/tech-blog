@@ -1,0 +1,417 @@
+<!--
+title: Claude Code でファームウェア開発のループを回す
+date: 2026-12-09
+tags: [claude-code, microcontroller, electronics]
+series: AI でハードウェア開発
+order: 5
+cover: repeat-button, robot, electric-plug
+summary: マイコンのファームウェアを Claude Code に書かせ、ビルド・書き込み・シリアルログの確認まで自分で回させるための道具と決まりごと。arduino-cli・PlatformIO・ESP-IDF・mpremote、タイムアウト付きのログ取得、Wokwi シミュレーター、MCP、WSL2 の usbipd、CLAUDE.md に書くことをまとめる。
+-->
+
+<p>ソフトウェア開発で AI エージェントが力を発揮するのは、「コードを書く → 機械が確かめる → 直す」を人の手を介さずに何周も回せるからです。マイコンのファームウェアでも、同じループを回せます。この記事では、そのために必要な道具と、エージェントが詰まらないための決まりごとを整理します。</p>
+
+<p>シリーズ「AI でハードウェア開発」の 5 本目です。マイコンの入出力は「<a href="../microcontroller-io/">マイコンの入出力と通信方式</a>」、ループで使う測定の道具は次の「<a href="../electronics-tools/">電子工作の道具と測定</a>」で扱います。コマンドの書き方は 2026 年 12 月時点の各公式ドキュメントにもとづきます。</p>
+
+<h2>ファームウェア開発のループの全体像</h2>
+
+<p>エージェントが自分で回せるループは、次の 5 段階でできています。どの段階もコマンド 1 つで実行でき、結果が文字で返ってくることが大事です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="ループの 5 段階。コードを書く、ビルド、シミュレーターか実機で動かす、シリアルログを読む、合否を判定する。失敗なら最初に戻って直す" font-family="sans-serif">
+    <defs>
+      <marker id="ccfw-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="10" width="290" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="35" y="32">1. AI がコードを書く・直す</text>
+      <text x="35" y="50" font-size="13" fill="#65717b">Claude Code がファイルを編集</text>
+      <line x1="165" y1="60" x2="165" y2="80" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccfw-arrow)"/>
+      <rect x="20" y="84" width="290" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="35" y="106">2. ビルド</text>
+      <text x="35" y="124" font-size="13" fill="#65717b">コンパイルエラーはここで返る</text>
+      <line x1="165" y1="134" x2="165" y2="154" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccfw-arrow)"/>
+      <rect x="20" y="158" width="290" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="35" y="180">3. 動かす</text>
+      <text x="35" y="198" font-size="13" fill="#65717b">シミュレーター、または実機に書き込み</text>
+      <line x1="165" y1="208" x2="165" y2="228" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccfw-arrow)"/>
+      <rect x="20" y="232" width="290" height="50" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="35" y="254" font-weight="700">4. シリアルログを読む</text>
+      <text x="35" y="272" font-size="13" fill="#65717b">時間を区切ってファイルに残す</text>
+      <line x1="165" y1="282" x2="165" y2="302" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccfw-arrow)"/>
+      <rect x="20" y="306" width="290" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="35" y="328">5. 合否を判定する</text>
+      <text x="35" y="346" font-size="13" fill="#65717b">ログに決めた目印が出たか</text>
+    </g>
+    <path d="M310 331 H360 V35 H316" fill="none" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#ccfw-arrow)"/>
+    <text x="20" y="385" font-size="13" fill="#65717b">点線の矢印：失敗なら 1 に戻って直す</text>
+    <text x="20" y="407" font-size="13" fill="#65717b">配線・電源・測定はループの外で人が受け持つ</text>
+  </svg>
+  <figcaption>エージェントが自分で回すループ。4 のログが返ってこないと、ループはそこで止まる。</figcaption>
+</figure>
+
+<p>ソフトウェアとの違いは 3 と 4 です。プログラムはパソコンの中ではなくマイコンの上で動くので、結果はシリアル通信で送られてくるログを読んで知るしかありません。<strong>ループを止めずに回せるかどうかは、ログを確実に受け取れるかで決まります</strong>。</p>
+
+<p>一方で、配線を組む、電源を入れる、テスターで電圧を測るといった物理的な作業は、エージェントにはできません。ループの外側で人が受け持つ部分です。</p>
+
+<h2>ビルドと書き込みをコマンドで行う 4 つの道具</h2>
+
+<p>エージェントは画面のボタンを押せないので、ビルドと書き込みをコマンドラインで実行できる道具を使います。よく使われるのは次の 4 つです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>道具</th><th>向いている場面</th><th>書く言語</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>arduino-cli</td><td>Arduino IDE と同じ資産（ボード定義・ライブラリ）をコマンドで使う</td><td>Arduino（C++）</td></tr>
+      <tr><td>PlatformIO</td><td>多くのボードを 1 つの設定ファイル（<code>platformio.ini</code>）で扱う</td><td>Arduino・各社の SDK</td></tr>
+      <tr><td>ESP-IDF（<code>idf.py</code>）</td><td>ESP32 系を公式 SDK で細かく制御する</td><td>C</td></tr>
+      <tr><td>mpremote</td><td>MicroPython のボードでスクリプトをすぐ試す</td><td>Python</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>どれを選んでもループの形は同じです。以下のコマンドは各公式ドキュメントに載っているオプションだけを使っています。ポート名の <code>/dev/ttyACM0</code> は例で、実際の名前は環境によって変わります（後述）。</p>
+
+<h3>arduino-cli</h3>
+
+<p>ボードは FQBN（Fully Qualified Board Name）という <code>パッケージ:アーキテクチャ:ボード</code> 形式の名前で指定します。ESP32 系を使うときは、Espressif が公開しているボードマネージャーの URL を <code>--additional-urls</code> で渡してから、コアをインストールします。</p>
+
+<pre><code class="language-bash"># ESP32 用のコアを入れる（最初の 1 回）
+arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core install esp32:esp32 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+
+# つながっているボードとポートを確かめる
+arduino-cli board list
+
+# ビルドして、そのまま書き込む（-u が「ビルド後に書き込む」）
+arduino-cli compile --fqbn esp32:esp32:esp32s3 -u -p /dev/ttyACM0 Blink
+
+# シリアルモニター（115200 bps）
+arduino-cli monitor -p /dev/ttyACM0 --config 115200</code></pre>
+
+<p><code>arduino-cli upload</code> は書き込みだけで、ビルドはしません。コードを直したあとに <code>upload</code> だけを実行すると、古いプログラムが書き込まれます。エージェントには <code>compile -u</code> を使わせると取り違えが起きません。</p>
+
+<h3>PlatformIO</h3>
+
+<p>ボードや通信速度は、プロジェクトの <code>platformio.ini</code> に環境（<code>[env:名前]</code>）として書いておきます。コマンドは <code>pio run</code> に「ターゲット」を付けて使います。</p>
+
+<pre><code class="language-bash"># ビルドだけ
+pio run
+
+# ビルドして書き込む
+pio run -t upload
+
+# 環境とポートを指定して書き込む
+pio run -e esp32s3 -t upload --upload-port /dev/ttyACM0
+
+# シリアルモニター。-f time で各行に時刻が付く
+pio device monitor -p /dev/ttyACM0 -b 115200 -f time
+
+# つながっているシリアルポートの一覧
+pio device list</code></pre>
+
+<h3>ESP-IDF（idf.py）</h3>
+
+<p>ESP32 系の公式 SDK です。最初に <code>set-target</code> でチップを選び、あとは <code>build</code> <code>flash</code> <code>monitor</code> を組み合わせます。<code>flash</code> は必要ならビルドしてから書き込みます。</p>
+
+<pre><code class="language-bash"># チップを選ぶ（build フォルダーが作り直される）
+idf.py set-target esp32s3
+
+# ビルド
+idf.py build
+
+# ポートを指定して書き込む（必要ならビルドも行われる）
+idf.py -p /dev/ttyACM0 flash
+
+# 書き込んでからモニターを開く（コマンドは 1 行にまとめられる）
+idf.py -p /dev/ttyACM0 flash monitor</code></pre>
+
+<p>IDF Monitor を終了するキーは <code>Ctrl + ]</code> です。人が使うぶんには便利ですが、エージェントはキーを押せません。この点は次の節で扱います。</p>
+
+<h3>MicroPython（mpremote）</h3>
+
+<p>MicroPython はビルドが要りません。<code>mpremote run</code> は、パソコン上のスクリプトをボードの RAM に送って実行し、終わるまで出力を表示します。ボードのファイルシステムには書き込まないので、試行錯誤に向いています。</p>
+
+<pre><code class="language-bash"># つながっているデバイスの一覧（connect list の別名）
+mpremote devs
+
+# ポートを指定してスクリプトを実行し、出力を見る
+mpremote connect /dev/ttyACM0 run test_sensor.py
+
+# 電源投入時に動かすファイルとしてボードへコピーする
+mpremote connect /dev/ttyACM0 fs cp main.py :main.py
+
+# 状態をまっさらにしてから実行する（Python のヒープを消して再起動）
+mpremote connect /dev/ttyACM0 soft-reset run test_sensor.py</code></pre>
+
+<p><code>mpremote run</code> はスクリプトが終わるまで戻ってきません。<code>while True:</code> で回り続けるスクリプトを実行すると、モニターと同じく終わらなくなります。</p>
+
+<h2>シリアルログは時間を区切って読む</h2>
+
+<p>ファームウェアのループで最も詰まりやすいのが、シリアルモニターです。<code>arduino-cli monitor</code>、<code>pio device monitor</code>、<code>idf.py monitor</code> は、どれも人がキーで止めるまで動き続ける対話型のコマンドです。</p>
+
+<h3>モニターは「終わらないコマンド」</h3>
+
+<p>エージェントは、コマンドが終わって出力が返ってくるのを待ってから次に進みます。終わらないコマンドを実行すると、ログは画面に流れているのに、エージェントはそれを受け取れないまま待ち続けます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 360" width="400" role="img" aria-label="タイムアウトなしでは、モニターが終わらずエージェントが待ち続ける。タイムアウトありでは、決めた秒数でモニターが終わり、ログファイルをエージェントが読める" font-family="sans-serif">
+    <defs>
+      <marker id="ccfw-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="20" y="22" font-size="13" fill="#65717b">タイムアウトなし</text>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="30" width="360" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="35" y="55">monitor を実行</text>
+      <line x1="200" y1="70" x2="200" y2="88" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccfw-arrow2)"/>
+      <rect x="20" y="92" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="5 4"/>
+      <text x="35" y="115">コマンドが終わらない</text>
+      <text x="35" y="136" font-size="13" fill="#65717b">エージェントは出力を受け取れず待ち続ける</text>
+    </g>
+    <text x="20" y="182" font-size="13" fill="#65717b">タイムアウトあり</text>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="190" width="360" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="35" y="215">timeout 15 monitor ... を実行</text>
+      <line x1="200" y1="230" x2="200" y2="248" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccfw-arrow2)"/>
+      <rect x="20" y="252" width="360" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="35" y="277">15 秒で終わり、ログがファイルに残る</text>
+      <line x1="200" y1="292" x2="200" y2="310" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccfw-arrow2)"/>
+      <rect x="20" y="314" width="360" height="40" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="35" y="339" font-weight="700">エージェントがログを読んで次に進む</text>
+    </g>
+  </svg>
+  <figcaption>モニターに時間の区切りを付けるかどうかで、ループが回るか止まるかが分かれる。</figcaption>
+</figure>
+
+<h3>timeout コマンドで区切る</h3>
+
+<p>Linux では、GNU coreutils の <code>timeout</code> コマンドで、指定した秒数でコマンドを止められます。時間切れで止めたときの終了コードは 124 です。macOS には標準では入っていないので、次の Python スクリプトの方法を使うと環境をそろえられます。</p>
+
+<pre><code class="language-bash"># 15 秒だけログを取り、画面とファイルの両方に出す
+mkdir -p logs
+timeout 15 pio device monitor -p /dev/ttyACM0 -b 115200 | tee logs/serial.log</code></pre>
+
+<p>モニターの中には、端末（TTY）につながっていない状態だと動きが変わるものがあります。うまくいかないときは、次のような小さなスクリプトでポートを読む方が確実です。</p>
+
+<h3>合否の目印をログに出し、スクリプトで待つ</h3>
+
+<p>ファームウェア側で、成功と失敗を表す決まった文字列を出すようにしておきます。たとえば起動して自己チェックが通ったら <code>TEST PASS</code>、失敗したら <code>TEST FAIL</code> を 1 行で出します。エージェントはその文字列を探せばよく、ログ全体を解釈する必要がなくなります。</p>
+
+<pre data-file="tools/read_serial.py"><code class="language-python">"""シリアルポートを読み、目印が出たら終わる。時間切れでも終わる。
+使い方: python tools/read_serial.py /dev/ttyACM0 115200 20
+必要なもの: pip install pyserial
+"""
+import os
+import sys
+import time
+
+import serial
+
+port, baud, limit = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+deadline = time.monotonic() + limit
+os.makedirs("logs", exist_ok=True)
+
+with serial.Serial(port, baud, timeout=1) as ser, open("logs/serial.log", "w") as log:
+    while time.monotonic() &lt; deadline:
+        line = ser.readline().decode("utf-8", errors="replace").rstrip()
+        if not line:
+            continue
+        print(line)
+        log.write(line + "\n")
+        if "TEST PASS" in line:
+            sys.exit(0)
+        if "TEST FAIL" in line:
+            sys.exit(1)
+
+print("TIMEOUT: 目印が出なかった")
+sys.exit(2)</code></pre>
+
+<p>終了コードが 0 なら成功、1 なら失敗、2 なら時間切れです。終了コードで結果が分かれると、エージェントにも、あとで作る自動テストにもそのまま使えます。</p>
+
+<div class="note warn">シリアルポートは、ふつう同時に 1 つのプログラムしか使えません。モニターを開いたまま書き込もうとすると、ポートが使用中で失敗します。書き込みの前にモニターが終わっていることを確かめます。</div>
+
+<h2>実機なしで回せる Wokwi シミュレーター</h2>
+
+<p>Wokwi は、マイコンと周辺の部品をブラウザやコマンドラインで動かせるシミュレーターです。ESP32 系、Raspberry Pi Pico、Arduino などに対応しています。実機をつながなくてもループを回せるので、書き込みの前に一度シミュレーターで確かめる、という使い方ができます。</p>
+
+<h3>wokwi-cli で合否を判定する</h3>
+
+<p>コマンドラインから使うのが <code>wokwi-cli</code> です。シミュレーションは Wokwi のサービス側で動くので、Wokwi CI のダッシュボードで発行した API トークンを環境変数 <code>WOKWI_CLI_TOKEN</code> に入れて使います。プロジェクトのフォルダーには、ファームウェアの場所を書いた <code>wokwi.toml</code> と、部品と配線を書いた <code>diagram.json</code> を置きます。</p>
+
+<pre data-file="wokwi.toml"><code class="language-toml">[wokwi]
+version = 1
+firmware = 'build/hello_world.bin'
+elf = 'build/hello_world.elf'</code></pre>
+
+<pre><code class="language-bash"># wokwi.toml と diagram.json のひな形を対話式で作る
+wokwi-cli init
+
+# diagram.json の誤りを調べる
+wokwi-cli lint
+
+# シミュレーションを動かし、目印の文字列で合否を決める
+wokwi-cli . --timeout 20000 --expect-text "TEST PASS" --fail-text "TEST FAIL" --serial-log-file logs/sim.log</code></pre>
+
+<p><code>--timeout</code> はシミュレーション上の時間（ミリ秒）で、省略時は 30000 です。時間内に <code>--expect-text</code> の文字列が出れば成功、<code>--fail-text</code> が出れば失敗で終わります。時間切れのときの終了コードは、省略時は 42 です（<code>--timeout-exit-code</code> で変えられる）。</p>
+
+<p>シミュレーターは、配線どおりにつながった理想的な部品を動かします。電源の電圧降下、ノイズ、部品の個体差は再現されないので、最後は実機で確かめます。料金や無料で使える範囲は変わることがあるため、公式サイトで確認してください。</p>
+
+<h2>MCP で道具をエージェントにつなぐ</h2>
+
+<p>MCP（Model Context Protocol）は、エージェントに外部の道具を「ツール」として渡すための共通の仕組みです。コマンドを直接実行させる代わりに、MCP サーバー経由で「ビルドする」「書き込む」「ログを見る」といった操作を渡せます。2026 年 12 月時点で、公式ドキュメントに載っている例に次の 2 つがあります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>MCP サーバー</th><th>起動コマンド</th><th>できること（ドキュメントの記載）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Wokwi（実験的な機能）</td><td><code>wokwi-cli mcp</code></td><td>Wokwi CLI を AI エージェントから使う</td></tr>
+      <tr><td>ESP-IDF</td><td><code>idf.py mcp-server</code></td><td>ターゲット設定、ビルド、書き込み、クリーンなど</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Claude Code では、プロジェクトの <code>.mcp.json</code> に書いておくと、そのリポジトリで作業するときに使えます。<code>${変数名}</code> と書くと環境変数の値に置き換わるので、トークンをファイルに直接書かずに済みます。</p>
+
+<pre data-file=".mcp.json"><code class="language-json">{
+  "mcpServers": {
+    "wokwi": {
+      "command": "wokwi-cli",
+      "args": ["mcp"],
+      "env": {
+        "WOKWI_CLI_TOKEN": "${WOKWI_CLI_TOKEN}"
+      }
+    }
+  }
+}</code></pre>
+
+<p>コマンドで追加するなら <code>claude mcp add &lt;名前&gt; -- &lt;コマンド&gt;</code> の形です。<code>--</code> のあとが、MCP サーバーを起動するコマンドとその引数になります。</p>
+
+<pre><code class="language-bash">claude mcp add wokwi -- wokwi-cli mcp</code></pre>
+
+<p>Arduino や PlatformIO 向けにも、個人や有志が公開している MCP サーバーがいくつもあります。ただし実機への書き込みを任せる道具なので、中身と権限を確かめてから使います。MCP がなくても、ここまでのコマンドをエージェントに実行させればループは回ります。</p>
+
+<h2>USB に届く環境で動かす</h2>
+
+<p>実機に書き込むには、エージェントが動いている環境から USB のシリアルポートが見えている必要があります。どこで Claude Code を動かすかで、できることが変わります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="3 つの環境。Linux や macOS では USB がそのまま見える。Windows の WSL2 では usbipd で USB を渡すと見える。クラウドの環境には USB がなく、ビルドとシミュレーターまで" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="10" width="360" height="90" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="35" y="35" font-weight="700">Linux・macOS で直接動かす</text>
+      <text x="35" y="60">USB のシリアルポートがそのまま見える</text>
+      <text x="35" y="84" font-size="13" fill="#65717b">ビルド・書き込み・ログ・シミュレーター</text>
+
+      <rect x="20" y="118" width="360" height="90" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="35" y="143" font-weight="700">Windows の WSL2 で動かす</text>
+      <text x="35" y="168">usbipd で USB 機器を WSL2 に渡す</text>
+      <text x="35" y="192" font-size="13" fill="#65717b">渡した後は Linux と同じように使える</text>
+
+      <rect x="20" y="226" width="360" height="90" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="5 4"/>
+      <text x="35" y="251" font-weight="700">クラウドの環境で動かす</text>
+      <text x="35" y="276">手元の USB 機器にはつながらない</text>
+      <text x="35" y="300" font-size="13" fill="#65717b">ビルドとシミュレーターまで</text>
+    </g>
+  </svg>
+  <figcaption>Claude Code を動かす場所と、実機に届くかどうか。</figcaption>
+</figure>
+
+<h3>デバイス名とアクセス権</h3>
+
+<p>Linux では、ボードの USB の作りによってデバイス名が変わります。チップ自体が USB を持つボード（ESP32-S3・C3・C6 や RP2040・RP2350 など）は <code>/dev/ttyACM*</code>、USB シリアル変換チップを載せたボードは <code>/dev/ttyUSB*</code> になることが多いです。</p>
+
+<p>一般ユーザーでポートを開けないときは、アクセス権の不足が原因のことがあります。Debian や Ubuntu では、ユーザーを <code>dialout</code> グループに入れるのが一般的です（反映には再ログインが必要）。</p>
+
+<pre><code class="language-bash">ls /dev/ttyACM* /dev/ttyUSB*
+sudo usermod -aG dialout "$USER"</code></pre>
+
+<h3>WSL2 では usbipd で USB を渡す</h3>
+
+<p>WSL2 は、そのままでは Windows につないだ USB 機器を使えません。Microsoft のドキュメントでは、オープンソースの usbipd-win を Windows 側に入れて、USB 機器を WSL2 に渡す方法が案内されています。</p>
+
+<pre><code class="language-powershell"># Windows の PowerShell で実行する
+usbipd list                          # 機器と BUSID を確かめる
+usbipd bind --busid 4-4              # 共有を許可する（管理者権限が必要。最初の 1 回）
+usbipd attach --wsl --busid 4-4      # WSL2 に渡す（管理者権限は不要）
+usbipd detach --busid 4-4            # Windows に戻す</code></pre>
+
+<p>WSL2 に渡している間は、Windows 側からその機器を使えません。渡したら、WSL2 の中で <code>lsusb</code> を実行して見えていることを確かめます。BUSID の <code>4-4</code> は例です。</p>
+
+<h3>クラウドの環境には USB がない</h3>
+
+<p>クラウドで動く Claude Code のセッションは、手元のパソコンとは別のマシンで動いています。手元のボードは USB でつながっていないので、書き込みもシリアルログの取得もできません。</p>
+
+<p>クラウドでできるのは、ビルドが通るかの確認と、Wokwi でのシミュレーションまでです（Wokwi のサービスに通信できる設定が必要）。実機の書き込みは、手元のパソコンで動かす Claude Code に任せるか、人が行います。</p>
+
+<h2>CLAUDE.md にループの決まりを書く</h2>
+
+<p>ここまでの決まりは、毎回プロンプトで伝えるより、リポジトリの <code>CLAUDE.md</code> に書いておく方が確実です。エージェントは作業の初めにこのファイルを読みます。書いておくとよいのは次の内容です。</p>
+
+<ul>
+  <li>ボード名、FQBN や PlatformIO の環境名、シリアルポート名と通信速度</li>
+  <li>ビルド・書き込み・ログ取得の正確なコマンド（モニターには必ず時間の区切りを付ける）</li>
+  <li>合否の目印（<code>TEST PASS</code> など）と、ログの保存先</li>
+  <li>ピン配置の表と、電源の制約（どのピンから何を給電してはいけないか）</li>
+  <li>人の確認を挟む場面（モーターに電源を入れる前、配線を変える前など）</li>
+</ul>
+
+<pre data-file="CLAUDE.md"><code class="language-markdown">## ボード
+- ESP32-S3 の開発ボード、PlatformIO の環境名は esp32s3
+- シリアルポートは /dev/ttyACM0、115200 bps
+
+## ループの回し方
+1. ビルド: `pio run -e esp32s3`
+2. シミュレーター: `wokwi-cli . --timeout 20000 --expect-text "TEST PASS" --fail-text "TEST FAIL"`
+3. 書き込み: `pio run -e esp32s3 -t upload --upload-port /dev/ttyACM0`
+4. ログ: `python tools/read_serial.py /dev/ttyACM0 115200 20`（logs/serial.log に残る）
+- モニターを時間の区切りなしで起動しない
+- 起動時の自己チェックの結果は TEST PASS / TEST FAIL の 1 行で出す
+
+## ピン配置
+| ピン | 用途 |
+|---|---|
+| GPIO 4 | 温度センサー（I2C SDA） |
+| GPIO 5 | 温度センサー（I2C SCL） |
+
+## 人に確認すること
+- 配線の変更、モーターやヒーターへの通電の前は、作業を止めて人に確認する
+- 3.3V ピンや USB の 5V からモーターに給電する変更はしない</code></pre>
+
+<p>ピン配置は、データシートやボードの資料で人が確かめた値を書きます。エージェントが推測したピン番号をそのまま使うと、ループは回っても動かない、ということが起きます（「<a href="../reading-datasheets/">データシートの読み方</a>」を参照）。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ファームウェアでも「書く → ビルド → 動かす → ログを読む → 判定する」のループをエージェントに回させられる。どの段階もコマンド 1 つで実行でき、結果が文字で返ることが条件</li>
+  <li>ビルドと書き込みは arduino-cli・PlatformIO・ESP-IDF・mpremote のどれでもコマンドで行える</li>
+  <li>シリアルモニターは終わらないコマンドなので、必ず時間の区切りを付け、ログはファイルに残す。合否の目印をログに出すと判定が簡単になる</li>
+  <li>Wokwi のシミュレーターを使うと、実機なしでもループを回せる。電源やノイズは再現されないので最後は実機で確かめる</li>
+  <li>実機に書き込むには USB が見える環境が要る。WSL2 は usbipd で渡す。クラウドの環境はビルドとシミュレーターまで</li>
+  <li>ボード・コマンド・目印・ピン配置・人の確認を挟む場面を CLAUDE.md に書いておく</li>
+</ul>
+
+<p>コマンドとオプションは 2026 年 12 月時点の各公式ドキュメントにもとづきます。道具のバージョンによって変わることがあるので、迷ったら <code>--help</code> で確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.arduino.cc/arduino-cli/">Arduino CLI のドキュメント</a></li>
+  <li><a href="https://docs.espressif.com/projects/arduino-esp32/en/latest/installing.html">Arduino-ESP32: Installing</a>（ボードマネージャーの URL）</li>
+  <li><a href="https://docs.platformio.org/en/latest/core/userguide/cmd_run.html">PlatformIO: pio run</a></li>
+  <li><a href="https://docs.platformio.org/en/latest/core/userguide/device/cmd_monitor.html">PlatformIO: pio device monitor</a></li>
+  <li><a href="https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-guides/tools/idf-py.html">ESP-IDF: IDF Frontend - idf.py</a>（MCP サーバーの説明もここにある）</li>
+  <li><a href="https://docs.micropython.org/en/latest/reference/mpremote.html">MicroPython: mpremote</a></li>
+  <li><a href="https://docs.wokwi.com/wokwi-ci/cli-usage">Wokwi CI: CLI Usage</a></li>
+  <li><a href="https://github.com/wokwi/wokwi-cli">wokwi/wokwi-cli（GitHub）</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/windows/wsl/connect-usb">Microsoft Learn: Connect USB devices（WSL）</a></li>
+  <li><a href="https://github.com/dorssel/usbipd-win">dorssel/usbipd-win（GitHub）</a></li>
+  <li><a href="https://code.claude.com/docs/en/mcp">Claude Code: MCP</a></li>
+  <li><a href="https://pyserial.readthedocs.io/">pySerial のドキュメント</a></li>
+</ul>

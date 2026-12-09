@@ -1,0 +1,341 @@
+<!--
+title: モーターとフィードバック制御
+date: 2026-12-09
+tags: [electronics, robotics, microcontroller]
+series: AI でハードウェア開発
+order: 9
+cover: gear, control-knobs, mechanical-arm
+summary: 電子工作でよく使う 4 種類のモーター（サーボ・DC・ステッピング・ブラシレス）の違いと、マイコンとの間にドライバーが要る理由、開ループと閉ループ、PID 制御の P・I・D それぞれの役割を整理する。
+-->
+<p>ものを動かす作品を作るとき、最初に決めるのは「どのモーターを使い、どう回し、狙った位置や速さにどう合わせるか」です。この記事では、電子工作でよく使う 4 種類のモーターの違い、マイコンとモーターの間に入るドライバーの役割、そして測りながら合わせるフィードバック制御と PID の考え方を整理します。</p>
+
+<p>電圧・電流・電源の容量の基本は「<a href="../electricity-basics/">電子工作のための電気の基礎</a>」、PWM や GPIO は「<a href="../microcontroller-io/">マイコンの入出力と通信方式</a>」で扱っています。</p>
+
+<h2>モーターは 4 種類に分けて考える</h2>
+
+<p>電子工作でよく出てくるのは、ホビー用サーボ、ブラシ付き DC モーター、ステッピングモーター、ブラシレスモーターの 4 つです。違いは「何を指令するか」と「自分の位置や速さを知っているか」で整理すると分かりやすくなります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>指令するもの</th><th>位置を知っているか</th><th>よく使う場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>ホビー用サーボ</th><td>角度（パルス幅）</td><td>内部で知っている</td><td>ロボットの関節、首振り、ラジコンの舵</td></tr>
+      <tr><th>ブラシ付き DC</th><td>速さと向き（電圧と極性）</td><td>知らない（センサーを足せば分かる）</td><td>車輪、ファン、ポンプ</td></tr>
+      <tr><th>ステッピング</th><td>何ステップ進むか（パルスの数）</td><td>知らない（数えて推定する）</td><td>3D プリンター、XY ステージ</td></tr>
+      <tr><th>ブラシレス</th><td>速さ（専用の駆動回路経由）</td><td>方式による</td><td>ドローン、高回転・高効率が要るもの</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="4 種類のモーターの駆動の流れ。サーボはマイコンから直接パルスを受け、内部で角度を測って合わせる。DC モーターは H ブリッジのドライバー、ステッピングモーターは専用ドライバー、ブラシレスモーターは ESC などの駆動回路を間に挟む" font-family="sans-serif">
+    <defs>
+      <marker id="mfc-arrow1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="13" fill="#1a1a1a">
+      <text x="20" y="22" fill="#65717b">ホビー用サーボ</text>
+      <rect x="20" y="30" width="100" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="70" y="55" text-anchor="middle">マイコン</text>
+      <line x1="120" y1="50" x2="168" y2="50" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow1)"/>
+      <text x="144" y="42" text-anchor="middle" font-size="13" fill="#65717b">信号</text>
+      <rect x="170" y="30" width="210" height="40" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="275" y="55" text-anchor="middle">回路・モーター・角度センサー</text>
+
+      <text x="20" y="120" fill="#65717b">ブラシ付き DC モーター</text>
+      <rect x="20" y="128" width="100" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="70" y="153" text-anchor="middle">マイコン</text>
+      <line x1="120" y1="148" x2="168" y2="148" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow1)"/>
+      <rect x="170" y="128" width="100" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="220" y="153" text-anchor="middle">H ブリッジ</text>
+      <line x1="270" y1="148" x2="298" y2="148" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow1)"/>
+      <rect x="300" y="128" width="80" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="340" y="153" text-anchor="middle">モーター</text>
+
+      <text x="20" y="218" fill="#65717b">ステッピングモーター</text>
+      <rect x="20" y="226" width="100" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="70" y="251" text-anchor="middle">マイコン</text>
+      <line x1="120" y1="246" x2="168" y2="246" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow1)"/>
+      <rect x="170" y="226" width="100" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="220" y="243" text-anchor="middle">ステッピング</text>
+      <text x="220" y="259" text-anchor="middle">ドライバー</text>
+      <line x1="270" y1="246" x2="298" y2="246" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow1)"/>
+      <rect x="300" y="226" width="80" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="340" y="251" text-anchor="middle">モーター</text>
+
+      <text x="20" y="316" fill="#65717b">ブラシレスモーター</text>
+      <rect x="20" y="324" width="100" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="70" y="349" text-anchor="middle">マイコン</text>
+      <line x1="120" y1="344" x2="168" y2="344" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow1)"/>
+      <rect x="170" y="324" width="100" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="220" y="341" text-anchor="middle">ESC などの</text>
+      <text x="220" y="357" text-anchor="middle">駆動回路</text>
+      <line x1="270" y1="344" x2="298" y2="344" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow1)"/>
+      <rect x="300" y="324" width="80" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="340" y="349" text-anchor="middle">モーター</text>
+      <text x="200" y="404" text-anchor="middle" fill="#65717b">どれもモーターの電源はマイコンとは別に用意する</text>
+    </g>
+  </svg>
+  <figcaption>4 種類のモーターの駆動の流れ。サーボだけは駆動回路を内蔵しているので、マイコンからは信号線をつなぐだけでよい。</figcaption>
+</figure>
+
+<h3>ホビー用サーボ：角度を指令すると、内部で合わせてくれる</h3>
+
+<p>ホビー用サーボ（RC サーボ）は、小さな DC モーター、減速ギア、角度を測るセンサー（多くはポテンショメーター）、制御回路が 1 つの箱に入った部品です。マイコンは「この角度へ」という指令をパルスの幅で送るだけで、合わせる仕事はサーボの中でやってくれます。</p>
+
+<p>一般的には約 20ms（50Hz）ごとにパルスを送り、その幅がおおむね 1〜2ms の範囲で角度に対応します。ただし対応する幅と角度の範囲は製品ごとに違うので、データシートで確かめます。Arduino の Servo ライブラリでは <code>write(90)</code> のように角度で書けます。</p>
+
+<p>電源線と GND 線は信号線と別にあります。動き出しや負荷がかかったときに大きな電流が流れるので、マイコンボードの 5V ピンからではなく別の電源から給電し、GND を共通にするのが基本です（Arduino の Servo ライブラリのドキュメントにも同じ注意があります）。</p>
+
+<div class="note">
+  <p>「連続回転サーボ」という、角度ではなく回転の向きと速さを指令する種類もあります。見た目は同じなので、買うときに区別します。</p>
+</div>
+
+<h3>ブラシ付き DC モーター：電圧で速さ、極性で向きが決まる</h3>
+
+<p>2 本の線に電圧をかけると回り、電圧を上げると速く、プラスとマイナスを入れ替えると逆に回ります。安くて扱いやすい反面、自分がどこまで回ったかは分かりません。</p>
+
+<p>マイコンからは、ドライバー（次の章の H ブリッジ）を通して PWM で平均電圧を変え、速さを調整します。位置や速さを正確に合わせたいときは、回転を数えるエンコーダーを付けて、後で説明するフィードバック制御を組みます。</p>
+
+<h3>ステッピングモーター：パルス 1 つで決まった角度だけ進む</h3>
+
+<p>ステッピングモーターは、パルスを 1 つ送るごとに決まった角度（よくあるもので 1.8 度、1 回転 200 ステップ）だけ進みます。送ったパルスを数えれば今の位置が推定できるので、センサーなしで位置決めができます。3D プリンターのヘッドの移動に使われているのがこの方式です。</p>
+
+<p>弱点は、負荷が大きすぎたり急に加速しすぎたりすると、パルスに追いつけずに位置がずれること（脱調）です。センサーがないので、ずれたことにモーター側は気づけません。また、止まっている間も電流を流して位置を保つので、発熱しやすいモーターです。</p>
+
+<h3>ブラシレスモーター：駆動回路が電流の切り替えを担う</h3>
+
+<p>ブラシレスモーターは、ブラシ付き DC モーターでブラシが機械的にやっていた電流の向きの切り替えを、外の駆動回路が電子的に行うモーターです。3 本の線で駆動し、効率がよく長持ちします。</p>
+
+<p>ドローンやラジコンでは ESC（Electronic Speed Controller）と呼ばれる駆動回路を使い、マイコンからは速さを指令します。駆動の方式には、回転位置のセンサーを使うものと、センサーを使わずに推定するものがあり、低速での滑らかさなどが変わります。扱う電力が大きくなりやすいので、最初の 1 台には向きません。</p>
+
+<h2>マイコンとモーターの間にドライバーが要る理由</h2>
+
+<p>マイコンのピンは信号を出すためのもので、モーターを回すだけの電力は出せません。モーターを直接つなぐとマイコンが壊れたり、リセットを繰り返したりします。理由は 3 つあります。</p>
+
+<ul>
+  <li><strong>電流が桁違いに足りない</strong>。GPIO が流せる電流は、多くのマイコンで数 mA〜数十 mA 程度です（正確な値はデータシートの絶対最大定格を見る）。小さなモーターでも、動き出しや止められたとき（ストール）には数百 mA〜数 A 流れることがある</li>
+  <li>モーターはコイルなので、電流を切った瞬間に逆向きの高い電圧（逆起電力）が出る。ドライバーにはこれを逃がすダイオードなどの対策が入っている</li>
+  <li>モーターの電流の変動とノイズが、マイコンの電源電圧を揺らす。電源を分け、GND だけ共通にする</li>
+</ul>
+
+<p>データシートの読み方は「<a href="../reading-datasheets/">データシートの読み方</a>」で扱っています。ストール電流で電源が落ちるしくみは「<a href="../electricity-basics/">電子工作のための電気の基礎</a>」を参照してください。</p>
+
+<h3>H ブリッジ：4 つのスイッチで向きを入れ替える</h3>
+
+<p>DC モーターを正転・逆転させるドライバーの中身は、H ブリッジと呼ばれる回路です。モーターの両側に上下 1 つずつ、合わせて 4 つのスイッチ（トランジスタ）を置き、対角線の 2 つを同時に入れると電流がモーターを片方向に流れます。もう一方の対角線を入れると逆向きに流れ、逆に回ります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="H ブリッジの回路。電源とGNDの間に左右 2 列のスイッチがあり、中央にモーターがある。左上と右下のスイッチを入れると、電流は左から右へモーターを流れて正転する" font-family="sans-serif">
+    <defs>
+      <marker id="mfc-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#3ea8ff"/>
+      </marker>
+    </defs>
+    <g font-size="13" fill="#1a1a1a">
+      <line x1="60" y1="30" x2="340" y2="30" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="22" text-anchor="middle">モーター用電源（+）</text>
+      <line x1="60" y1="280" x2="340" y2="280" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="302" text-anchor="middle">GND</text>
+
+      <line x1="100" y1="30" x2="100" y2="70" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="70" y="70" width="60" height="44" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="100" y="97" text-anchor="middle">S1 入</text>
+      <line x1="100" y1="114" x2="100" y2="196" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="70" y="196" width="60" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="100" y="223" text-anchor="middle">S3 切</text>
+      <line x1="100" y1="240" x2="100" y2="280" stroke="#1a1a1a" stroke-width="2"/>
+
+      <line x1="300" y1="30" x2="300" y2="70" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="270" y="70" width="60" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="300" y="97" text-anchor="middle">S2 切</text>
+      <line x1="300" y1="114" x2="300" y2="196" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="270" y="196" width="60" height="44" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="300" y="223" text-anchor="middle">S4 入</text>
+      <line x1="300" y1="240" x2="300" y2="280" stroke="#1a1a1a" stroke-width="2"/>
+
+      <line x1="100" y1="155" x2="165" y2="155" stroke="#1a1a1a" stroke-width="2"/>
+      <circle cx="200" cy="155" r="34" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="160" text-anchor="middle" font-weight="700">M</text>
+      <line x1="235" y1="155" x2="300" y2="155" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="140" y1="140" x2="250" y2="140" stroke="#3ea8ff" stroke-width="2" marker-end="url(#mfc-arrow2)" transform="translate(0,-30)"/>
+      <text x="200" y="100" text-anchor="middle" fill="#65717b">電流の向き（正転）</text>
+    </g>
+  </svg>
+  <figcaption>H ブリッジ。S1 と S4 を入れると左から右へ、S2 と S3 を入れると右から左へ電流が流れ、回る向きが変わる。</figcaption>
+</figure>
+
+<p>同じ側の上下のスイッチ（S1 と S3 など）を同時に入れると、電源と GND が直接つながって大電流が流れます（貫通電流）。市販のモータードライバー IC やモジュールは、これが起きないような回路や保護機能を内蔵していることが多いので、最初は自作せずに使うのが安全です。速さは、スイッチを PWM で高速に入れたり切ったりして、平均の電圧を変えることで調整します。</p>
+
+<h2>開ループと閉ループ</h2>
+
+<p>モーターの制御は、結果を測るかどうかで 2 つに分かれます。指令を出しっぱなしにするのが開ループ（オープンループ）制御、結果を測って指令を直し続けるのが閉ループ（クローズドループ）制御です。閉ループ制御は、測った結果を入力側へ戻すことから、フィードバック制御とも呼びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="開ループ制御と閉ループ制御の比較。開ループは目標から制御器、モーター、出力へ一方向に進む。閉ループは出力をセンサーで測り、目標との差である誤差を制御器に戻す" font-family="sans-serif">
+    <defs>
+      <marker id="mfc-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="13" fill="#1a1a1a">
+      <text x="20" y="22" fill="#65717b">開ループ：指令を出すだけ</text>
+      <rect x="20" y="34" width="80" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="60" y="59" text-anchor="middle">目標</text>
+      <line x1="100" y1="54" x2="138" y2="54" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow3)"/>
+      <rect x="140" y="34" width="110" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="195" y="59" text-anchor="middle">制御器</text>
+      <line x1="250" y1="54" x2="288" y2="54" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow3)"/>
+      <rect x="290" y="34" width="90" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="335" y="59" text-anchor="middle">モーター</text>
+      <text x="200" y="104" text-anchor="middle" fill="#65717b">ずれても気づけない</text>
+
+      <text x="20" y="150" fill="#65717b">閉ループ：測って直し続ける</text>
+      <rect x="20" y="162" width="80" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="60" y="187" text-anchor="middle">目標</text>
+      <line x1="100" y1="182" x2="128" y2="182" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow3)"/>
+      <circle cx="145" cy="182" r="15" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="145" y="187" text-anchor="middle">−</text>
+      <line x1="160" y1="182" x2="183" y2="182" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow3)"/>
+      <text x="172" y="172" text-anchor="middle" fill="#65717b">誤差</text>
+      <rect x="185" y="162" width="90" height="40" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="230" y="187" text-anchor="middle">制御器</text>
+      <line x1="230" y1="202" x2="230" y2="228" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow3)"/>
+      <rect x="185" y="230" width="90" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="230" y="255" text-anchor="middle">モーター</text>
+      <line x1="230" y1="270" x2="230" y2="296" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow3)"/>
+      <rect x="185" y="298" width="90" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="230" y="323" text-anchor="middle">センサー</text>
+      <polyline points="185,318 145,318 145,199" fill="none" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mfc-arrow3)"/>
+      <text x="90" y="290" text-anchor="middle" fill="#65717b">測った値</text>
+      <text x="90" y="306" text-anchor="middle" fill="#65717b">を戻す</text>
+      <text x="200" y="380" text-anchor="middle" fill="#65717b">ずれを測って打ち消す</text>
+    </g>
+  </svg>
+  <figcaption>開ループと閉ループ。閉ループでは「目標 − 測った値」を誤差として制御器に渡し、誤差が 0 に近づくように出力を決め続ける。</figcaption>
+</figure>
+
+<p>開ループの例はステッピングモーターです。パルスを数えた値を位置とみなすので、脱調すれば位置は狂ったままです。閉ループの例は、ホビー用サーボの内部や、エンコーダー付き DC モーターの速度制御です。負荷が変わっても、測ってずれを直し続けるので目標に戻れます。</p>
+
+<p>閉ループに使う主なセンサーは、回転を数えるエンコーダー、角度を電圧に変えるポテンショメーター、傾きや角速度を測る IMU（加速度センサーとジャイロ）などです。</p>
+
+<h2>PID 制御：誤差の「今・過去・変化」で出力を決める</h2>
+
+<p>閉ループの制御器として最も広く使われているのが PID 制御です。目標と測った値の差を誤差 e とし、誤差そのもの（P）、誤差の積み重ね（I）、誤差の変化の速さ（D）の 3 つにそれぞれ係数を掛けて足し、出力を決めます。</p>
+
+<pre><code class="language-text">出力 = Kp × e  +  Ki × （e の積み重ね）  +  Kd × （e の変化の速さ）
+         P 項          I 項                     D 項</code></pre>
+
+<p>係数 Kp・Ki・Kd をゲインと呼びます。ゲインの値は、モーター、負荷、電源電圧、測る周期によって変わるので、実機で調整して決めます。</p>
+
+<h3>P（比例）：ずれが大きいほど強く押し戻す</h3>
+
+<p>P 項は、今の誤差に比例した出力を出します。ずれが大きいときは強く、小さくなると弱く押すので、まずはこれだけで目標に近づきます。</p>
+
+<p>Kp を大きくすると速く近づきますが、勢い余って行き過ぎ（オーバーシュート）、大きすぎると目標のまわりで振動します。また P 項だけだと、摩擦や重力のような一定の負荷があるとき、目標の手前で止まって少しずれが残ることがあります。この残るずれを定常偏差と呼びます。</p>
+
+<h3>I（積分）：残り続けるずれを消す</h3>
+
+<p>I 項は、誤差を時間とともに足し続けた値に比例した出力を出します。小さなずれでも残り続ければ積み上がって出力が増えるので、P 項だけでは消えない定常偏差を消せます。</p>
+
+<p>効かせすぎると、積み上がった分が抜けるまで行き過ぎ、オーバーシュートや揺れの原因になります。モーターが出せる上限に張り付いている間も積み重ねが増え続け、その後大きく行き過ぎる現象を積分ワインドアップと呼び、積み重ねに上限を設けるなどして防ぎます。</p>
+
+<h3>D（微分）：近づく勢いにブレーキをかける</h3>
+
+<p>D 項は、誤差が変化する速さに比例した出力を出します。目標に向かって急速に近づいているときは、それを打ち消す向きに働くので、行き過ぎと振動を抑えるブレーキになります。</p>
+
+<p>弱点は測定のノイズに弱いことです。変化の速さを計算するので、値が細かくばたつくと D 項も大きく揺れます。センサーの値を平滑化してから使う、D 項を小さめにする、といった工夫をします。D 項を使わない PI 制御で十分な場合も多くあります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="目標値に向かう応答の 3 つの例。P だけで弱いと目標の手前で止まる。P が強すぎると目標を行き過ぎて振動する。PID で調整すると目標に素早く近づき落ち着く" font-family="sans-serif">
+    <g font-size="13" fill="#1a1a1a">
+      <line x1="40" y1="290" x2="390" y2="290" stroke="#1a1a1a" stroke-width="1.5"/>
+      <line x1="40" y1="290" x2="40" y2="20" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="380" y="312" text-anchor="end" fill="#65717b">時間</text>
+      <text x="48" y="34" fill="#65717b">位置</text>
+      <line x1="40" y1="100" x2="390" y2="100" stroke="#65717b" stroke-width="1.5" stroke-dasharray="6 4"/>
+      <text x="386" y="92" text-anchor="end" fill="#65717b">目標</text>
+
+      <path d="M40 290 C 90 200, 140 140, 390 132" fill="none" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="3 3"/>
+      <text x="300" y="156" fill="#1a1a1a">P だけ（弱い）</text>
+
+      <path d="M40 290 C 70 120, 90 40, 120 60 S 160 150, 190 110 S 230 80, 260 100 S 320 104, 390 100" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="130" y="44" fill="#1a1a1a">P が強すぎる</text>
+
+      <path d="M40 290 C 80 150, 110 96, 150 96 S 220 100, 390 100" fill="none" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="200" y="246" fill="#1a1a1a">調整した PID：</text>
+      <text x="200" y="264" fill="#1a1a1a">速く近づき、行き過ぎが小さい</text>
+      <line x1="196" y1="240" x2="160" y2="104" stroke="#65717b" stroke-width="1"/>
+    </g>
+  </svg>
+  <figcaption>目標に向かう応答の模式図（数値は架空）。P だけで弱いと定常偏差が残り、強すぎると振動する。I で偏差を消し、D で行き過ぎを抑える。</figcaption>
+</figure>
+
+<h3>コードにするとこうなる</h3>
+
+<p>マイコンでは、決まった周期ごとに「測る → 誤差を計算する → 出力を決める」を繰り返します。次は考え方を示すための最小限の例で、出力の上限と積分の上限を入れています。</p>
+
+<pre data-file="pid.cpp"><code class="language-cpp">// 決まった周期 dt（秒）ごとに呼ぶ
+float kp = 2.0, ki = 0.5, kd = 0.05;   // 例の値。実機で調整する
+float integral = 0.0, prevMeasured = 0.0;
+const float OUT_MAX = 255.0;            // ドライバーに渡す PWM の上限
+
+float pidStep(float target, float measured, float dt) {
+  float error = target - measured;
+
+  integral += error * dt;
+  // 積分ワインドアップを防ぐため、積み重ねにも上限を設ける
+  if (integral &gt; OUT_MAX / ki) integral = OUT_MAX / ki;
+  if (integral &lt; -OUT_MAX / ki) integral = -OUT_MAX / ki;
+
+  // 目標を急に変えたときに出力が跳ねないよう、誤差ではなく測定値の変化で D を計算する
+  float derivative = -(measured - prevMeasured) / dt;
+  prevMeasured = measured;
+
+  float out = kp * error + ki * integral + kd * derivative;
+  if (out &gt; OUT_MAX) out = OUT_MAX;
+  if (out &lt; -OUT_MAX) out = -OUT_MAX;
+  return out;   // 符号で向き、大きさで PWM のデューティ比を決める
+}</code></pre>
+
+<p>呼び出す周期が一定でないと、I 項と D 項の大きさがぶれて動きが安定しません。タイマー割り込みや経過時間の確認で、周期をそろえて呼びます。実用には、Arduino 向けの PID ライブラリなど、こうした細部を処理済みの実装を使う手もあります。</p>
+
+<h3>ゲインの調整は P → D → I の順に少しずつ</h3>
+
+<p>調整のよくある進め方は、まず Ki と Kd を 0 にして Kp だけを少しずつ上げ、振動し始める手前まで探ることです。次に Kd を足して行き過ぎを抑え、最後に Ki を小さく足して残ったずれを消します。体系的な調整法としては、ジーグラー・ニコルスの方法などが知られています。</p>
+
+<p>調整中は、目標・測った値・出力を周期ごとにシリアルへ出して記録し、グラフにして見るのが近道です。数字で振動や行き過ぎを確かめられます。</p>
+
+<h2>AI と一緒に制御を作るときの注意</h2>
+
+<p>PID のコードやモータードライバーの配線案は、AI に頼めばすぐに出てきます。一方で、ゲインの値やモーターの電流は実機と電源で決まるので、AI はそれを知りません。動かしてみて、測った値で確かめることが欠かせません。</p>
+
+<ul>
+  <li>目標・測った値・出力を CSV 形式でシリアルに出すようにしておくと、そのログを AI に読ませて「振動している」「定常偏差が残っている」と一緒に判断できる</li>
+  <li>出力の上限は低めから始め、異常時に止める処理（一定時間指令が来なければ停止する、など）を最初から入れておく</li>
+  <li>モーターへの通電は人が見ている状態で行う。機構が端に当たって止まると、ストール電流が流れ続けて発熱する</li>
+</ul>
+
+<p>ビルド・書き込み・シリアルログを AI と回す流れは「<a href="../claude-code-firmware-loop/">Claude Code でファームウェア開発のループを回す</a>」、電池や電源の安全は「<a href="../hardware-safety-and-regulations/">電子工作の安全と法規</a>」で扱っています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>モーターは「何を指令するか」と「位置を知っているか」で選ぶ。角度ならサーボ、速さなら DC、センサーなしの位置決めならステッピング、高効率・高回転ならブラシレス</li>
+  <li>マイコンのピンではモーターを回す電流は出せない。ドライバーを挟み、モーター用の電源を分けて GND を共通にする</li>
+  <li>開ループは指令を出すだけ、閉ループは測ってずれを直し続ける</li>
+  <li>PID の P は今のずれ、I は残り続けるずれ、D は近づく勢いに対応する。ゲインは実機で、ログを見ながら調整する</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点の一般的な知識にもとづきます。個々のモーターやドライバーの定格は、必ずその製品のデータシートで確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.arduino.cc/libraries/servo/">Arduino Servo ライブラリ</a>（ホビー用サーボの駆動。外部電源と GND 共通の注意）</li>
+  <li><a href="https://docs.arduino.cc/learn/electronics/servo-motors/">Servo Motor Basics with Arduino</a>（Arduino 公式のサーボ入門）</li>
+  <li><a href="http://brettbeauregard.com/blog/2011/04/improving-the-beginners-pid-introduction/">Improving the Beginner's PID</a>（Arduino PID ライブラリの作者による、素朴な PID を実用的にしていく解説の連載）</li>
+</ul>

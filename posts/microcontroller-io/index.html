@@ -1,0 +1,389 @@
+<!--
+title: マイコンの入出力と通信方式：GPIO・PWM・ADC と UART・I2C・SPI
+date: 2026-12-09
+tags: [microcontroller, electronics]
+series: AI でハードウェア開発
+order: 3
+cover: electric-plug, link, light-bulb
+summary: マイコンのピンでできることを整理する。GPIO の入出力、入力のフローティングとプルアップ／プルダウン、PWM、ADC、UART・I2C・SPI の違いと使い分け、3.3V と 5V をつなぐときのレベル変換まで。
+-->
+<p>マイコンは、ピンを通して外の世界とやりとりします。LED を光らせる、スイッチを読む、センサーの電圧を測る、別の IC とデータをやりとりする。どれも、ピンの使い方の種類が違うだけです。</p>
+
+<p>この記事では、マイコンのピンでできることを一通り整理し、配線やコードを AI に頼むときに確かめるべき点をまとめます。電圧・電流・抵抗の基本は前の記事「<a href="../electricity-basics/">電子工作のための電気の基礎</a>」で扱っています。</p>
+
+<h2>マイコンのピンでできること</h2>
+
+<p>マイコンのピンの使い方は、大きく 4 つに分かれます。1 本のピンが複数の機能を持っていることが多く、どの機能で使うかをプログラムで選びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="マイコンのピンの使い方。デジタル入出力、PWM、ADC、通信の 4 種類があり、通信には UART、I2C、SPI がある" font-family="sans-serif">
+    <defs>
+      <marker id="mcio-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="100" y="10" width="200" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">マイコンのピン</text>
+    <line x1="200" y1="54" x2="200" y2="74" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#mcio-arrow)"/>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="80" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="103" font-weight="700">デジタル入出力（GPIO）</text>
+      <text x="36" y="125" font-size="13" fill="#65717b">HIGH か LOW か。LED、スイッチ</text>
+      <rect x="20" y="146" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="169" font-weight="700">PWM 出力</text>
+      <text x="36" y="191" font-size="13" fill="#65717b">ON と OFF の割合で強さを表す。明るさ、サーボ</text>
+      <rect x="20" y="212" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="235" font-weight="700">アナログ入力（ADC）</text>
+      <text x="36" y="257" font-size="13" fill="#65717b">電圧を数値にする。可変抵抗、アナログセンサー</text>
+      <rect x="20" y="278" width="360" height="110" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="301" font-weight="700">通信</text>
+      <text x="36" y="323" font-size="13" fill="#65717b">別の IC やパソコンとデータをやりとりする</text>
+      <rect x="36" y="336" width="100" height="36" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="86" y="359" text-anchor="middle">UART</text>
+      <rect x="150" y="336" width="100" height="36" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="200" y="359" text-anchor="middle">I2C</text>
+      <rect x="264" y="336" width="100" height="36" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="314" y="359" text-anchor="middle">SPI</text>
+    </g>
+  </svg>
+  <figcaption>ピンの使い方の 4 分類。どのピンがどの機能を持つかはマイコンの品種とボードで決まっている。</figcaption>
+</figure>
+
+<p>どのピンでどの機能が使えるかは、マイコンのデータシートとボードのピン配置図で決まっています。「ADC はこのピンだけ」「このピンは起動時の動作を決めるので使い方に注意」といった制約があるため、ピンの割り当ては最初に資料で確かめます。データシートの読み方は次の記事「<a href="../reading-datasheets/">データシートの読み方</a>」で扱います。</p>
+
+<h2>GPIO：デジタルの入力と出力</h2>
+
+<p>GPIO（General Purpose Input/Output）は、ピンを「HIGH（電源電圧に近い）」か「LOW（0V に近い）」の 2 状態で扱う、いちばん基本の使い方です。プログラムで、そのピンを出力にするか入力にするかを決めます。</p>
+
+<h3>出力：ピンから流せる電流は小さい</h3>
+
+<p>出力にしたピンは、HIGH なら電源電圧（3.3V のマイコンなら約 3.3V）、LOW なら約 0V を出します。電流制限抵抗を付けた LED 程度なら直接光らせられます。</p>
+
+<p>ただし、<strong>1 本のピンから流せる電流は数 mA から数十 mA 程度</strong>で、品種や設定によって異なります。ピン 1 本あたりの上限とは別に、全ピンの合計の上限もあります。モーター、リレー、たくさんの LED のように大きな電流が要るものは、ピンで直接動かさず、トランジスタやドライバー IC を間に入れて、ピンはその「スイッチ」だけを操作します（モーターのドライバーは「<a href="../motors-and-feedback-control/">モーターとフィードバック制御</a>」で扱います）。</p>
+
+<h3>入力：電圧がしきい値のどちら側にあるかを読む</h3>
+
+<p>入力にしたピンは、加わっている電圧が HIGH とみなす範囲か LOW とみなす範囲かを読み取ります。その境目（しきい値）は品種ごとにデータシートで決まっていて、電源電圧に対する割合で書かれていることが多いです。</p>
+
+<p>HIGH の範囲と LOW の範囲の間には、どちらに読まれるか保証されない中間の範囲があります。入力の電圧がこの範囲にとどまると、読み取りが不安定になります。</p>
+
+<h2>入力のフローティングと、プルアップ・プルダウン</h2>
+
+<p>入力ピンを何にもつながない状態をフローティング（浮いた状態）と呼びます。入力ピンはほとんど電流を流さないので、何もつながないと電圧が定まらず、周りのノイズや手を近づけただけで HIGH と LOW がばらばらに読まれます。</p>
+
+<p>スイッチをピンと GND の間につないだだけの回路も、スイッチを押していない間はフローティングになります。押していないときの電圧を決めておく抵抗が必要です。</p>
+
+<h3>プルアップ：押していない間は HIGH に引き上げておく</h3>
+
+<p>プルアップは、入力ピンを抵抗で電源につないでおく方法です。スイッチを押していないとき、ピンは抵抗を通して電源側に引っ張られて HIGH になります。押すとピンが GND に直結され、LOW になります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="プルアップ抵抗の回路。3.3V から抵抗を通って入力ピンにつながり、入力ピンからスイッチを通って GND につながる。押していないと HIGH、押すと LOW" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <text x="140" y="30" text-anchor="middle" font-weight="700">3.3V</text>
+      <line x1="110" y1="38" x2="170" y2="38" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="140" y1="38" x2="140" y2="70" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="126" y="70" width="28" height="70" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="170" y="100">プルアップ抵抗</text>
+      <text x="170" y="120" font-size="13" fill="#65717b">例：10 kΩ</text>
+      <line x1="140" y1="140" x2="140" y2="200" stroke="#1a1a1a" stroke-width="2"/>
+      <circle cx="140" cy="200" r="4" fill="#1a1a1a"/>
+      <line x1="140" y1="200" x2="230" y2="200" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="230" y="182" width="150" height="36" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="305" y="205" text-anchor="middle">マイコンの入力ピン</text>
+      <line x1="140" y1="200" x2="140" y2="250" stroke="#1a1a1a" stroke-width="2"/>
+      <circle cx="140" cy="254" r="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="140" y1="258" x2="168" y2="292" stroke="#1a1a1a" stroke-width="2"/>
+      <circle cx="140" cy="298" r="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="180" y="282">スイッチ</text>
+      <line x1="140" y1="302" x2="140" y2="330" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="110" y1="330" x2="170" y2="330" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="120" y1="338" x2="160" y2="338" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="130" y1="346" x2="150" y2="346" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="180" y="342" font-weight="700">GND</text>
+      <text x="20" y="384">押していない → 抵抗で引き上げられて HIGH</text>
+      <text x="20" y="408">押している → GND に直結されて LOW</text>
+    </g>
+  </svg>
+  <figcaption>プルアップ抵抗の回路。押したときに LOW になるので、プログラムでは「LOW なら押されている」と読む。</figcaption>
+</figure>
+
+<p>プルダウンは逆に、入力ピンを抵抗で GND につないでおき、スイッチを電源側につなぐ方法です。押していないと LOW、押すと HIGH になります。どちらでも動きますが、スイッチを GND 側に置けるプルアップの方がよく使われます。</p>
+
+<h3>抵抗の大きさと、マイコン内蔵のプルアップ</h3>
+
+<p>抵抗が小さすぎると、スイッチを押している間に電源から GND へ無駄な電流が流れます。大きすぎると引き上げる力が弱く、ノイズに負けやすくなります。スイッチ用には 10 kΩ 前後がよく使われます。</p>
+
+<p>多くのマイコンは、プルアップ（品種によってはプルダウンも）の抵抗をピンの中に持っていて、プログラムで有効にできます。値は数十 kΩ 程度のことが多く、スイッチを読む用途ならこれで足ります。次の例は MicroPython で内蔵プルアップを有効にする書き方です（ピン番号は例）。</p>
+
+<pre data-file="main.py"><code class="language-python">from machine import Pin
+
+button = Pin(14, Pin.IN, Pin.PULL_UP)  # 内蔵プルアップを有効にした入力
+
+if button.value() == 0:  # プルアップなので、押されていると 0（LOW）
+    print("pressed")</code></pre>
+
+<div class="note">
+  <p>機械式のスイッチは、押した瞬間に接点が細かく跳ねて、短い間に ON と OFF を何度も繰り返します（チャタリング）。1 回押しただけで何回も押されたと数えてしまうときは、数ミリ秒〜数十ミリ秒待ってから読み直す処理を入れます。</p>
+</div>
+
+<h2>PWM：ON と OFF の割合でアナログ的に制御する</h2>
+
+<p>デジタルのピンは HIGH か LOW しか出せません。そこで、ON と OFF を速く繰り返し、ON の時間の割合を変えることで、平均の強さを調節します。これが PWM（Pulse Width Modulation、パルス幅変調）です。</p>
+
+<p>1 周期のうち ON の時間の割合をデューティ比と呼びます。周期を短くすれば、LED の明るさやモーターの回転は、デューティ比に応じた平均の強さとして感じられます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="デューティ比 25%、50%、75% の PWM 波形。周期は同じで、ON の時間の割合が違う" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <text x="20" y="28" font-weight="700">デューティ比 25%</text>
+      <path d="M20 90 L20 45 L60 45 L60 90 L180 90 L180 45 L220 45 L220 90 L340 90 L340 45 L380 45" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="20" y="128" font-weight="700">デューティ比 50%</text>
+      <path d="M20 190 L20 145 L100 145 L100 190 L180 190 L180 145 L260 145 L260 190 L340 190 L340 145 L380 145" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="20" y="228" font-weight="700">デューティ比 75%</text>
+      <path d="M20 290 L20 245 L140 245 L140 290 L180 290 L180 245 L300 245 L300 290 L340 290 L340 245 L380 245" fill="none" stroke="#3ea8ff" stroke-width="2.5"/>
+      <line x1="20" y1="312" x2="180" y2="312" stroke="#65717b" stroke-width="1.5"/>
+      <line x1="20" y1="305" x2="20" y2="319" stroke="#65717b" stroke-width="1.5"/>
+      <line x1="180" y1="305" x2="180" y2="319" stroke="#65717b" stroke-width="1.5"/>
+      <text x="200" y="317" font-size="13" fill="#65717b">1 周期（どれも同じ）</text>
+    </g>
+  </svg>
+  <figcaption>PWM の波形。周期は変えずに ON の時間の割合（デューティ比）を変える。ON が長いほど平均の強さが大きい。</figcaption>
+</figure>
+
+<p>PWM には「周波数（1 秒間に何周期か）」と「デューティ比」の 2 つの設定があります。LED の調光なら、ちらつきが見えないよう数百 Hz 以上にするのが一般的です。一般的なホビー用サーボモーターは、約 20 ミリ秒周期のパルスの幅（1〜2 ミリ秒程度）で角度を指示する方式で、デューティ比で強さを変える使い方とは意味が違います。正確なパルス幅の範囲は製品ごとに確かめます。</p>
+
+<pre data-file="main.py"><code class="language-python">from machine import Pin, PWM
+
+led = PWM(Pin(15), freq=1000)  # 1 kHz の PWM
+led.duty_u16(16384)            # 0〜65535 で指定。16384 は約 25%</code></pre>
+
+<p>PWM は「平均すると中間の値」になるだけで、出ている電圧そのものは HIGH と LOW の 2 値です。本当に滑らかな電圧が必要な回路（オーディオなど）では、フィルターを通すか、DAC（デジタルをアナログ電圧に変える機能）を使います。</p>
+
+<h2>ADC：電圧を数値として読む</h2>
+
+<p>ADC（Analog to Digital Converter）は、ピンに加わった電圧を数値に変えます。可変抵抗の位置、明るさセンサーや温度センサーのように、電圧の大きさで値を表す部品を読むのに使います。</p>
+
+<h3>分解能と基準電圧から値を換算する</h3>
+
+<p>ADC の性能を表す基本の数字は分解能（何ビットか）です。12 ビットなら 0〜4095 の 4096 段階で電圧を表します。何 V を最大値に対応させるかを基準電圧と呼びます。</p>
+
+<pre><code class="language-text">読み取った値 ≒ 入力電圧 ÷ 基準電圧 × (2^ビット数 − 1)
+
+例：12 ビット、基準電圧 3.3V、入力 1.65V
+    1.65 ÷ 3.3 × 4095 ≒ 2048</code></pre>
+
+<p>MicroPython の <code>ADC.read_u16()</code> のように、実際の分解能にかかわらず 0〜65535 に引き伸ばして返す API もあります。値の範囲は使う API の説明で確かめます。</p>
+
+<h3>ADC で注意すること</h3>
+
+<ul>
+  <li>入力できる電圧の範囲には上限がある。多くの場合、マイコンの電源電圧を超えてはいけない。範囲を超える電圧を測るときは、抵抗 2 本の分圧で下げてから入れる</li>
+  <li>品種によっては、範囲の端で値が直線にならない、ノイズが大きいなどの癖がある。精度が要るなら、既知の電圧を入れて実測で校正する</li>
+  <li>どのピンが ADC に使えるかは決まっている。全ピンで使えるわけではない</li>
+</ul>
+
+<h2>通信方式：UART・I2C・SPI</h2>
+
+<p>センサー、表示器、無線モジュール、パソコンなどとデータをやりとりするときは、決まった手順でビットを並べて送る通信方式を使います。マイコンでよく使うのが UART、I2C、SPI の 3 つです。どれも「何本の線で、誰と、どのくらいの速さで」が違います。</p>
+
+<figure>
+  <svg viewBox="0 0 400 620" width="400" role="img" aria-label="3 つの通信方式の配線。UART は TX と RX を交差して 1 対 1 でつなぐ。I2C は SDA と SCL の 2 本を複数の部品で共有し、プルアップ抵抗で電源に引き上げる。SPI は SCK、SDO、SDI を共有し、CS を部品ごとに 1 本ずつ引く" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <text x="20" y="24" font-weight="700">UART：2 本、1 対 1</text>
+      <rect x="20" y="36" width="120" height="84" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="80" y="58" text-anchor="middle">マイコン</text>
+      <text x="128" y="84" text-anchor="end">TX</text>
+      <text x="128" y="110" text-anchor="end">RX</text>
+      <rect x="260" y="36" width="120" height="84" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="320" y="58" text-anchor="middle">相手</text>
+      <text x="272" y="84">TX</text>
+      <text x="272" y="110">RX</text>
+      <line x1="140" y1="80" x2="260" y2="106" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="140" y1="106" x2="260" y2="80" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="142" text-anchor="middle" font-size="13" fill="#65717b">送信（TX）を相手の受信（RX）へ交差させる</text>
+
+      <text x="20" y="184" font-weight="700">I2C：2 本を共有、アドレスで呼び分け</text>
+      <rect x="20" y="196" width="120" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="80" y="223" text-anchor="middle">マイコン</text>
+      <line x1="80" y1="240" x2="80" y2="270" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="110" y1="240" x2="110" y2="290" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="80" y1="270" x2="380" y2="270" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="110" y1="290" x2="380" y2="290" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="384" y="266" text-anchor="end" font-size="13">SDA</text>
+      <text x="384" y="306" text-anchor="end" font-size="13">SCL</text>
+      <rect x="164" y="198" width="50" height="40" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="189" y="223" text-anchor="middle" font-size="13">抵抗</text>
+      <line x1="180" y1="238" x2="180" y2="270" stroke="#1a1a1a" stroke-width="1.5"/>
+      <line x1="200" y1="238" x2="200" y2="290" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="230" y="223" font-size="13" fill="#65717b">← 電源へプルアップ</text>
+      <line x1="240" y1="270" x2="240" y2="320" stroke="#1a1a1a" stroke-width="1.5"/>
+      <line x1="260" y1="290" x2="260" y2="320" stroke="#1a1a1a" stroke-width="1.5"/>
+      <line x1="330" y1="270" x2="330" y2="320" stroke="#1a1a1a" stroke-width="1.5"/>
+      <line x1="350" y1="290" x2="350" y2="320" stroke="#1a1a1a" stroke-width="1.5"/>
+      <rect x="214" y="320" width="72" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="250" y="340" text-anchor="middle" font-size="13">部品 A</text>
+      <text x="250" y="357" text-anchor="middle" font-size="13">0x3C</text>
+      <rect x="304" y="320" width="72" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="340" y="340" text-anchor="middle" font-size="13">部品 B</text>
+      <text x="340" y="357" text-anchor="middle" font-size="13">0x48</text>
+
+      <text x="20" y="408" font-weight="700">SPI：3 本を共有、CS で 1 つを選ぶ</text>
+      <rect x="20" y="420" width="120" height="126" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="64" y="442" text-anchor="middle">マイコン</text>
+      <g font-size="13">
+        <text x="132" y="459" text-anchor="end">SCK</text>
+        <text x="132" y="478" text-anchor="end">SDO</text>
+        <text x="132" y="497" text-anchor="end">SDI</text>
+        <text x="132" y="516" text-anchor="end">CS1</text>
+        <text x="132" y="535" text-anchor="end">CS2</text>
+      </g>
+      <g stroke="#1a1a1a" stroke-width="1.5" fill="none">
+        <line x1="140" y1="455" x2="340" y2="455"/>
+        <line x1="140" y1="474" x2="355" y2="474"/>
+        <line x1="140" y1="493" x2="370" y2="493"/>
+        <line x1="190" y1="455" x2="190" y2="570"/>
+        <line x1="205" y1="474" x2="205" y2="570"/>
+        <line x1="220" y1="493" x2="220" y2="570"/>
+        <line x1="340" y1="455" x2="340" y2="570"/>
+        <line x1="355" y1="474" x2="355" y2="570"/>
+        <line x1="370" y1="493" x2="370" y2="570"/>
+        <path d="M140 512 L240 512 L240 570"/>
+        <path d="M140 531 L320 531 L320 570"/>
+      </g>
+      <g fill="#1a1a1a">
+        <circle cx="190" cy="455" r="3"/>
+        <circle cx="205" cy="474" r="3"/>
+        <circle cx="220" cy="493" r="3"/>
+      </g>
+      <rect x="176" y="570" width="80" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="216" y="595" text-anchor="middle" font-size="13">部品 A</text>
+      <rect x="306" y="570" width="80" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="346" y="595" text-anchor="middle" font-size="13">部品 B</text>
+    </g>
+  </svg>
+  <figcaption>3 つの通信方式の配線の違い（電源と GND の線は省略。どの方式でも GND は共通にする）。I2C の部品のアドレスは例。SPI では CS1 が部品 A、CS2 が部品 B を選ぶ。</figcaption>
+</figure>
+
+<h3>UART：2 本の線で 1 対 1</h3>
+
+<p>UART は、送信（TX）と受信（RX）の 2 本で、1 対 1 でやりとりする方式です。自分の TX を相手の RX に、自分の RX を相手の TX に交差してつなぎます。</p>
+
+<p>クロックの線がない非同期の方式なので、両側で通信速度（ボーレート）を同じ値に合わせておく必要があります。9600 や 115200 bps がよく使われます。速度が合っていないと、文字化けしたようなデータが届きます。</p>
+
+<p>マイコンとパソコンをつなぐシリアルモニターも UART です。ボード上の USB シリアル変換（またはマイコン内蔵の USB 機能）が、パソコンからは USB の仮想シリアルポートとして見せています。GPS モジュールや一部の無線モジュールも UART でつなぎます。</p>
+
+<div class="note warn">
+  <p>パソコンの古いシリアルポート（RS-232）は、UART と同じ形式のデータを、プラスマイナス十数 V の電圧で送る規格です。マイコンの UART ピン（3.3V や 5V）に直接つなぐと壊れます。変換用の IC や変換ケーブルを使います。</p>
+</div>
+
+<h3>I2C：2 本の線を複数の部品で共有する</h3>
+
+<p>I2C は、データ（SDA）とクロック（SCL）の 2 本を、複数の部品で共有する方式です。部品ごとにアドレス（多くは 7 ビット）が決まっていて、マイコンはアドレスを指定して相手を呼び分けます。配線が少なく、センサーや小型の表示器によく使われます。</p>
+
+<p>I2C の線は、各部品が「LOW に引き下げる」ことしかしない作り（オープンドレイン）です。そのため、<strong>SDA と SCL はそれぞれプルアップ抵抗で電源に引き上げておく必要があります</strong>。数 kΩ（4.7 kΩ など）がよく使われ、市販のセンサー基板には最初から載っていることが多いです。抵抗が載った基板をたくさんつなぐと、並列になって抵抗値が小さくなりすぎることがあります。</p>
+
+<p>通信速度は、標準モード 100 kbit/s とファストモード 400 kbit/s がよく使われます（さらに速いモードも仕様にあります）。同じアドレスの部品は同じバスに 2 つつなげません。アドレスを切り替えるピンを持つ部品もあります。</p>
+
+<p>配線が合っているかは、バス上で応答するアドレスを一覧するスキャンで確かめられます。部品が見つからないときは、配線、電源、プルアップ、アドレスの順に疑います。</p>
+
+<pre data-file="main.py"><code class="language-python">from machine import Pin, I2C
+
+# バス番号とピン番号はボードによって異なる
+i2c = I2C(0, scl=Pin(5), sda=Pin(4), freq=400_000)
+print([hex(a) for a in i2c.scan()])  # 応答したアドレスの一覧</code></pre>
+
+<h3>SPI：線は多いが速い</h3>
+
+<p>SPI は、クロック（SCK）、マイコンから部品へのデータ、部品からマイコンへのデータの 3 本を共有し、さらに相手を選ぶ CS（チップセレクト）を部品ごとに 1 本ずつ引く方式です。CS を LOW にした部品だけが通信に応じます。</p>
+
+<p>送信と受信を同時に行え、数 MHz から数十 MHz の速さで動かせるので、表示器（特にカラー液晶）、SD カード、フラッシュメモリーのようにデータ量の多い相手に使います。クロックの極性とデータを読むタイミングの組み合わせで「モード 0〜3」があり、マイコン側を相手のデータシートに合わせて設定します。</p>
+
+<p>データ線の名前は資料によって違います。昔からの MOSI / MISO のほか、SDO / SDI、PICO / POCI などの名前が使われています。オープンソースハードウェアの団体 OSHWA は、旧来の名前に代わる名前を推奨しています。名前が違っても、「どちらからどちらへ流れる線か」で対応を取ります。</p>
+
+<h3>使い分け</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>UART</th><th>I2C</th><th>SPI</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>信号線の数</td><td>2 本（TX・RX）</td><td>2 本（SDA・SCL）</td><td>3 本 ＋ 部品ごとの CS</td></tr>
+      <tr><td>つなげる相手</td><td>1 対 1</td><td>複数（アドレスで区別）</td><td>複数（CS で区別）</td></tr>
+      <tr><td>クロック線</td><td>なし（速度を両側で合わせる）</td><td>あり</td><td>あり</td></tr>
+      <tr><td>速さの目安</td><td>中</td><td>遅め（100〜400 kbit/s が中心）</td><td>速い</td></tr>
+      <tr><td>主な相手</td><td>パソコン、GPS、通信モジュール</td><td>センサー、小型表示器</td><td>液晶、SD カード、メモリー</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>実際には、使いたい部品が対応している方式で決まることがほとんどです。両方に対応している部品なら、配線を少なくしたいときは I2C、速さが要るときは SPI を選びます。</p>
+
+<h2>3.3V と 5V をつなぐ：レベル変換</h2>
+
+<p>マイコンには 3.3V で動くものと 5V で動くものがあり、つなぐ部品の電圧と合わないことがあります。電圧の違う信号をそのままつなぐと、壊れるか、正しく読めないかのどちらかが起きます。</p>
+
+<h3>5V の信号を 3.3V のマイコンに入れる</h3>
+
+<p>3.3V で動くマイコンの多くは、入力ピンに 5V を加えてはいけません（データシートに「5V トレラント」と明記されたピンだけが例外です）。入力ピンの電圧の上限は、絶対最大定格の表で確かめます。</p>
+
+<p>片方向で遅い信号なら、抵抗 2 本の分圧で下げられます。たとえば 1 kΩ と 2 kΩ で分圧すると、5V × 2 ÷ (1 + 2) ≒ 3.3V になります。I2C のように双方向の線や速い信号には、専用のレベル変換 IC や、MOSFET を使った双方向レベル変換の基板を使います。</p>
+
+<h3>3.3V の信号を 5V の部品に入れる</h3>
+
+<p>こちらは壊れる心配は少ないものの、3.3V が相手にとって HIGH と認められるかが問題です。相手の入力が「HIGH とみなす最低電圧」（データシートの V<sub>IH</sub>）が 3.3V より低ければそのまま使えますが、5V の CMOS 入力では 3.3V では足りない品種もあります。足りない場合はレベル変換 IC を使います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>つなぎ方</th><th>確かめること</th><th>対策の例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>5V 出力 → 3.3V 入力</td><td>入力ピンの絶対最大定格</td><td>分圧抵抗、レベル変換 IC</td></tr>
+      <tr><td>3.3V 出力 → 5V 入力</td><td>相手の V<sub>IH</sub>（HIGH と認める最低電圧）</td><td>そのまま、またはレベル変換 IC</td></tr>
+      <tr><td>I2C（双方向）</td><td>プルアップ先の電圧</td><td>双方向レベル変換、プルアップを 3.3V 側に</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>どの対策でも、GND は必ず共通にします。電圧は GND を基準にした差なので、GND がつながっていないと信号の HIGH と LOW が意味を持ちません。</p>
+
+<h2>AI にピン割り当てや配線を頼むときに確かめること</h2>
+
+<p>ピン割り当てや配線、初期化のコードは AI がすぐに書いてくれますが、もっともらしい間違いが混ざりやすい部分でもあります。動かす前に、次の点を自分で資料と照らし合わせます。</p>
+
+<ul>
+  <li>ピン番号の体系：ボードに印刷された番号と、マイコンの GPIO 番号は違うことがある。コードがどちらの番号で書かれているか</li>
+  <li>機能の有無：そのピンで ADC・PWM・I2C などが本当に使えるか。起動時の動作を決めるピンや、書き込み・USB に使われているピンを割り当てていないか</li>
+  <li>電圧：つなぐ部品の電圧とマイコンの電圧が合っているか。5V を 3.3V のピンに入れていないか</li>
+  <li>電流：ピンで直接駆動してよい負荷か。モーターやリレーをピンに直結していないか</li>
+  <li>プルアップ：I2C のプルアップがどこかにあるか。スイッチの入力がフローティングになっていないか</li>
+</ul>
+
+<p>確かめる元の資料はマイコンとボードの公式のピン配置図とデータシートです。AI に資料そのものを読ませ、根拠のページを示させる方法は「<a href="../reading-datasheets/">データシートの読み方</a>」でまとめています。書いたコードをビルドして書き込み、シリアルログで確かめる流れは「<a href="../claude-code-firmware-loop/">Claude Code でファームウェア開発のループを回す</a>」で扱います。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>マイコンのピンの使い方は、デジタル入出力（GPIO）、PWM、ADC、通信の 4 種類。どのピンで何が使えるかはデータシートとピン配置図で確かめる</li>
+  <li>出力ピンで流せる電流は小さい。大きな負荷はトランジスタやドライバーを介して動かす</li>
+  <li>入力ピンを何にもつながないとフローティングになり、値が定まらない。プルアップかプルダウンで、押していないときの電圧を決めておく</li>
+  <li>PWM は ON の時間の割合（デューティ比）で平均の強さを変える。ADC は分解能と基準電圧から電圧に換算する</li>
+  <li>UART は 2 本で 1 対 1、I2C は 2 本を共有してアドレスで呼び分け（プルアップ必須）、SPI は線が多いが速い</li>
+  <li>3.3V と 5V をつなぐときは、入力ピンの上限と相手の V<sub>IH</sub> を確かめ、必要ならレベル変換する。GND は必ず共通にする</li>
+</ul>
+
+<p>この記事の内容は一般的な基礎知識にもとづきます。具体的な電圧・電流の上限やピンの機能は、使うマイコンとボードの資料で確かめてください（2026 年 12 月時点）。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.nxp.com/docs/en/user-guide/UM10204.pdf">UM10204: I2C-bus specification and user manual（NXP）</a>（I2C の仕様。速度モード、プルアップ）</li>
+  <li><a href="https://docs.arduino.cc/learn/communication/wire/">Inter-Integrated Circuit (I2C) Protocol（Arduino Docs）</a></li>
+  <li><a href="https://docs.micropython.org/en/latest/library/machine.Pin.html">class Pin（MicroPython ドキュメント）</a>（入出力とプルアップの指定）</li>
+  <li><a href="https://docs.micropython.org/en/latest/library/machine.PWM.html">class PWM（MicroPython ドキュメント）</a></li>
+  <li><a href="https://docs.micropython.org/en/latest/library/machine.ADC.html">class ADC（MicroPython ドキュメント）</a></li>
+  <li><a href="https://docs.micropython.org/en/latest/library/machine.I2C.html">class I2C（MicroPython ドキュメント）</a></li>
+  <li><a href="https://oshwa.org/resources/a-resolution-to-redefine-spi-signal-names/">A Resolution to Redefine SPI Signal Names（OSHWA）</a>（SPI の信号名）</li>
+</ul>

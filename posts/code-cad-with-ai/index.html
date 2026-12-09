@@ -1,0 +1,367 @@
+<!--
+title: コードで書く CAD を AI と使う：OpenSCAD・build123d と、寸法の確かめ方
+date: 2026-12-09
+tags: [cad, 3d-printing, claude-code]
+series: AI でハードウェア開発
+order: 8
+cover: laptop, triangular-ruler, gear
+summary: 部品の形をプログラムで書く「コードで書く CAD」を、AI と一緒に使うための基礎。OpenSCAD・CadQuery・build123d の違い、パラメトリック設計、レンダリング画像に頼らず数値で寸法を確かめる方法、STL と STEP、CAD を操作する MCP、AI が苦手なことをまとめる。
+-->
+<p>部品の形を、マウスで描くのではなくプログラムとして書く CAD があります。ここでは「コードで書く CAD」と呼びます。形がテキストで表され、実行すれば同じ形が何度でも作れるので、AI にコードを書かせて、機械で確かめて、直すというループに乗せやすい道具です。</p>
+
+<p>この記事では、代表的な道具の違い、寸法を変数にして作るパラメトリック設計、AI が作った形の寸法を数値で確かめる方法、出力ファイルの形式、GUI の CAD を AI から操作するしくみ、そして AI がまだ苦手なことを整理します。部品そのものの設計ルール（クリアランスや穴の縮み）は、前の記事「<a href="../3d-printing-design-rules/">3D プリント部品の設計ルール</a>」にまとめています。</p>
+
+<h2>コードで書く CAD と、AI とのループ</h2>
+
+<p>ふつうの CAD は、画面上でスケッチを描き、押し出しや穴あけの操作を積み重ねて形を作ります。コードで書く CAD では、同じ操作をプログラムの命令として書き、実行すると形ができます。</p>
+
+<p>AI と組み合わせると、次のループになります。人が要求と実寸を渡し、AI がコードを書き、実行して形を作り、画像と数値で確かめて直します。最後に試し刷りで、実物として合うかを確かめます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 446" width="400" role="img" aria-label="人が要求と実寸を渡し、AI がコードを書き、実行して形を作り、画像と数値で確かめる。問題があればコードを直して繰り返し、問題がなければ試し刷りへ進み、結果を設計の変数に戻す" font-family="sans-serif">
+    <defs>
+      <marker id="ccad-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="40" y="10" width="270" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="175" y="32" text-anchor="middle">人：要求と実寸を渡す</text>
+      <text x="175" y="52" text-anchor="middle" font-size="13" fill="#65717b">ノギスで測った値、データシート</text>
+      <line x1="175" y1="62" x2="175" y2="84" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccad-arrow)"/>
+      <rect x="40" y="88" width="270" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="175" y="113" text-anchor="middle">AI：コードを書く・直す</text>
+      <line x1="175" y1="128" x2="175" y2="150" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccad-arrow)"/>
+      <rect x="40" y="154" width="270" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="175" y="179" text-anchor="middle">実行して形を作る</text>
+      <line x1="175" y1="194" x2="175" y2="216" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccad-arrow)"/>
+      <rect x="40" y="220" width="270" height="52" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="175" y="242" text-anchor="middle" font-weight="700">画像と数値で確かめる</text>
+      <text x="175" y="262" text-anchor="middle" font-size="13" fill="#65717b">外形・穴径・体積を測る</text>
+      <path d="M310 246 H380 V108 H316" fill="none" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccad-arrow)"/>
+      <text x="316" y="186" font-size="13" fill="#65717b">合わない</text>
+      <line x1="175" y1="272" x2="175" y2="302" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccad-arrow)"/>
+      <text x="185" y="292" font-size="13" fill="#65717b">合う</text>
+      <rect x="40" y="306" width="270" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="175" y="328" text-anchor="middle">試し刷りして実物で確かめる</text>
+      <text x="175" y="348" text-anchor="middle" font-size="13" fill="#65717b">はまり具合、ネジの入り方</text>
+      <line x1="175" y1="358" x2="175" y2="380" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccad-arrow)"/>
+      <rect x="40" y="384" width="270" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="175" y="406" text-anchor="middle">結果を設計の変数に戻す</text>
+      <text x="175" y="426" text-anchor="middle" font-size="13" fill="#65717b">クリアランス、穴の補正量</text>
+    </g>
+  </svg>
+  <figcaption>コードで書く CAD を AI と回すループ。強調した「確かめる」段を、画像だけでなく数値で行うのがこの記事の中心。</figcaption>
+</figure>
+
+<h3>なぜ AI と相性がよいのか</h3>
+
+<p>理由は、ソフトウェア開発で AI がうまく働く理由と同じです。<strong>形がテキストなので、AI が読み書きでき、差分で変更を確かめられ、実行して結果を機械的に検査できます。</strong>GUI の CAD の操作履歴は、AI が直接読んだり書いたりしにくい形で保存されていることが多く、この点で差がつきます。</p>
+
+<p>寸法を変数にしておけば「幅を 10 mm 広げて」のような修正が 1 行の変更で済むのも利点です。修正の範囲が小さいほど、AI の間違いも見つけやすくなります。</p>
+
+<h2>代表的な道具：OpenSCAD・CadQuery・build123d</h2>
+
+<p>個人でよく使われる、コードで書く CAD は次の 3 つです（2026 年 12 月時点）。どれも無料で使えるオープンソースです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>道具</th><th>言語</th><th>形の持ち方</th><th>向いている用途</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>OpenSCAD</td><td>独自の言語</td><td>立体の足し引き（CSG）で作り、メッシュとして出力する</td><td>3D プリント用の単純な部品。文法が小さく、例が多い</td></tr>
+      <tr><td>CadQuery</td><td>Python</td><td>OpenCASCADE（CAD カーネル）による正確な面と曲線</td><td>STEP が必要な部品、Python の資産を使いたいとき</td></tr>
+      <tr><td>build123d</td><td>Python</td><td>CadQuery と同じく OpenCASCADE を使う</td><td>同上。Python らしい書き方を重視して作られた後発の道具</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>OpenSCAD は 3D プリント向けの部品をすぐ作るのに向いています。一方、CadQuery と build123d は CAD カーネルを使うため、角の丸めや面の選択が得意で、ほかの CAD に渡せる STEP 形式を出力できます。Python なので、計算や検査のコードを同じファイルに書けるのも利点です。</p>
+
+<h3>OpenSCAD の例：穴の空いた板</h3>
+
+<p>四隅に M3 ネジ用の穴がある板を書いてみます。OpenSCAD では、寸法をファイル先頭の変数にまとめ、<code>difference()</code> で板から円柱を引いて穴を空けます。</p>
+
+<pre data-file="plate.scad"><code class="language-openscad">// 寸法はすべて mm
+width     = 60;   // 板の幅
+depth     = 40;   // 板の奥行き
+thickness = 4;    // 板の厚さ
+hole_d    = 3.4;  // M3 ネジ用の通し穴
+margin    = 6;    // 板の端から穴の中心まで
+
+$fn = 64;  // 円を何角形で近似するか
+
+difference() {
+    cube([width, depth, thickness]);
+    for (x = [margin, width - margin], y = [margin, depth - margin])
+        translate([x, y, -1])
+            cylinder(d = hole_d, h = thickness + 2);
+}</code></pre>
+
+<p>穴の円柱を板より上下に 1 mm ずつ長くしているのは、面がぴったり重なると薄い膜が残ることがあるためです。OpenSCAD はコマンドラインから実行でき、<code>-D</code> で変数を上書きできます。</p>
+
+<pre><code class="language-bash"># STL を書き出す
+openscad -o plate.stl plate.scad
+
+# 幅だけ変えて書き出す
+openscad -o plate-80.stl -D 'width=80' plate.scad
+
+# 画像を書き出す（画面のない Linux では xvfb-run が必要な場合がある）
+openscad -o plate.png --imgsize=800,600 plate.scad</code></pre>
+
+<h3>build123d の例：同じ板を Python で</h3>
+
+<p>同じ板を build123d で書くと次のようになります。<code>BuildPart</code> の中で立体を作り、穴の位置は <code>GridLocations</code> で格子状に並べます。ここでは四隅の縦の辺に半径 3 mm の丸めも足しました。</p>
+
+<pre data-file="plate.py"><code class="language-python">from build123d import *
+
+# 寸法はすべて mm
+width, depth, thickness = 60.0, 40.0, 4.0
+hole_d = 3.4   # M3 ネジ用の通し穴
+margin = 6.0   # 板の端から穴の中心まで
+
+with BuildPart() as plate:
+    Box(width, depth, thickness)
+    fillet(plate.edges().filter_by(Axis.Z), radius=3)
+    with Locations((0, 0, thickness / 2)):
+        with GridLocations(width - 2 * margin, depth - 2 * margin, 2, 2):
+            Hole(radius=hole_d / 2)
+
+part = plate.part
+
+# 数値で測る
+size = part.bounding_box().size
+print(f"外形: {size.X:.2f} x {size.Y:.2f} x {size.Z:.2f} mm")
+print(f"体積: {part.volume:.1f} mm^3")
+holes = part.edges().filter_by(GeomType.CIRCLE)
+print("円の直径:", sorted({round(e.radius * 2, 2) for e in holes}))
+
+export_step(part, "plate.step")
+export_stl(part, "plate.stl")</code></pre>
+
+<p>build123d は <code>pip install build123d</code> で入ります。<code>Box</code> は原点を中心に置かれるので、上面の高さは <code>thickness / 2</code> です。穴は上面から下向きに空けるため、<code>Locations</code> で基準を上面に移しています。</p>
+
+<p>上のコードは build123d 0.14.0 で動作を確かめました。実行すると次のように表示されます。</p>
+
+<pre><code class="language-text">外形: 60.00 x 40.00 x 4.00 mm
+体積: 9423.8 mm^3
+円の直径: [3.4, 6.0]</code></pre>
+
+<p>直径 3.4 は穴、6.0 は四隅の丸め（半径 3 mm）の円弧です。このように、形の中に何があるかを数値で一覧できるのが、CAD カーネルを使う道具の強みです。</p>
+
+<h2>パラメトリック設計：寸法を変数にする</h2>
+
+<p>寸法を数値で直接書かず、変数や計算式で表しておく作り方をパラメトリック設計と呼びます。上の 2 つの例では、穴の位置を「板の端から margin」と書いているので、幅を変えても穴は自動で四隅についていきます。</p>
+
+<p>3D プリントでは、プリンターに依存する値も変数にしておくのが大切です。クリアランスや穴の補正量は試し刷りで決まる値なので、部品の寸法と混ぜずに、ファイル先頭にまとめます。</p>
+
+<pre><code class="language-python"># プリンターと材料で決まる値（試し刷りで決めて、ここだけ直す）
+clearance = 0.25     # はめ合いの片側の隙間
+hole_comp = 0.2      # 穴を設計より大きくする量（直径）
+
+# 部品の寸法（買った部品をノギスで測った値）
+shaft_d = 8.0
+hole_d = shaft_d + 2 * clearance + hole_comp</code></pre>
+
+<p>変数にしておくと、値を少しずつ変えた試し刷り用の部品もループ 1 つで作れます。GUI の CAD で同じことをするより、ずっと手間がかかりません。数値そのものの決め方は「<a href="../3d-printing-design-rules/">3D プリント部品の設計ルール</a>」の最後の節を参照してください。</p>
+
+<h2>寸法は数値で確かめる</h2>
+
+<p>AI にコードを書かせたあと、レンダリング画像を AI に見せて確認させる方法があります。大まかな形の間違い（穴が足りない、向きが逆）を見つけるには役立ちます。しかし、画像から 0.2 mm の違いや、穴の直径が 3.0 か 3.4 かは読み取れません。</p>
+
+<p>そこで確認を 3 段に分けます。それぞれ見つけられる間違いが違うので、どれか 1 つで済ませないことが大切です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="確かめ方の 3 段。画像では大まかな形を、数値では外形・穴径・体積を、試し刷りでははまり具合と強度を確かめる" font-family="sans-serif">
+    <defs>
+      <marker id="ccad-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="10" width="360" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="36" font-weight="700">1. レンダリング画像</text>
+      <text x="36" y="60" font-size="13" fill="#65717b">穴の数、向き、全体の形の間違い</text>
+      <line x1="200" y1="80" x2="200" y2="102" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccad-arrow2)"/>
+      <rect x="20" y="106" width="360" height="86" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="36" y="132" font-weight="700">2. 数値で測る</text>
+      <text x="36" y="156" font-size="13" fill="#65717b">外形、穴の直径と位置、体積、</text>
+      <text x="36" y="176" font-size="13" fill="#65717b">閉じた立体になっているか</text>
+      <line x1="200" y1="192" x2="200" y2="214" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#ccad-arrow2)"/>
+      <rect x="20" y="218" width="360" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="244" font-weight="700">3. 試し刷り</text>
+      <text x="36" y="268" font-size="13" fill="#65717b">はまり具合、ネジの入り方、強度</text>
+    </g>
+  </svg>
+  <figcaption>確かめ方の 3 段。AI のループの中で自動で回せるのは 1 と 2。画像だけで済ませると、寸法の間違いが試し刷りまで残る。</figcaption>
+</figure>
+
+<h3>確認の条件をスクリプトにする</h3>
+
+<p>測るだけでなく、満たすべき条件をコードとして書いておくと、AI が修正するたびに自動で確かめられます。ソフトウェアの単体テストと同じ考え方です。たとえば上の <code>plate.py</code> の末尾に、次の確認を足します。</p>
+
+<pre><code class="language-python">def check(part):
+    size = part.bounding_box().size
+    assert abs(size.X - width) &lt; 0.01, f"幅が違う: {size.X}"
+    assert abs(size.Y - depth) &lt; 0.01, f"奥行きが違う: {size.Y}"
+    assert abs(size.Z - thickness) &lt; 0.01, f"厚さが違う: {size.Z}"
+    # 直径が穴の寸法に一致する円の辺（1 つの穴につき上下 2 本）
+    holes = [e for e in part.edges().filter_by(GeomType.CIRCLE)
+             if abs(e.radius * 2 - hole_d) &lt; 0.01]
+    assert len(holes) == 4 * 2, f"穴の数が違う: {len(holes) // 2}"
+    print("OK")
+
+check(part)</code></pre>
+
+<p>こうした確認は、条件を人が決めることに意味があります。AI に確認のコードまで任せると、作った形に合わせて条件を書いてしまうことがあるからです。少なくとも、条件に使う寸法は人が渡した値から取るようにします。</p>
+
+<h3>STL は trimesh で測る</h3>
+
+<p>OpenSCAD のようにメッシュを出力する道具では、出力した STL を Python のライブラリ trimesh で読み込んで測れます（<code>pip install trimesh</code>）。</p>
+
+<pre data-file="measure_stl.py"><code class="language-python">import sys
+import trimesh
+
+mesh = trimesh.load(sys.argv[1])
+x, y, z = mesh.extents          # 外形（バウンディングボックスの各辺）
+print(f"外形: {x:.2f} x {y:.2f} x {z:.2f} mm")
+print(f"体積: {mesh.volume:.1f} mm^3")
+print("閉じた形状か:", mesh.is_watertight)</code></pre>
+
+<p>「閉じた形状か」が <code>False</code> のときは、面に穴があいたメッシュになっていて、スライサーで正しく扱えないことがあります。外形と体積は、変更前の値と比べるだけでも、意図しない変化に気づく手がかりになります。</p>
+
+<h2>STL と STEP の違い</h2>
+
+<p>作った形を外に出すファイル形式は、大きく 2 種類に分かれます。三角形の集まりで表すメッシュ形式と、面や曲線を式で正確に表す形式です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 310" width="400" role="img" aria-label="STL は形を三角形の集まりで表し、円は多角形になる。STEP は面や曲線を式で持ち、円は正確な円のまま" font-family="sans-serif">
+    <text x="20" y="26" font-size="14" font-weight="700" fill="#1a1a1a">STL・3MF（メッシュ）</text>
+    <polygon points="110,50 145,64 160,100 145,136 110,150 75,136 60,100 75,64" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <g stroke="#65717b" stroke-width="1">
+      <line x1="110" y1="100" x2="110" y2="50"/><line x1="110" y1="100" x2="145" y2="64"/>
+      <line x1="110" y1="100" x2="160" y2="100"/><line x1="110" y1="100" x2="145" y2="136"/>
+      <line x1="110" y1="100" x2="110" y2="150"/><line x1="110" y1="100" x2="75" y2="136"/>
+      <line x1="110" y1="100" x2="60" y2="100"/><line x1="110" y1="100" x2="75" y2="64"/>
+    </g>
+    <text x="190" y="90" font-size="13" fill="#1a1a1a">三角形の集まり</text>
+    <text x="190" y="112" font-size="13" fill="#65717b">円は多角形で近似される</text>
+
+    <text x="20" y="186" font-size="14" font-weight="700" fill="#1a1a1a">STEP（正確な形状）</text>
+    <circle cx="110" cy="252" r="45" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="190" y="244" font-size="13" fill="#1a1a1a">面や曲線を式で持つ</text>
+    <text x="190" y="266" font-size="13" fill="#65717b">円は円のまま。直径も残る</text>
+  </svg>
+  <figcaption>STL は 3D プリントのための最終出力、STEP は設計データの受け渡しに使う。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>形式</th><th>中身</th><th>主な用途</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>STL</td><td>三角形の集まり。単位や色の情報を持たない</td><td>スライサーに渡して 3D プリントする</td></tr>
+      <tr><td>3MF</td><td>メッシュに加えて、単位・色・複数部品などを持てる</td><td>3D プリント。対応するスライサーが増えている</td></tr>
+      <tr><td>STEP</td><td>面・辺・曲線を正確に持つ（B-Rep）。CAD どうしの標準的な受け渡し形式</td><td>別の CAD で読み込んで編集する、切削加工を頼む</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>メッシュから元の正確な形には戻せないので、設計の元データはコードと STEP で持ち、STL は毎回コードから作り直す、という運用が扱いやすくなります。OpenSCAD は出力がメッシュ中心なので、STEP が必要な部品なら build123d や CadQuery を選びます。</p>
+
+<h2>GUI の CAD を AI から操作する：MCP</h2>
+
+<p>コードで書く CAD を使わなくても、GUI の CAD やモデリングソフトを AI から操作するしくみが増えています。多くは、AI がツールを呼び出すための共通の規格である MCP（Model Context Protocol）を使っています。2026 年 12 月時点の主な例は次のとおりです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>対象</th><th>主な例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>FreeCAD</td><td>コミュニティ製の MCP サーバーがある（例：freecad-mcp）。FreeCAD のアドオンとして動き、形状の作成・編集や Python の実行ができる</td></tr>
+      <tr><td>Blender</td><td>2026 年 4 月に Claude の公式コネクターとして公開された。Blender の Python API を会話から使える。コミュニティ製の blender-mcp もある</td></tr>
+      <tr><td>Autodesk Fusion</td><td>2026 年 4 月に Claude のコネクターが公開され、Fusion の契約者は会話でモデルを作成・変更できる。Autodesk 自身も Fusion MCP を発表している（提供条件は公式情報で要確認）</td></tr>
+      <tr><td>OpenSCAD・build123d</td><td>コードを実行して画像を返す、寸法を測る、といったコミュニティ製の MCP サーバーがいくつかある</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>これらの多くは、内部で任意の Python コードを実行できます。便利な反面、AI が想定外の操作をする余地も大きいので、作業用のファイルで試し、大事なデータは版管理しておきます。</p>
+
+<div class="note warn">3D プリンターを AI から操作する MCP サーバーも公開されています。ただし、プリンターはヒーターとモーターを持つ機械です。印刷の開始や温度の設定は、人が内容を確かめてから行うようにし、AI に任せきりにしないでください。</div>
+
+<h2>AI が苦手なこと</h2>
+
+<p>単純な板、箱、ブラケット、アダプターのような部品は、2026 年 12 月時点の AI でもかなり書けます。一方で、2026 年に公開されたいくつかの研究用ベンチマークでは、外形は合っても細部が再現できない、複数の部品を正しい位置関係で組み合わせるのが最も難しい、といった傾向が報告されています（論文の要旨による）。個人で使っていても、次の点はよく間違えます。</p>
+
+<ul>
+  <li>組立：部品どうしの位置関係、どの面とどの面が接するか、動く部品がぶつからないか</li>
+  <li>公差とはめ合い：プリンターごとに違うクリアランスを AI は知らない</li>
+  <li>買った部品の実寸：モーターやセンサーの取り付け穴の位置を、それらしい値で推測してしまう</li>
+  <li>強度：その形で力に耐えるかは、コードが動いても分からない</li>
+</ul>
+
+<p>これらを踏まえると、人と AI の分担は次のようになります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 310" width="400" role="img" aria-label="人の担当は、実寸を測って渡す、クリアランスを試し刷りで決める、組立と力のかかり方を考える、プリンターを動かす判断。AI の担当は、パラメトリックなコードを書く、実行して画像と数値で確かめる、値を変えた試し刷り用の部品を作る" font-family="sans-serif">
+    <rect x="20" y="10" width="360" height="150" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="36" y="38" font-size="15" font-weight="700" fill="#1a1a1a">人</text>
+    <g font-size="14" fill="#1a1a1a">
+      <text x="36" y="66">・部品の実寸を測って渡す</text>
+      <text x="36" y="90">・クリアランスを試し刷りで決める</text>
+      <text x="36" y="114">・組立と力のかかり方を考える</text>
+      <text x="36" y="138">・プリンターを動かすかを判断する</text>
+    </g>
+    <rect x="20" y="176" width="360" height="126" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="36" y="204" font-size="15" font-weight="700" fill="#1a1a1a">AI</text>
+    <g font-size="14" fill="#1a1a1a">
+      <text x="36" y="232">・寸法を変数にしたコードを書く</text>
+      <text x="36" y="256">・実行して、画像と数値で確かめる</text>
+      <text x="36" y="280">・値を変えた試し刷り用の部品を作る</text>
+    </g>
+  </svg>
+  <figcaption>人と AI の分担の目安。AI に実寸を推測させないことが、最も効果の大きい約束ごと。</figcaption>
+</figure>
+
+<h2>Claude Code で使うときの段取り</h2>
+
+<p>Claude Code でこのループを回すときは、守ってほしい約束をリポジトリの <code>CLAUDE.md</code> に書いておくと、毎回指示しなくて済みます。たとえば次のような内容です。</p>
+
+<pre data-file="CLAUDE.md"><code class="language-markdown">## CAD の進め方
+- 形状は build123d で書く。寸法はすべて mm で、ファイル先頭の変数にまとめる
+- 部品の実寸が分からないときは推測しない。質問する
+- 形を変えたら `python check.py` を実行し、外形と穴の寸法を数値で確かめる
+- クリアランスは片側 0.25 mm（PLA・0.4 mm ノズルで試し刷りして決めた値）
+- STEP と STL を両方 out/ に書き出す
+- プリンターへの送信はしない</code></pre>
+
+<p>クリアランスの値は例です。自分のプリンターで試し刷りして決めた値に置き換えてください。実寸と確認条件を人が握り、コードを書いて測る作業を AI に任せる、という分け方がこのループの要です。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>コードで書く CAD は、形がテキストなので、AI が書いて機械が確かめて直すループに乗せやすい</li>
+  <li>OpenSCAD は 3D プリント向けの手軽な道具。CadQuery と build123d は Python と CAD カーネルを使い、STEP を出せる</li>
+  <li>寸法やクリアランスは変数にする。プリンターで決まる値は部品の寸法と分けて持つ</li>
+  <li>レンダリング画像だけでは寸法は分からない。外形・穴径・体積を数値で測り、確認条件をスクリプトにする</li>
+  <li>STL・3MF は印刷用のメッシュ、STEP は正確な形状の受け渡し用。元データはコードと STEP で持つ</li>
+  <li>FreeCAD・Blender・Fusion などを AI から操作する MCP もある（2026 年 12 月時点）。プリンターの操作は人が判断する</li>
+  <li>組立、公差、実寸、強度は AI が苦手。人が実寸と条件を渡し、試し刷りで確かめる</li>
+</ul>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://openscad.org/documentation">OpenSCAD Documentation</a></li>
+  <li><a href="https://en.wikibooks.org/wiki/OpenSCAD_User_Manual">OpenSCAD User Manual（Wikibooks）</a></li>
+  <li><a href="https://build123d.readthedocs.io/en/latest/">build123d Documentation</a></li>
+  <li><a href="https://build123d.readthedocs.io/en/latest/import_export.html">build123d: Import/Export</a></li>
+  <li><a href="https://cadquery.readthedocs.io/en/latest/">CadQuery Documentation</a></li>
+  <li><a href="https://trimesh.org/">trimesh</a></li>
+  <li><a href="https://github.com/neka-nat/freecad-mcp">neka-nat/freecad-mcp（GitHub）</a></li>
+  <li><a href="https://www.anthropic.com/news/claude-for-creative-work">Claude for Creative Work（Anthropic）</a></li>
+</ul>

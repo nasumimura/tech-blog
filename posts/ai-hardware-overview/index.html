@@ -1,0 +1,261 @@
+<!--
+title: AI でハードウェア開発をする全体像
+date: 2026-12-09
+tags: [claude-code, electronics, 3d-printing, robotics]
+series: AI でハードウェア開発
+order: 1
+cover: robot, world-map, gear
+summary: Claude Code のようなコーディングエージェントで、ファームウェア・電子回路・3D プリント部品を一人で作る流れの地図。AI が強い部分と人に残る部分、分野ごとの成熟度（2026 年 12 月時点）、学ぶ順番とシリーズの道筋をまとめる。
+-->
+<p>コーディングエージェントを使えば、ソフトウェアだけでなく、マイコンのファームウェア、電子回路、3D プリントする部品まで、一人で作れる範囲が広がっています。ただし「AI が全部作ってくれる」わけではありません。AI に任せられる部分と、人が手と測定器で確かめる部分の境目がはっきりあります。</p>
+
+<p>この記事は、AI と一緒にハードウェアを作るための基礎を学び直すシリーズ（全 10 本）の入口です。全体の地図と、どの順番で学ぶとよいかを先に示します。ツールや事例の状況は 2026 年 12 月時点のもので、変化が速い分野です。</p>
+
+<h2>シリーズの道筋</h2>
+
+<p>シリーズは「全体像 → 電気とマイコンの基礎 → AI とループを回す → 道具と測定 → 形を作る → 動かす → 安全」の順に並んでいます。前半は回路を壊さず動かすための知識、後半は筐体やモーターまで広げるための知識です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 734" width="400" role="img" aria-label="シリーズ 10 本の流れ。全体像から、電気の基礎、マイコンの入出力、データシートの読み方、Claude Code でのファームウェア開発、道具と測定、3D プリントの設計ルール、コードで書く CAD、モーターと制御、安全と法規へ進む" font-family="sans-serif">
+    <defs>
+      <marker id="aihw-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="20" y="24" font-size="13" fill="#65717b">入口</text>
+    <rect x="20" y="32" width="360" height="36" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="55" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1. AI でハードウェア開発をする全体像</text>
+    <line x1="200" y1="68" x2="200" y2="86" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <text x="20" y="104" font-size="13" fill="#65717b">電気とマイコンの基礎</text>
+    <rect x="20" y="112" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="135" text-anchor="middle" font-size="14" fill="#1a1a1a">2. 電子工作のための電気の基礎</text>
+    <line x1="200" y1="148" x2="200" y2="158" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <rect x="20" y="162" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="185" text-anchor="middle" font-size="14" fill="#1a1a1a">3. マイコンの入出力と通信方式</text>
+    <line x1="200" y1="198" x2="200" y2="208" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <rect x="20" y="212" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="235" text-anchor="middle" font-size="14" fill="#1a1a1a">4. データシートの読み方</text>
+    <line x1="200" y1="248" x2="200" y2="266" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <text x="20" y="284" font-size="13" fill="#65717b">AI とループを回す</text>
+    <rect x="20" y="292" width="360" height="52" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="314" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">5. Claude Code でファームウェア開発の</text>
+    <text x="200" y="332" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ループを回す</text>
+    <line x1="200" y1="344" x2="200" y2="362" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <text x="20" y="380" font-size="13" fill="#65717b">手を動かす道具</text>
+    <rect x="20" y="388" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="411" text-anchor="middle" font-size="14" fill="#1a1a1a">6. 電子工作の道具と測定</text>
+    <line x1="200" y1="424" x2="200" y2="442" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <text x="20" y="460" font-size="13" fill="#65717b">形を作る</text>
+    <rect x="20" y="468" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="491" text-anchor="middle" font-size="14" fill="#1a1a1a">7. 3D プリント部品の設計ルール</text>
+    <line x1="200" y1="504" x2="200" y2="514" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <rect x="20" y="518" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="541" text-anchor="middle" font-size="14" fill="#1a1a1a">8. コードで書く CAD を AI と使う</text>
+    <line x1="200" y1="554" x2="200" y2="572" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <text x="20" y="590" font-size="13" fill="#65717b">動かす</text>
+    <rect x="20" y="598" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="621" text-anchor="middle" font-size="14" fill="#1a1a1a">9. モーターとフィードバック制御</text>
+    <line x1="200" y1="634" x2="200" y2="652" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow)"/>
+    <text x="20" y="670" font-size="13" fill="#65717b">安全</text>
+    <rect x="20" y="678" width="360" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="701" text-anchor="middle" font-size="14" fill="#1a1a1a">10. 電子工作の安全と法規</text>
+  </svg>
+  <figcaption>シリーズの読む順番。5 本目のループがシリーズの中心で、2〜4 本目はその前提になる知識。</figcaption>
+</figure>
+
+<p>10 本目の安全と法規は最後に置いていますが、電池やモーター、無線を使い始める前に一度読んでおくのがおすすめです。</p>
+
+<h2>AI が強いのは「コードになる部分」</h2>
+
+<p>ハードウェア開発のうち、エージェントがうまく扱えるのは、成果物がテキスト（コード）になり、そのテキストを機械が確かめられる部分です。モデルが急に「ハードウェアが分かるようになった」というより、回路や CAD をコードで書く道具が増えたことで、ソフトウェア開発と同じやり方が通じるようになった、と見る方が実態に近いです。</p>
+
+<p>逆に、GUI でしか操作できない CAD や回路設計ツール、手で行う組み立てや配線、計測器での確認は、エージェントには扱いにくい部分として残ります。</p>
+
+<h3>「コードを書く → 機械が確かめる → 直す」の型</h3>
+
+<p>うまくいく構成は、分野が違っても同じ形をしています。エージェントがコードを書き、コンパイラ・チェッカー・シミュレーターが合否を返し、その結果を読んでエージェントが直します。ソフトウェアで「テストが通るまで直す」のと同じループです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="エージェントがコードを書き、ビルドやシミュレーターなどの機械が確かめ、結果をテキストで返し、エージェントが直すループ。ループの外で、人が実機と測定で確かめる" font-family="sans-serif">
+    <defs>
+      <marker id="aihw-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="300" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="170" y="32" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">① エージェントがコードを書く</text>
+    <text x="170" y="51" text-anchor="middle" font-size="13" fill="#65717b">ファームウェア・回路・CAD</text>
+    <line x1="170" y1="62" x2="170" y2="84" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow2)"/>
+    <rect x="20" y="88" width="300" height="70" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="170" y="110" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">② 機械が確かめる</text>
+    <text x="170" y="129" text-anchor="middle" font-size="13" fill="#1a1a1a">ビルド・シミュレーター・</text>
+    <text x="170" y="147" text-anchor="middle" font-size="13" fill="#1a1a1a">ERC/DRC・寸法の計測</text>
+    <line x1="170" y1="158" x2="170" y2="180" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow2)"/>
+    <rect x="20" y="184" width="300" height="52" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="170" y="206" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">③ 結果をテキストで返す</text>
+    <text x="170" y="225" text-anchor="middle" font-size="13" fill="#65717b">エラー・ログ・数値</text>
+    <path d="M320 210 L370 210 L370 36 L326 36" fill="none" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#aihw-arrow2)"/>
+    <text x="378" y="128" font-size="13" fill="#65717b" writing-mode="tb">直す</text>
+    <line x1="170" y1="236" x2="170" y2="276" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#aihw-arrow2)"/>
+    <text x="180" y="262" font-size="13" fill="#65717b">ループを抜けたら</text>
+    <rect x="20" y="280" width="360" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="200" y="304" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">④ 人が実物で確かめる</text>
+    <text x="200" y="324" text-anchor="middle" font-size="13" fill="#1a1a1a">配線・測定・試し刷り・</text>
+    <text x="200" y="342" text-anchor="middle" font-size="13" fill="#1a1a1a">通電してよいかの判断</text>
+    <text x="200" y="384" text-anchor="middle" font-size="13" fill="#65717b">①〜③ は AI と機械だけで何度でも回せる</text>
+  </svg>
+  <figcaption>ハードウェアでも、エージェントが力を出すのは①〜③のループ。④は物理の世界なので、人が受け持つ。</figcaption>
+</figure>
+
+<p>このループを速く回すには、②の結果が<strong>機械が読める形</strong>で返ってくることが大切です。たとえばファームウェアなら、シリアル出力に <code>TEST PASS</code> のような決まった行を出させ、シミュレーターでその行が出たかどうかを合否にします。</p>
+
+<h3>エージェントの自己申告を合否に使わない</h3>
+
+<p>エージェントは「要件をすべて満たしました」と報告しがちですが、実際には抜けていることがあります。データシートの数値を、別の項目の値と取り違えたまま自信をもって答える、といった誤りも起きます。</p>
+
+<p>そのため、合否はエージェントの報告ではなく、外部の判定に任せます。ビルドの成否、シミュレーターの出力、回路の ERC/DRC、寸法の計測値、最後は人による実物の確認です。判定を外に置いた分だけ、任せられる範囲が広がります。</p>
+
+<h2>分野ごとの成熟度（2026 年 12 月時点）</h2>
+
+<p>同じループの型でも、分野によって使える道具と、機械で確かめられる範囲が違います。そのため、どこまで任せられるかにも差があります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>分野</th><th>エージェントが書くもの</th><th>機械による確認</th><th>人に残る部分</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ファームウェア</td><td>C/C++、MicroPython</td><td>ビルド、シミュレーター、シリアルログ</td><td>実機の配線、電源、測定</td></tr>
+      <tr><td>回路・基板</td><td>コードで書く回路、回路設計ツールの操作</td><td>ERC/DRC</td><td>データシートとの照合、発熱・ノイズ・無線、発注前の確認</td></tr>
+      <tr><td>機構（3D プリント）</td><td>OpenSCAD、CadQuery、build123d</td><td>レンダリング画像、寸法の計測</td><td>はめあい、購入部品の実測、組み立て、試し刷り</td></tr>
+      <tr><td>ロボットへの統合</td><td>制御コード、ロボットの記述ファイル</td><td>物理シミュレーション</td><td>閉ループ制御の調整、非常停止、安全確認</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="分野ごとの任せやすさの目安。ファームウェアが最も長く、機構の単体部品、回路と基板、機構の組立とはめあい、ロボットの閉ループ制御の順に短くなる" font-family="sans-serif">
+    <text x="20" y="22" font-size="13" fill="#65717b">AI に任せやすい度合いの目安（左ほど人が中心）</text>
+    <g font-size="14" fill="#1a1a1a">
+      <text x="20" y="56">ファームウェア</text>
+      <rect x="20" y="64" width="340" height="22" rx="4" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="20" y="114">機構：単体部品（ケース・ブラケット）</text>
+      <rect x="20" y="122" width="260" height="22" rx="4" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="20" y="172">回路・基板</text>
+      <rect x="20" y="180" width="190" height="22" rx="4" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="20" y="230">機構：組立品・はめあい</text>
+      <rect x="20" y="238" width="100" height="22" rx="4" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="20" y="288">ロボット：閉ループ制御</text>
+      <rect x="20" y="296" width="80" height="22" rx="4" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    </g>
+  </svg>
+  <figcaption>公開されている事例と報告をもとにした大まかな整理で、定量的な評価ではない。</figcaption>
+</figure>
+
+<h3>ファームウェア：最も実用に近い</h3>
+
+<p>ファームウェアのビルド・書き込み・ログの取得は、<code>arduino-cli</code>、PlatformIO の <code>pio</code>、ESP-IDF の <code>idf.py</code>、MicroPython の <code>mpremote</code> など、どれも普通のコマンドで操作できます。そのため Claude Code は特別な連携なしに、ビルド → 書き込み → シリアルログを読む → 直す、を回せます。</p>
+
+<p>実機がなくても、Wokwi のようなシミュレーターでマイコンを動かし、シリアル出力で合否を判定できます。チップメーカー自身がエージェント向けの MCP サーバーや学習教材を出す動きもあります（たとえば Espressif は 2026 年に ESP-IDF 用の MCP サーバーを公開しています）。具体的なやり方は 5 本目で扱います。</p>
+
+<pre><code class="language-bash"># ビルドして書き込む（ボード名とポートは例）
+arduino-cli compile -u -b esp32:esp32:esp32c6 -p /dev/ttyACM0 .
+
+# シリアルモニターは自分では終了しないので、時間を区切ってログを取る
+timeout 10 arduino-cli monitor -p /dev/ttyACM0 --config baudrate=115200 &gt; logs/serial.txt</code></pre>
+
+<h3>回路・基板：下書きは AI、合否は ERC/DRC と人</h3>
+
+<p>回路では、回路をコードで書くツール（tscircuit、atopile、SKiDL など）や、KiCad を外から操作する MCP サーバーが、エージェントとの橋渡しになっています。KiCad には <code>kicad-cli</code> があり、ERC（回路図の電気的なルールチェック）や DRC（基板のデザインルールチェック）をスクリプトから実行できます。</p>
+
+<p>Anthropic は 2026 年 11 月に、Claude が回路図・基板レイアウト・筐体・ファームウェア・部品表まで設計した電子機器の試作品 3 つを公開しました。ただし同じ記事で、電気的な検証、アンテナの調整、熱試験、認証は行っておらず、量産向けでもないと明記しています。現時点で AI が出せるのは「よくできた下書き」で、それを確かめるのは人と測定です。</p>
+
+<h3>機構：単体部品なら実用、組立とはめあいは人</h3>
+
+<p>CAD でも、エージェントが扱いやすいのは OpenSCAD や CadQuery、build123d のような「コードで書く CAD」です。ケースやブラケットのような単体の部品は、寸法を人が与えれば十分に任せられます。</p>
+
+<p>一方で、複数の部品の位置関係、はめあいの公差、購入部品の実寸に合わせることは苦手です。レンダリング画像を見て直させるだけでは寸法の精度が足りないので、寸法を数値で測らせる工夫が要ります。3D プリントの設計ルールは 7 本目、コードで書く CAD は 8 本目で扱います。</p>
+
+<h3>ロボットへの統合：閉ループ制御が最前線</h3>
+
+<p>Anthropic が 2026 年に公開した実験（Project Fetch の第 2 段階）では、Claude Code 上の Claude が四足ロボットのプログラミング課題に取り組み、人はコマンドを承認するだけでした。ロボットへの接続、カメラやセンサーの読み取り、物体の検出といった課題は、前年の人間のチームより 10 倍以上速く終えています。</p>
+
+<p>しかし、ボールを狙ったとおりに押し戻すような、センサーで状態を見ながら動きを細かく調整する閉ループ制御には苦戦し、最後の課題は完了できませんでした。Anthropic 自身も「LLM がロボティクスを解決したわけではない」と書いています。モーターと制御の基本は 9 本目で扱います。</p>
+
+<h2>人に残る部分</h2>
+
+<p>ここまでをまとめると、人に残るのは「物理の世界に触れる部分」です。コードを書く速さが上がったぶん、ボトルネックは組み立て・測定・試作の繰り返しに移っています。</p>
+
+<ul>
+  <li><strong>測定</strong>：電圧や電流はテスターで測る。写真から電圧や極性は分からない</li>
+  <li>正確な寸法とクリアランス：ノギスで測った値、プリンターに合わせた値を人が与える</li>
+  <li>組み立てと配線：手を動かす作業と、その確認</li>
+  <li>通電・書き込み・印刷開始の判断：モーターや電池を扱う前に、人が承認する</li>
+  <li>安全と法規：電池、商用電源、無線の扱い。エージェントに商用電源の配線を指示させない</li>
+</ul>
+
+<p>このシリーズの 2〜4 本目と 6 本目は、この「人に残る部分」をこなすための基礎です。AI の出した回路やコードが正しいかを判断するには、自分の側にも最低限の知識が要ります。</p>
+
+<h2>学ぶ順番：1 段階ごとに 1 分野だけ足す</h2>
+
+<p>始めるときは、各段階で新しい分野を 1 つだけ足すと、うまくいかなかったときに原因を絞り込めます。どの段階でも、エージェントに機械が読めるフィードバックを返すことを意識します。次の表は、公開情報をもとにした筆者の整理です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>段階</th><th>やること</th><th>エージェントへのフィードバック</th><th>関連する記事</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>1</td><td>LED を点滅させる（シミュレーターと実機）</td><td>シミュレーターの合否、時間を区切ったシリアルログ</td><td><a href="../electricity-basics/">2</a>・<a href="../claude-code-firmware-loop/">5</a></td></tr>
+      <tr><td>2</td><td>センサーの値を読む</td><td>決まった形のログ行（JSON や <code>TEST PASS</code>）</td><td><a href="../microcontroller-io/">3</a>・<a href="../reading-datasheets/">4</a>・<a href="../electronics-tools/">6</a></td></tr>
+      <tr><td>3</td><td>サーボやモーターを動かす</td><td>人がテスターで電圧を確かめ、通電を承認する</td><td><a href="../motors-and-feedback-control/">9</a>・<a href="../hardware-safety-and-regulations/">10</a></td></tr>
+      <tr><td>4</td><td>ケースやブラケットを作る</td><td>レンダリング画像と寸法の数値、試し刷り</td><td><a href="../3d-printing-design-rules/">7</a>・<a href="../code-cad-with-ai/">8</a></td></tr>
+      <tr><td>5</td><td>自作の基板を作る</td><td>ERC/DRC の結果、データシートとの照合</td><td><a href="../reading-datasheets/">4</a></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>最初のマイコンには、USB を内蔵した ESP32 系のボードや Raspberry Pi Pico 2 W（RP2350）が扱いやすい選択肢です。ケーブル 1 本で書き込みとログの取得ができ、シミュレーターにも対応しています。自作の基板（段階 5）は、このシリーズでは入口だけを扱います。</p>
+
+<h3>エージェントが実機に書き込めるのは、USB がつながっている環境だけ</h3>
+
+<p>実機に書き込むには、エージェントの動いているマシンにボードが USB でつながっている必要があります。Windows の WSL2 では <code>usbipd</code> で USB デバイスを WSL に渡す操作が要り、クラウド上のエージェント環境にはそもそも USB がありません。クラウドでできるのは、ビルド、シミュレーション、CAD や回路のファイル出力までです。詳しくは 5 本目で扱います。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>AI が強いのは、成果物がコードになり、機械が合否を返せる部分。「コードを書く → 機械が確かめる → 直す」の型はどの分野でも同じ</li>
+  <li>合否はエージェントの自己申告ではなく、ビルド・シミュレーター・ERC/DRC・寸法の計測・人の確認に任せる</li>
+  <li>2026 年 12 月時点で、最も実用に近いのはファームウェア。回路は下書きまで、機構は単体部品まで、閉ループ制御はまだ人が中心</li>
+  <li>人に残るのは、測定・組み立て・通電の判断・安全と法規という物理の世界の部分</li>
+  <li>学ぶときは、ファームウェアのループから始め、1 段階ごとに 1 分野だけ足す</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li>AI でハードウェア開発をする全体像（この記事）</li>
+  <li><a href="../electricity-basics/">電子工作のための電気の基礎</a></li>
+  <li><a href="../microcontroller-io/">マイコンの入出力と通信方式</a></li>
+  <li><a href="../reading-datasheets/">データシートの読み方</a></li>
+  <li><a href="../claude-code-firmware-loop/">Claude Code でファームウェア開発のループを回す</a></li>
+  <li><a href="../electronics-tools/">電子工作の道具と測定</a></li>
+  <li><a href="../3d-printing-design-rules/">3D プリント部品の設計ルール</a></li>
+  <li><a href="../code-cad-with-ai/">コードで書く CAD を AI と使う</a></li>
+  <li><a href="../motors-and-feedback-control/">モーターとフィードバック制御</a></li>
+  <li><a href="../hardware-safety-and-regulations/">電子工作の安全と法規</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://www.anthropic.com/research/claude-electronics-design">Claude が設計した電子機器の試作品（Anthropic）</a></li>
+  <li><a href="https://www.anthropic.com/news/project-fetch-phase-two">Project Fetch: Phase Two（Anthropic）</a></li>
+  <li><a href="https://docs.arduino.cc/arduino-cli/commands-reference/arduino-cli_compile">arduino-cli compile（Arduino 公式ドキュメント）</a></li>
+  <li><a href="https://docs.micropython.org/en/latest/reference/mpremote.html">mpremote（MicroPython 公式ドキュメント）</a></li>
+  <li><a href="https://developer.espressif.com/blog/2026/04/esp-idf-tools-mcp-server/">ESP-IDF Tools MCP server（Espressif Developer Portal）</a></li>
+  <li><a href="https://docs.wokwi.com/wokwi-ci/cli-usage">Wokwi CLI usage（Wokwi 公式ドキュメント）</a></li>
+  <li><a href="https://docs.kicad.org/9.0/en/cli/cli.html">KiCad 9.0 コマンドラインインターフェース（KiCad 公式ドキュメント）</a></li>
+  <li><a href="https://docs.tscircuit.com/category/circuit-generation">Generating Circuit Boards with AI（tscircuit 公式ドキュメント）</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/windows/wsl/connect-usb">Connect USB devices（Microsoft Learn、WSL）</a></li>
+</ul>

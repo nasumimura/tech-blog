@@ -1,0 +1,304 @@
+<!--
+title: 電子工作の道具と測定
+date: 2026-12-09
+tags: [electronics, microcontroller]
+series: AI でハードウェア開発
+order: 6
+cover: toolbox, magnifying-glass-tilted-left, high-voltage
+summary: AI はコードを書けても回路を測ることはできない。テスターでの電圧・導通・電流の測り方と注意、ブレッドボードの内部配線、はんだ付けの基本、ロジックアナライザー（sigrok / PulseView）、オシロスコープの役割をまとめる。
+-->
+
+<p>AI エージェントはファームウェアを書き、ログを読むことはできますが、回路に電圧が来ているか、線がつながっているかを自分で確かめることはできません。回路の中で何が起きているかを数字や波形にして AI に渡すのは、人と測定器の仕事です。この記事では、電子工作で使う基本の道具と、その使い方・注意点を整理します。</p>
+
+<p>シリーズ「AI でハードウェア開発」の 6 本目です。電圧・電流・抵抗の意味は「<a href="../electricity-basics/">電子工作のための電気の基礎</a>」、UART・I2C・SPI は「<a href="../microcontroller-io/">マイコンの入出力と通信方式</a>」、ファームウェアのループは前の「<a href="../claude-code-firmware-loop/">Claude Code でファームウェア開発のループを回す</a>」で扱っています。</p>
+
+<h2>測定器は「何が見えるか」で使い分ける</h2>
+
+<p>測定器は、回路のどんな姿が見えるかで役割が分かれます。最初にそろえるのはテスターで、通信の不具合を追うときにロジックアナライザー、電源のノイズのようなアナログの問題を見るときにオシロスコープを使います。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="3 つの測定器が見るもの。テスターはある瞬間の 1 つの値、ロジックアナライザーは複数の信号の 0 と 1 の時間変化と通信の中身、オシロスコープは電圧の波形そのもの" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <text x="20" y="22" font-weight="700">テスター</text>
+      <text x="20" y="40" font-size="13" fill="#65717b">ある瞬間の値を 1 つ（電圧・抵抗・導通・電流）</text>
+      <rect x="20" y="50" width="360" height="66" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="130" y="62" width="140" height="42" rx="4" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="200" y="90" text-anchor="middle" font-size="20" font-weight="700">3.29 V</text>
+
+      <text x="20" y="152" font-weight="700">ロジックアナライザー</text>
+      <text x="20" y="170" font-size="13" fill="#65717b">複数の信号の 0 / 1 の時間変化と、通信の中身</text>
+      <rect x="20" y="180" width="360" height="86" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="32" y="210" font-size="13" fill="#65717b">SCL</text>
+      <path d="M70 214 H90 V198 H110 V214 H130 V198 H150 V214 H170 V198 H190 V214 H210 V198 H230 V214 H250 V198 H270 V214 H290 V198 H310 V214 H360" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="242" font-size="13" fill="#65717b">SDA</text>
+      <path d="M70 230 H100 V246 H160 V230 H200 V246 H280 V230 H360" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="215" y="262" text-anchor="middle" font-size="13" fill="#3ea8ff" font-weight="700">デコード: 0x48 書き込み</text>
+
+      <text x="20" y="302" font-weight="700">オシロスコープ</text>
+      <text x="20" y="320" font-size="13" fill="#65717b">電圧の波形そのもの（形・ノイズ・落ち込み）</text>
+      <rect x="20" y="330" width="360" height="62" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <path d="M40 376 H90 L94 346 L98 340 L102 348 L106 344 L110 346 H180 L184 374 L188 380 L192 372 L196 376 H260 L264 346 L268 341 L272 347 L276 345 L280 346 H360" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+    </g>
+  </svg>
+  <figcaption>同じ回路でも、測定器によって見えるものが違う。ロジックアナライザーは通信の中身まで読み解ける。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>道具</th><th>分かること</th><th>使う場面の例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>テスター</td><td>電圧・抵抗・導通・電流の値</td><td>電源が来ているか、配線が切れていないか</td></tr>
+      <tr><td>ロジックアナライザー</td><td>デジタル信号の 0 / 1 の並びと、通信の中身</td><td>I2C のセンサーが応答しない、UART が文字化けする</td></tr>
+      <tr><td>オシロスコープ</td><td>電圧の時間変化（波形）</td><td>モーターが回り始めた瞬間に電源電圧が落ちる、信号が乱れる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>テスター（デジタルマルチメーター）</h2>
+
+<p>テスターは、電圧・抵抗・導通・電流を 1 台で測る道具です。黒いテストリードを <code>COM</code> 端子に、赤いテストリードを測るものに合わせた端子に差し、ダイヤルで測る量を選びます。端子の名前や数は機種によって違うので、手元の機種の説明書を確かめます。</p>
+
+<h3>電圧は並列に、電流は直列に当てる</h3>
+
+<p>テスターの使い方で一番大事なのは、電圧と電流で当て方がまったく違うことです。<strong>電圧は測りたい 2 点に並列に当て、電流は回路を切ってその間に直列に入れます</strong>。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="電圧を測るときは、回路の 2 本の線の間にテスターを並列に当てる。電流を測るときは、回路の線を 1 か所切り、その間にテスターを直列に入れる" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <text x="20" y="22" font-weight="700">電圧：測りたい 2 点に並列に当てる</text>
+      <rect x="20" y="40" width="90" height="90" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="65" y="90" text-anchor="middle">電源</text>
+      <rect x="290" y="40" width="90" height="90" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="335" y="82" text-anchor="middle">負荷</text>
+      <text x="335" y="102" text-anchor="middle" font-size="13" fill="#65717b">LED など</text>
+      <line x1="110" y1="55" x2="290" y2="55" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="110" y1="115" x2="290" y2="115" stroke="#1a1a1a" stroke-width="2"/>
+      <circle cx="200" cy="55" r="3.5" fill="#1a1a1a"/>
+      <circle cx="200" cy="115" r="3.5" fill="#1a1a1a"/>
+      <line x1="200" y1="55" x2="200" y2="72" stroke="#1a1a1a" stroke-width="1.5"/>
+      <line x1="200" y1="98" x2="200" y2="115" stroke="#1a1a1a" stroke-width="1.5"/>
+      <rect x="160" y="72" width="80" height="26" rx="4" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="200" y="90" text-anchor="middle" font-size="13">テスター V</text>
+      <text x="20" y="152" font-size="13" fill="#65717b">回路はそのまま。電源を入れた状態で測る</text>
+
+      <text x="20" y="192" font-weight="700">電流：回路を切って直列に入れる</text>
+      <rect x="20" y="210" width="90" height="90" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="65" y="260" text-anchor="middle">電源</text>
+      <rect x="290" y="210" width="90" height="90" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="335" y="252" text-anchor="middle">負荷</text>
+      <text x="335" y="272" text-anchor="middle" font-size="13" fill="#65717b">LED など</text>
+      <line x1="110" y1="225" x2="160" y2="225" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="160" y="212" width="80" height="26" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="200" y="230" text-anchor="middle" font-size="13">テスター A</text>
+      <line x1="240" y1="225" x2="290" y2="225" stroke="#1a1a1a" stroke-width="2"/>
+      <line x1="110" y1="285" x2="290" y2="285" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="20" y="322" font-size="13" fill="#65717b">流れる電流がすべてテスターの中を通る</text>
+    </g>
+  </svg>
+  <figcaption>電圧と電流の当て方。電流を測るときのテスターは、回路の線の一部になる。</figcaption>
+</figure>
+
+<h3>電圧を測る</h3>
+
+<p>ダイヤルを直流電圧（<code>V</code> に直線の記号、または <code>DCV</code>）に合わせ、黒を GND、赤を測りたい点に当てます。マイコンの回路では、電源ピンに 3.3V や 5V が本当に来ているかを最初に確かめます。</p>
+
+<p>範囲を手で選ぶ機種では、予想される値より大きい範囲から始めます。値が分かったら、範囲を下げると細かく読めます。</p>
+
+<h3>導通と抵抗を測る</h3>
+
+<p>導通モードは、2 点の間の抵抗が十分に小さいとブザーが鳴るモードです。ブレッドボードの配線がつながっているか、ジャンパーワイヤーが中で切れていないか、はんだが隣のピンとくっついていないかを確かめるのに使います。鳴る抵抗値の境目は機種によって違います。</p>
+
+<p>導通と抵抗は、テスター自身が小さな電流を流して測ります。<strong>必ず回路の電源を切ってから測ります</strong>。また、回路に組み込まれたままの部品は、ほかの部品を通る経路も一緒に測ってしまうため、値が部品単体と違って見えることがあります。</p>
+
+<h3>電流を測る</h3>
+
+<p>電流を測るときは、回路の線を 1 か所外し、その間にテスターを入れます。赤いテストリードは電流用の端子（<code>mA</code> や <code>10A</code> など）に差し替えます。流れる電流が分からないときは、大きい電流用の端子と範囲から始めるのが安全です（SparkFun の解説では、100mA を超えそうなら 10A の端子から始めるよう勧めています）。</p>
+
+<div class="note warn">電流用の端子に差したまま電圧を測ろうとすると、テスターの中の小さな抵抗を通して電源をショートさせることになります。テスター内のヒューズが切れたり、テスターや電源を傷めたりします。電流を測り終えたら、すぐに赤いテストリードを電圧用の端子に戻す習慣を付けます。</div>
+
+<p>USB から給電している回路なら、USB の電圧・電流を表示する USB 電流チェッカーを間に挟む方法もあります。回路を切らずに、だいたいの消費電流が分かります。</p>
+
+<h3>家庭用コンセントの電圧は測らない</h3>
+
+<p>テスターには、どんな電気設備で使ってよいかを示す測定カテゴリー（CAT II・CAT III など）と定格電圧があります。電子工作のテスターで家庭用コンセント（AC100V）を測るのは、このシリーズの範囲外です。電子工作では、市販の AC アダプターや USB 電源から先の、低い電圧だけを扱います（「<a href="../hardware-safety-and-regulations/">電子工作の安全と法規</a>」を参照）。</p>
+
+<h2>ブレッドボードの内部配線</h2>
+
+<p>ブレッドボードは、穴に部品やジャンパーワイヤーを差すだけで回路を組める板です。はんだ付けが要らないので、試作に向いています。ただし、どの穴同士が中でつながっているかを知らないと、思わぬショートや未接続が起きます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 346" width="400" role="img" aria-label="ブレッドボードの内部配線。中央の溝の左右で、横一列の 5 つの穴がつながっている。両端の電源レールは縦にずっとつながっている" font-family="sans-serif">
+    <rect x="10" y="30" width="380" height="210" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <g font-size="13" fill="#65717b" text-anchor="middle">
+      <text x="30" y="22">+</text><text x="52" y="22">−</text>
+      <text x="100" y="22">a</text><text x="122" y="22">b</text><text x="144" y="22">c</text><text x="166" y="22">d</text><text x="188" y="22">e</text>
+      <text x="234" y="22">f</text><text x="256" y="22">g</text><text x="278" y="22">h</text><text x="300" y="22">i</text><text x="322" y="22">j</text>
+      <text x="348" y="22">+</text><text x="370" y="22">−</text>
+    </g>
+    <!-- 電源レール -->
+    <g stroke="#1a1a1a" stroke-width="1.5">
+      <line x1="30" y1="45" x2="30" y2="225"/><line x1="52" y1="45" x2="52" y2="225"/>
+      <line x1="348" y1="45" x2="348" y2="225"/><line x1="370" y1="45" x2="370" y2="225"/>
+    </g>
+    <!-- 中央の溝 -->
+    <rect x="203" y="40" width="16" height="190" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1"/>
+    <!-- 横の列（5 穴ずつ） -->
+    <g stroke="#65717b" stroke-width="1.5">
+      <line x1="100" y1="60" x2="188" y2="60"/><line x1="234" y1="60" x2="322" y2="60"/>
+      <line x1="234" y1="90" x2="322" y2="90"/>
+      <line x1="100" y1="120" x2="188" y2="120"/><line x1="234" y1="120" x2="322" y2="120"/>
+      <line x1="100" y1="150" x2="188" y2="150"/><line x1="234" y1="150" x2="322" y2="150"/>
+      <line x1="100" y1="180" x2="188" y2="180"/><line x1="234" y1="180" x2="322" y2="180"/>
+      <line x1="100" y1="210" x2="188" y2="210"/><line x1="234" y1="210" x2="322" y2="210"/>
+    </g>
+    <line x1="100" y1="90" x2="188" y2="90" stroke="#3ea8ff" stroke-width="4"/>
+    <!-- 穴 -->
+    <g fill="#ffffff" stroke="#1a1a1a" stroke-width="1.2">
+      <circle cx="100" cy="60" r="4"/><circle cx="122" cy="60" r="4"/><circle cx="144" cy="60" r="4"/><circle cx="166" cy="60" r="4"/><circle cx="188" cy="60" r="4"/>
+      <circle cx="234" cy="60" r="4"/><circle cx="256" cy="60" r="4"/><circle cx="278" cy="60" r="4"/><circle cx="300" cy="60" r="4"/><circle cx="322" cy="60" r="4"/>
+      <circle cx="100" cy="90" r="4"/><circle cx="122" cy="90" r="4"/><circle cx="144" cy="90" r="4"/><circle cx="166" cy="90" r="4"/><circle cx="188" cy="90" r="4"/>
+      <circle cx="234" cy="90" r="4"/><circle cx="256" cy="90" r="4"/><circle cx="278" cy="90" r="4"/><circle cx="300" cy="90" r="4"/><circle cx="322" cy="90" r="4"/>
+      <circle cx="100" cy="120" r="4"/><circle cx="122" cy="120" r="4"/><circle cx="144" cy="120" r="4"/><circle cx="166" cy="120" r="4"/><circle cx="188" cy="120" r="4"/>
+      <circle cx="234" cy="120" r="4"/><circle cx="256" cy="120" r="4"/><circle cx="278" cy="120" r="4"/><circle cx="300" cy="120" r="4"/><circle cx="322" cy="120" r="4"/>
+      <circle cx="100" cy="150" r="4"/><circle cx="122" cy="150" r="4"/><circle cx="144" cy="150" r="4"/><circle cx="166" cy="150" r="4"/><circle cx="188" cy="150" r="4"/>
+      <circle cx="234" cy="150" r="4"/><circle cx="256" cy="150" r="4"/><circle cx="278" cy="150" r="4"/><circle cx="300" cy="150" r="4"/><circle cx="322" cy="150" r="4"/>
+      <circle cx="100" cy="180" r="4"/><circle cx="122" cy="180" r="4"/><circle cx="144" cy="180" r="4"/><circle cx="166" cy="180" r="4"/><circle cx="188" cy="180" r="4"/>
+      <circle cx="234" cy="180" r="4"/><circle cx="256" cy="180" r="4"/><circle cx="278" cy="180" r="4"/><circle cx="300" cy="180" r="4"/><circle cx="322" cy="180" r="4"/>
+      <circle cx="100" cy="210" r="4"/><circle cx="122" cy="210" r="4"/><circle cx="144" cy="210" r="4"/><circle cx="166" cy="210" r="4"/><circle cx="188" cy="210" r="4"/>
+      <circle cx="234" cy="210" r="4"/><circle cx="256" cy="210" r="4"/><circle cx="278" cy="210" r="4"/><circle cx="300" cy="210" r="4"/><circle cx="322" cy="210" r="4"/>
+      <circle cx="30" cy="60" r="4"/><circle cx="30" cy="90" r="4"/><circle cx="30" cy="120" r="4"/><circle cx="30" cy="150" r="4"/><circle cx="30" cy="180" r="4"/><circle cx="30" cy="210" r="4"/>
+      <circle cx="52" cy="60" r="4"/><circle cx="52" cy="90" r="4"/><circle cx="52" cy="120" r="4"/><circle cx="52" cy="150" r="4"/><circle cx="52" cy="180" r="4"/><circle cx="52" cy="210" r="4"/>
+      <circle cx="348" cy="60" r="4"/><circle cx="348" cy="90" r="4"/><circle cx="348" cy="120" r="4"/><circle cx="348" cy="150" r="4"/><circle cx="348" cy="180" r="4"/><circle cx="348" cy="210" r="4"/>
+      <circle cx="370" cy="60" r="4"/><circle cx="370" cy="90" r="4"/><circle cx="370" cy="120" r="4"/><circle cx="370" cy="150" r="4"/><circle cx="370" cy="180" r="4"/><circle cx="370" cy="210" r="4"/>
+    </g>
+    <g font-size="13" fill="#1a1a1a">
+      <text x="20" y="268">・a〜e の 5 穴が横一列でつながる（青い線の例）</text>
+      <text x="20" y="290">・f〜j も同じ。中央の溝をまたいではつながらない</text>
+      <text x="20" y="312">・両端の電源レールは縦にずっとつながる</text>
+      <text x="20" y="334" fill="#65717b">　途中で切れている製品もあるので導通で確かめる</text>
+    </g>
+  </svg>
+  <figcaption>ブレッドボードの内部配線（一部を拡大）。灰色と青の線が、板の中でつながっている穴の組。</figcaption>
+</figure>
+
+<h3>中央の溝は IC をまたがせるためにある</h3>
+
+<p>中央の溝の幅は、DIP と呼ばれる 2 列ピンの IC をまたいで差せるようにできています。溝の左右は電気的に分かれているので、IC の左右のピンがショートしません。穴の間隔は 2.54mm（0.1 インチ）で、ピンヘッダーを付けたマイコンボードもそのまま差せます。</p>
+
+<h3>ブレッドボードが苦手なこと</h3>
+
+<p>ブレッドボードは、穴の中の金属ばねで部品をはさんでいるだけです。接触が不安定になることがあり、抜き差しを繰り返した穴はゆるみます。モーターのような大きな電流を流す配線や、速い信号には向きません。</p>
+
+<p>「動いたり動かなかったりする」ときは、プログラムより先に接触を疑います。部品を差し直したり、テスターの導通モードで 1 本ずつ確かめたりします。</p>
+
+<h2>はんだ付けの基本</h2>
+
+<p>はんだ付けは、溶かしたはんだで部品の足と基板の銅箔（パッド）をつなぐ作業です。ピンヘッダーをマイコンボードに付ける、線を延ばすといった場面で必要になります。</p>
+
+<h3>そろえる道具</h3>
+
+<ul>
+  <li>温度調節できるはんだごてと、こて台</li>
+  <li>こて先の掃除用のスポンジや金属たわし</li>
+  <li>はんだ（鉛入り、または鉛フリー）と、はんだを吸い取る吸い取り線</li>
+  <li>ニッパー、部品を固定するクリップやスタンド</li>
+  <li>保護めがね、換気のための窓や換気扇</li>
+</ul>
+
+<p>こての温度の目安は、資料によって幅があります。たとえば Adafruit のガイドでは、鉛入りはんだで約 370℃、鉛フリーで約 400℃ を目安にしています。使うはんだとこての説明書の指定を優先します。</p>
+
+<h3>手順：パッドと足を温めてから、はんだを流す</h3>
+
+<ol>
+  <li>こて先を掃除し、少しはんだを乗せて熱が伝わりやすくする</li>
+  <li>こて先をパッドと部品の足の両方に同時に当てて、1〜2 秒温める</li>
+  <li>はんだを、こて先ではなく、温まったパッドと足のつなぎ目に当てて溶かし込む</li>
+  <li>適量が流れたら、はんだを先に離し、続けてこてを離す</li>
+  <li>固まるまで動かさない</li>
+</ol>
+
+<p>よい仕上がりは、パッドから足に向かって裾の広がった、なめらかな山の形になります。はんだが丸い玉のようになってパッドになじんでいないのは、温め不足の典型です。隣のパッドとはんだがつながったら（ブリッジ）、吸い取り線で取り除き、導通モードでショートしていないかを確かめます。</p>
+
+<h3>やけどと煙に気を付ける</h3>
+
+<p>こて先は数百℃になります。使わないときは必ずこて台に置き、作業が終わったら電源を切ります。はんだに含まれるフラックスが溶けると煙が出るので、換気をして、煙を直接吸い込まないようにします。鉛入りはんだを使ったあとは、手を洗ってから飲食します。足をニッパーで切ると切れ端が飛ぶので、保護めがねを着けます。</p>
+
+<h2>ロジックアナライザーで通信の中身を見る</h2>
+
+<p>ロジックアナライザーは、複数のデジタル信号の 0 と 1 を時間に沿って記録する測定器です。記録した波形から、UART・I2C・SPI の通信を読み解き（デコード）、「どのアドレスに何のバイトを送ったか」を文字で表示できます。センサーが応答しない、通信が化けるといった問題の原因を、推測ではなく実際の信号で確かめられます。</p>
+
+<h3>sigrok と PulseView</h3>
+
+<p>sigrok は、さまざまな測定器を扱うオープンソースのソフトウェア群です。画面で操作するのが PulseView、コマンドで操作するのが sigrok-cli です。安価なロジックアナライザーには、Cypress（現 Infineon）の FX2 というチップを使ったものが多く、sigrok の <code>fx2lafw</code> ドライバーで使えるものがあります。</p>
+
+<p>sigrok-cli はデコード結果を文字で出せるので、その出力をそのまま AI エージェントに読ませられます。ファームウェアのシリアルログと同じく、「信号が期待どおりか」を確かめる材料になります。</p>
+
+<pre><code class="language-bash"># つながっている測定器と、そのチャンネル名を確かめる
+sigrok-cli --scan
+
+# 1 MHz で 3 秒間記録し、ファイルに保存する
+sigrok-cli -d fx2lafw --config samplerate=1m --time 3s -o capture.sr
+
+# 保存したファイルを UART（115200 bps、受信側を D0 と仮定）としてデコードする
+sigrok-cli -i capture.sr -P uart:baudrate=115200:rx=D0</code></pre>
+
+<p>チャンネル名（<code>D0</code> など）は機器によって違うので、<code>--scan</code> の表示に合わせます。保存した <code>.sr</code> ファイルは PulseView で開いて、人が波形を見ることもできます。</p>
+
+<h3>サンプリングレートとつなぎ方</h3>
+
+<p>サンプリングレートは、1 秒間に何回 0 か 1 かを読み取るかです。読み取りが信号の変化に追いつかないと、波形が崩れてデコードできません。ロジックアナライザーのメーカーである Saleae は、目安として信号の周波数の 4 倍以上で記録するよう案内しています。たとえば 1MHz の SPI クロックなら、4MHz 以上です。</p>
+
+<p>ロジックアナライザーの GND は、必ず測る回路の GND につなぎます。GND が共通でないと、0 と 1 の基準がずれて正しく読めません。入力できる電圧の範囲は機種ごとに決まっているので、仕様を確かめてから信号をつなぎます。</p>
+
+<h2>オシロスコープの役割</h2>
+
+<p>オシロスコープは、電圧が時間とともにどう変わるかを波形として表示する測定器です。ロジックアナライザーが 0 か 1 かだけを見るのに対し、オシロスコープは電圧の形そのものを見ます。</p>
+
+<h3>オシロスコープでしか見えないもの</h3>
+
+<ul>
+  <li>モーターが回り始めた瞬間に、電源電圧が一瞬落ちる様子</li>
+  <li>電源に乗ったノイズや、リップル（細かい揺れ）</li>
+  <li>PWM の波形の形や、信号の立ち上がりの鈍り、行き過ぎ（オーバーシュート）</li>
+</ul>
+
+<p>テスターの表示が変わるのは 1 秒に数回程度なので、一瞬の電圧の落ち込みは見えません。「モーターを動かすとマイコンがリセットされる」のように、瞬間的な現象が疑われるときに役立ちます（電源が落ちるしくみは「<a href="../electricity-basics/">電子工作のための電気の基礎</a>」を参照）。</p>
+
+<h3>選ぶときと使うときの注意</h3>
+
+<p>性能を表す主な数字は、周波数帯域（どこまで速い信号を正しく表示できるか）、サンプリングレート、チャンネル数です。マイコンの電源や PWM を見る程度なら、入門向けの機種で足りることが多いです。最初の段階では、テスターとロジックアナライザーで多くの問題を切り分けられるので、オシロスコープは必要になってからそろえても間に合います。</p>
+
+<div class="note warn">コンセントから電源を取るオシロスコープでは、プローブのグラウンドクリップが本体を通して大地（アース）につながっていることが一般的です。クリップを回路の GND 以外の点につなぐと、その点をアースにショートさせることになり、回路やオシロスコープを壊すおそれがあります。グラウンドクリップは、測る回路の GND にだけつなぎます。</div>
+
+<h2>測った結果を AI に渡す</h2>
+
+<p>測定器で得た情報は、そのまま AI エージェントへの入力になります。「3.3V ピンを測ったら 2.9V だった」「導通を見たら SDA が切れていた」「sigrok-cli の出力では、アドレスへの応答（ACK）が返っていない」と具体的に伝えると、原因の候補を絞り込めます。</p>
+
+<p>逆に、配線の写真だけから電圧や極性を正しく判断することは、AI にも人にもできません。写真は配線の見直しには役立ちますが、電源が来ているか、つながっているかは、テスターで測って確かめます。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>測定器は見えるもので使い分ける。テスターは 1 つの値、ロジックアナライザーは 0 / 1 の並びと通信の中身、オシロスコープは電圧の波形</li>
+  <li>テスターの電圧は並列、電流は回路を切って直列。導通と抵抗は電源を切って測る。電流端子に差したまま電圧を測らない</li>
+  <li>ブレッドボードは、溝の左右の 5 穴の列と、縦の電源レールがつながっている。接触不良を疑うときは導通で確かめる</li>
+  <li>はんだ付けは、パッドと足を温めてから、つなぎ目にはんだを流す。こて台・換気・保護めがねを使う</li>
+  <li>ロジックアナライザーは sigrok / PulseView で使え、sigrok-cli のデコード結果は AI に読ませられる。記録は信号の 4 倍以上の速さで</li>
+  <li>オシロスコープは瞬間的な電圧の変化を見る道具。グラウンドクリップは回路の GND にだけつなぐ</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点の一般的な情報にもとづきます。測定器の端子や機能は機種によって違うので、使う前に説明書を確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://learn.sparkfun.com/tutorials/how-to-use-a-multimeter">SparkFun: How to Use a Multimeter</a></li>
+  <li><a href="https://learn.adafruit.com/adafruit-guide-excellent-soldering">Adafruit Guide To Excellent Soldering</a></li>
+  <li><a href="https://sigrok.org/wiki/Main_Page">sigrok wiki</a></li>
+  <li><a href="https://sigrok.org/wiki/Fx2lafw">sigrok wiki: fx2lafw</a></li>
+  <li><a href="https://github.com/sigrokproject/sigrok-cli">sigrok-cli（GitHub のミラー。オプションは doc/sigrok-cli.1）</a></li>
+  <li><a href="https://learn.sparkfun.com/tutorials/using-the-usb-logic-analyzer-with-sigrok-pulseview">SparkFun: Using the USB Logic Analyzer with sigrok PulseView</a></li>
+  <li><a href="https://support.saleae.com/faq/technical-faq/what-sample-rate-is-required">Saleae: What Sampling Rate Should I Use?</a></li>
+</ul>

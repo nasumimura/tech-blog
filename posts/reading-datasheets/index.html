@@ -1,0 +1,361 @@
+<!--
+title: データシートの読み方：絶対最大定格・推奨動作条件・typ/min/max と AI での確かめ方
+date: 2026-12-09
+tags: [electronics, microcontroller, claude-code]
+series: AI でハードウェア開発
+order: 4
+cover: page-facing-up, magnifying-glass-tilted-left
+summary: 電子部品のデータシートの構成と読む順番、ピン配置図の見方、絶対最大定格と推奨動作条件の違い、電気的特性の typ/min/max の意味、熱の見積もり、AI が間違えやすい箇所とその確かめ方をまとめる。
+-->
+<p>データシートは、部品のメーカーが出している仕様書です。何 V で動くか、何 mA まで流せるか、どのピンが何をするかといった、回路とファームウェアを書くための事実はすべてここにあります。</p>
+
+<p>AI は回路やコードをすばやく書いてくれますが、その根拠になる数値を取り違えることがあります。この記事では、データシートの読み方の基本と、AI が出した数値をデータシートで確かめる手順をまとめます。説明に出てくる部品と数値は、すべて説明用の架空の例です。</p>
+
+<h2>データシートの構成と読む順番</h2>
+
+<p>データシートの章立てはメーカーや部品によって違いますが、だいたい次の順に並んでいます。全部を頭から読む必要はなく、目的に合わせて読む順番を決めます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 520" width="400" role="img" aria-label="データシートのよくある構成。概要と特長、ピン配置、絶対最大定格、推奨動作条件、電気的特性、特性グラフ、機能説明、応用回路、パッケージ寸法、改訂履歴の順に並ぶ。最初に読むのはピン配置から電気的特性までと応用回路" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="10" width="360" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="34">概要・特長・用途（1 ページ目）</text>
+      <rect x="20" y="56" width="360" height="38" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="80">ピン配置とピンの機能</text>
+      <rect x="20" y="102" width="360" height="38" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="126">絶対最大定格</text>
+      <rect x="20" y="148" width="360" height="38" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="172">推奨動作条件</text>
+      <rect x="20" y="194" width="360" height="38" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="218">電気的特性（typ / min / max）</text>
+      <rect x="20" y="240" width="360" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="264">特性グラフ</text>
+      <rect x="20" y="286" width="360" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="310">機能説明・タイミング・レジスター</text>
+      <rect x="20" y="332" width="360" height="38" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="356">応用回路・設計上の注意</text>
+      <rect x="20" y="378" width="360" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="402">パッケージ寸法・推奨ランドパターン</text>
+      <rect x="20" y="424" width="360" height="38" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="448">改訂履歴</text>
+      <rect x="20" y="482" width="24" height="18" rx="3" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="52" y="496" font-size="13" fill="#65717b">＝ 部品を使えるか判断するために最初に読むところ</text>
+    </g>
+  </svg>
+  <figcaption>データシートのよくある構成。順番や名前はメーカーによって違う。マイコンのように大きな部品では、機能説明やレジスターが別の資料（リファレンスマニュアル）に分かれていることも多い。</figcaption>
+</figure>
+
+<p>部品を使えるか判断するときは、1 ページ目で概要をつかんだあと、ピン配置、絶対最大定格、推奨動作条件、電気的特性、応用回路を読みます。ファームウェアを書くときは、機能説明・タイミング・レジスターの章が中心になります。</p>
+
+<h3>表の下の脚注まで読む</h3>
+
+<p>データシートの表には、数値の条件や例外が脚注で書かれていることがよくあります。「この値は設計で保証するもので、全数は測定していない」「この条件のときだけ」といった但し書きは、本文より小さい字で表の下にあります。<strong>数値を使うときは、その行の条件の列と脚注を必ず一緒に読みます</strong>。</p>
+
+<h2>ピン配置図の読み方</h2>
+
+<p>ピン配置図は、部品のパッケージを図にして、各ピンの番号と名前を示したものです。番号の数え方と、図をどちら側から見ているかを取り違えると、配線がすべてずれます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="8 ピンのパッケージを上から見た図。左上の印のそばが 1 番ピンで、左側を上から 1、2、3、4、右側を下から 5、6、7、8 と反時計回りに数える" font-family="sans-serif">
+    <defs>
+      <marker id="dsht-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#65717b"/>
+      </marker>
+    </defs>
+    <text x="200" y="24" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">上から見た図（Top View）</text>
+    <rect x="130" y="44" width="140" height="200" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="174" cy="66" r="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <g stroke="#1a1a1a" stroke-width="2" fill="#ffffff">
+      <rect x="104" y="64" width="26" height="16"/>
+      <rect x="104" y="110" width="26" height="16"/>
+      <rect x="104" y="156" width="26" height="16"/>
+      <rect x="104" y="202" width="26" height="16"/>
+      <rect x="270" y="64" width="26" height="16"/>
+      <rect x="270" y="110" width="26" height="16"/>
+      <rect x="270" y="156" width="26" height="16"/>
+      <rect x="270" y="202" width="26" height="16"/>
+    </g>
+    <g font-size="14" fill="#1a1a1a">
+      <text x="140" y="77" font-size="13">1</text>
+      <text x="140" y="123" font-size="13">2</text>
+      <text x="140" y="169" font-size="13">3</text>
+      <text x="140" y="215" font-size="13">4</text>
+      <text x="260" y="215" font-size="13" text-anchor="end">5</text>
+      <text x="260" y="169" font-size="13" text-anchor="end">6</text>
+      <text x="260" y="123" font-size="13" text-anchor="end">7</text>
+      <text x="260" y="77" font-size="13" text-anchor="end">8</text>
+      <text x="96" y="77" text-anchor="end">VDD</text>
+      <text x="96" y="123" text-anchor="end">IN</text>
+      <text x="96" y="169" text-anchor="end">EN</text>
+      <text x="96" y="215" text-anchor="end">GND</text>
+      <text x="304" y="215">OUT1</text>
+      <text x="304" y="169">OUT2</text>
+      <text x="304" y="123">OUT3</text>
+      <text x="304" y="77">NC</text>
+    </g>
+    <path d="M200 105 A30 50 0 1 0 210 105" fill="none" stroke="#65717b" stroke-width="1.5" marker-end="url(#dsht-arrow)"/>
+    <text x="200" y="276" text-anchor="middle" font-size="13" fill="#65717b">印のある角が 1 番。上から見て反時計回りに数える</text>
+    <text x="200" y="300" text-anchor="middle" font-size="13" fill="#65717b">（ピン名は架空の LED ドライバ IC の例）</text>
+  </svg>
+  <figcaption>8 ピンのパッケージのピン配置図（上から見た図）。基板の裏から見ると左右が反転する。</figcaption>
+</figure>
+
+<h3>番号の数え方と、上から見た図か下から見た図か</h3>
+
+<p>多くのパッケージでは、本体の丸い印や切り欠きのそばが 1 番ピンで、上から見て反時計回りに番号が増えます。ピン配置図はふつう上から見た図（Top View）ですが、裏面にピンが並ぶパッケージでは下から見た図（Bottom View）が載っていることもあります。図のそばの「Top View」「Bottom View」の表記を必ず確かめます。</p>
+
+<p>同じ型番でも、パッケージ（ピンの並び方や数が違う外形）によってピン配置が変わることがあります。データシートに複数のパッケージが載っているときは、自分が買うパッケージの図を見ます。</p>
+
+<h3>ピン名の書き方の約束</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>表記</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>VDD、VCC、VIN</td><td>電源。VIN は入力側の電源を指すことが多い</td></tr>
+      <tr><td>GND、VSS</td><td>グラウンド（0V）</td></tr>
+      <tr><td>名前の上の横線、末尾の N や #、先頭の n</td><td>アクティブロー（LOW のときに機能が働く）。例：RESET の上に線があれば、LOW でリセット</td></tr>
+      <tr><td>NC</td><td>内部でどこにもつながっていない。何もつながないよう指示されていることもある</td></tr>
+      <tr><td>DNC</td><td>何もつないではいけない（Do Not Connect）</td></tr>
+      <tr><td>EP、PAD</td><td>裏面の放熱用の金属面。GND などへのはんだ付けが指示されていることが多い</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>市販のブレークアウト基板（IC を使いやすい基板に載せたもの）では、基板に印刷されたピン名と IC のピン名が一致しないことがあります。基板には電源レギュレーターやプルアップ抵抗が載っていることも多いので、基板を使うときは IC のデータシートと基板の回路図の両方を見ます。</p>
+
+<h2>絶対最大定格と推奨動作条件は意味が違う</h2>
+
+<p>データシートでいちばん取り違えやすいのが、この 2 つの表です。どちらにも電圧や温度の範囲が書かれていますが、意味がまったく違います。</p>
+
+<ul>
+  <li>絶対最大定格（Absolute Maximum Ratings）は、一瞬でも超えると壊れるおそれがある限界。この値で動作することは保証されていない</li>
+  <li>推奨動作条件（Recommended Operating Conditions）は、データシートの性能が成り立つ範囲。設計はこの範囲の中で行う</li>
+</ul>
+
+<p>多くのデータシートには、絶対最大定格の表に「これはストレスの限界値であり、この条件での動作を意味しない。長時間さらすと信頼性に影響することがある」という趣旨の注記が付いています。絶対最大定格は「ここまでなら動く」ではなく「ここを超えたら壊れうる」という壁です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="電源電圧の範囲の例。2.7V から 5.5V が推奨動作条件で、設計はこの中で行う。5.5V から 6.0V は動作が保証されない範囲。6.0V を超えると壊れるおそれがある" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <text x="20" y="24" font-weight="700">ある LED ドライバ IC の電源電圧（架空の例）</text>
+      <rect x="120" y="44" width="70" height="70" fill="#ffffff" stroke="#1a1a1a" stroke-width="2" stroke-dasharray="6 4"/>
+      <text x="206" y="76">壊れるおそれ</text>
+      <text x="206" y="98" font-size="13" fill="#65717b">絶対最大定格を超える</text>
+      <line x1="100" y1="114" x2="200" y2="114" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="92" y="119" text-anchor="end">6.0V</text>
+      <rect x="120" y="114" width="70" height="60" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="206" y="140">動作は保証されない</text>
+      <text x="206" y="162" font-size="13" fill="#65717b">データシートの性能の約束はない</text>
+      <line x1="100" y1="174" x2="200" y2="174" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="92" y="179" text-anchor="end">5.5V</text>
+      <rect x="120" y="174" width="70" height="120" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="206" y="226" font-weight="700">推奨動作条件</text>
+      <text x="206" y="248" font-size="13" fill="#65717b">設計はこの範囲の中で行う</text>
+      <line x1="100" y1="294" x2="200" y2="294" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="92" y="299" text-anchor="end">2.7V</text>
+      <rect x="120" y="294" width="70" height="50" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="206" y="324">動作は保証されない</text>
+      <line x1="100" y1="344" x2="200" y2="344" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="92" y="349" text-anchor="end">0V</text>
+    </g>
+  </svg>
+  <figcaption>電源電圧の範囲の読み方（架空の例）。電源の誤差や電圧の揺れを見込んで、推奨動作条件の中に余裕を持って収める。</figcaption>
+</figure>
+
+<h3>架空の例で表を読む</h3>
+
+<p>「ある LED ドライバ IC」のデータシートに、次のような表があったとします。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>項目</th><th>絶対最大定格</th><th>推奨動作条件</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>電源電圧 V<sub>DD</sub></td><td>−0.3〜6.0V</td><td>2.7〜5.5V</td></tr>
+      <tr><td>入力ピンの電圧</td><td>−0.3V〜V<sub>DD</sub> + 0.3V</td><td>0V〜V<sub>DD</sub></td></tr>
+      <tr><td>出力電流（1 チャネル）</td><td>60mA</td><td>40mA 以下</td></tr>
+      <tr><td>周囲温度</td><td>—</td><td>−40〜85℃</td></tr>
+      <tr><td>接合部温度 T<sub>J</sub></td><td>150℃</td><td>—</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>この表から読み取ることは次のとおりです。</p>
+
+<ul>
+  <li>5V の電源で使うのは推奨動作条件の範囲内なのでよい。6V で使ってよいわけではない</li>
+  <li>LED に流す電流は 1 チャネル 40mA 以下で設計する。60mA は「ここまで流してよい」値ではない</li>
+  <li>入力ピンの上限が「V<sub>DD</sub> + 0.3V」なので、IC の電源が入っていない（V<sub>DD</sub> = 0V）ときにほかの部品から信号を入れると、上限を超えうる</li>
+</ul>
+
+<p>最後の「電源電圧 + 0.3V」という書き方はよく見かけます。多くの IC は入力ピンと電源の間に保護用のダイオードを持っていて、入力が電源より高くなるとそこに電流が流れるためです。電源を入れる順番が部品ごとに違う回路では、この点に気を付けます。</p>
+
+<h2>電気的特性の typ / min / max</h2>
+
+<p>電気的特性（Electrical Characteristics）の表は、決められた条件で部品がどんな値を示すかを並べたものです。各項目に min（最小）、typ（標準）、max（最大）の列があります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>項目</th><th>条件</th><th>min</th><th>typ</th><th>max</th><th>単位</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>待機時の電源電流</td><td>V<sub>DD</sub> = 5V、出力オフ</td><td>—</td><td>0.5</td><td>1.0</td><td>mA</td></tr>
+      <tr><td>出力電流の精度</td><td>設定値 20mA</td><td>19.0</td><td>20.0</td><td>21.0</td><td>mA</td></tr>
+      <tr><td>HIGH 入力電圧 V<sub>IH</sub></td><td></td><td>0.7 × V<sub>DD</sub></td><td>—</td><td>—</td><td>V</td></tr>
+      <tr><td>LOW 入力電圧 V<sub>IL</sub></td><td></td><td>—</td><td>—</td><td>0.3 × V<sub>DD</sub></td><td>V</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>（架空の LED ドライバ IC の例。特に断りのない限り周囲温度 25℃）</p>
+
+<h3>設計には min と max を使う</h3>
+
+<p>min と max は、メーカーがその範囲に収まると約束している値です。typ は「典型的な部品を典型的な条件で測るとだいたいこのくらい」という参考値で、多くの場合は保証されません。<strong>回路は、min と max のどちらの端に来ても動くように設計します</strong>（ワーストケース設計）。</p>
+
+<p>上の例なら、電池の持ちを見積もるときの待機電流は typ の 0.5mA ではなく max の 1.0mA で計算します。LED を 20mA に設定しても、個体によって 19〜21mA の間でばらつくと考えます。</p>
+
+<h3>V<sub>IH</sub> と V<sub>IL</sub>：HIGH と LOW と認める電圧</h3>
+
+<p>V<sub>IH</sub> は「これ以上なら HIGH と認める」最低の電圧、V<sub>IL</sub> は「これ以下なら LOW と認める」最高の電圧です。上の例で V<sub>DD</sub> = 5V なら、HIGH と認められるには 3.5V 以上が必要で、3.3V のマイコンの出力では足りません。この確かめ方は「<a href="../microcontroller-io/">マイコンの入出力と通信方式</a>」のレベル変換の節でも扱っています。</p>
+
+<h3>条件の列と単位を一緒に読む</h3>
+
+<p>同じ項目でも、電源電圧や温度などの条件によって値が変わります。条件の列が空欄なら、表の上や脚注に共通の条件（「特に断りのない限り 25℃」など）が書かれています。単位も mA と µA、mV と V の取り違えが起きやすいので、数値と一緒に必ず読みます。</p>
+
+<h3>特性グラフは typ の様子を示す</h3>
+
+<p>電気的特性の表のあとには、温度や電源電圧による変化を示すグラフが並んでいることが多いです。グラフは傾向をつかむのには便利ですが、多くは典型的な値の曲線で、保証値ではありません。設計の上限・下限は表の min / max で決めます。</p>
+
+<h2>熱の見積もり：消費電力と熱抵抗</h2>
+
+<p>電流を流す部品は、消費した電力の分だけ熱を持ちます。IC の中の温度（接合部温度 T<sub>J</sub>）が絶対最大定格を超えないかは、データシートの熱抵抗 θ<sub>JA</sub>（または R<sub>θJA</sub>、単位は ℃/W）を使っておおまかに見積もれます。</p>
+
+<pre><code class="language-text">接合部温度 T_J ≒ 周囲温度 T_A + 消費電力 P × 熱抵抗 θ_JA
+
+例（架空）：
+  LED ドライバ IC が LED 3 本に 100mA ずつ流す
+  電源 5.0V、LED の両端 3.0V → IC にかかる電圧は 2.0V
+  P = 2.0V × 0.1A × 3 = 0.6W
+  θ_JA = 80℃/W、周囲温度 40℃
+  T_J ≒ 40 + 0.6 × 80 = 88℃（絶対最大定格 150℃ より低い）</code></pre>
+
+<p>ただし θ<sub>JA</sub> は、パッケージだけで決まる値ではありません。データシートの値は特定の測定用基板での値で、実際の基板の銅箔の広さや風通しで大きく変わります。見積もりは目安にとどめ、余裕を大きく取るか、実物の温度を測って確かめます。</p>
+
+<h2>応用回路・改訂履歴・入手先</h2>
+
+<h3>応用回路はそのまま出発点にする</h3>
+
+<p>データシートの「応用回路」（Typical Application）には、メーカーが想定した基本的なつなぎ方が載っています。電源ピンのそばに置くコンデンサー（バイパスコンデンサー）の値や置き場所、外付け抵抗の計算式など、部品を動かすのに必要なことがまとまっています。最初はこの回路から始め、変えるところだけを理由を付けて変えます。</p>
+
+<h3>データシートはメーカーの公式サイトから最新版を取る</h3>
+
+<p>データシートは改訂されます。誤記の訂正、数値の変更、注意事項の追加が改訂履歴に記録されます。販売サイトに置かれた PDF やネット上の転載は古い版のことがあるので、メーカーの公式サイトから最新版を取ります。マイコンなどでは、データシートとは別に正誤表（エラッタ）が出ていることもあります。</p>
+
+<h2>AI が間違えやすい箇所</h2>
+
+<p>AI に回路やコードを書かせると、データシートの数値を根拠として出してきます。その数値は、もっともらしく見えても次のような形で間違っていることがあります。電子設計の専門誌でも、データシートに実在する数値を別の項目に結びつけ、しかも説得力のある説明を付けてしまう誤りが指摘されています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>間違え方</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>絶対最大定格を使える範囲として扱う</td><td>「最大 6.0V まで使えます」</td></tr>
+      <tr><td>typ を保証値として扱う</td><td>待機電流 typ で電池の持ちを計算する</td></tr>
+      <tr><td>実在する数値を別の項目に結びつける</td><td>別の条件・別のピンの値を答える</td></tr>
+      <tr><td>型番の末尾の違いを無視する</td><td>電圧違い・パッケージ違いの品種の値やピン配置を使う</td></tr>
+      <tr><td>IC 単体とブレークアウト基板を混同する</td><td>基板上のレギュレーターやプルアップを前提にする（またはその逆）</td></tr>
+      <tr><td>条件・単位・脚注を落とす</td><td>25℃ の値を高温でもそのまま使う、mA と µA を取り違える</td></tr>
+      <tr><td>古い版や記憶に頼る</td><td>改訂で変わった値、存在しない型番を答える</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>AI に限らず人も同じ間違いをしますが、AI の答えは言い切る形で出てくるので、間違いに気付きにくくなります。数値が正しそうに見えるかではなく、根拠のページで確かめたかどうかで判断します。</p>
+
+<h2>AI と一緒にデータシートを確かめる手順</h2>
+
+<p>AI の記憶に答えさせるのではなく、データシートそのものを読ませ、根拠の場所を示させ、最後に人と実物で確かめます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="データシートを確かめる手順。型番とパッケージを特定する、公式サイトから最新版を取る、AI に PDF を読ませて根拠のページと表を引用させる、人が該当箇所を開いて照合する、実物で測って確かめる" font-family="sans-serif">
+    <defs>
+      <marker id="dsht-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="10" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="34" font-weight="700">1. 型番とパッケージを特定する</text>
+      <text x="36" y="55" font-size="13" fill="#65717b">末尾の記号まで。基板なら基板の型番も</text>
+      <line x1="200" y1="66" x2="200" y2="82" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dsht-arrow2)"/>
+      <rect x="20" y="86" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="110" font-weight="700">2. 公式サイトから最新版を取る</text>
+      <text x="36" y="131" font-size="13" fill="#65717b">改訂履歴と正誤表も確認</text>
+      <line x1="200" y1="142" x2="200" y2="158" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dsht-arrow2)"/>
+      <rect x="20" y="162" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="186" font-weight="700">3. AI に PDF を読ませる</text>
+      <text x="36" y="207" font-size="13" fill="#65717b">数値ごとにページ・表・条件を引用させる</text>
+      <line x1="200" y1="218" x2="200" y2="234" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dsht-arrow2)"/>
+      <rect x="20" y="238" width="360" height="56" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="36" y="262" font-weight="700">4. 人が該当箇所を開いて照合する</text>
+      <text x="36" y="283" font-size="13" fill="#65717b">特に電源電圧・電流・ピン配置</text>
+      <line x1="200" y1="294" x2="200" y2="310" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dsht-arrow2)"/>
+      <rect x="20" y="314" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="338" font-weight="700">5. 実物で測って確かめる</text>
+      <text x="36" y="359" font-size="13" fill="#65717b">高い部品をつなぐ前に電圧と電流を測る</text>
+    </g>
+    <text x="200" y="400" text-anchor="middle" font-size="13" fill="#65717b">AI の記憶ではなく、手元の PDF を根拠にする</text>
+  </svg>
+  <figcaption>データシートで数値を確かめる手順。4 の照合は省略しない。</figcaption>
+</figure>
+
+<h3>PDF を渡し、根拠の場所を引用させる</h3>
+
+<p>Claude Code は PDF ファイルを読めます。データシートをプロジェクトのフォルダに置き、それを読んだうえで答えるように頼みます。ページ数の多い PDF は、読むページを指定させると確実です。頼み方の例を示します。</p>
+
+<pre><code class="language-text">docs/led-driver-datasheet.pdf を読んで、次の値を表にしてください。
+各値について、ページ番号・表の名前・条件・min/typ/max のどれかを必ず書いてください。
+データシートに書かれていない値は推測せず「記載なし」としてください。
+
+- 推奨動作条件の電源電圧の範囲
+- 入力ピンの絶対最大定格
+- 1 チャネルあたりの出力電流の推奨上限
+- 使うパッケージ（8 ピン）のピン配置</code></pre>
+
+<p>ポイントは、ページと表の名前を引用させることと、書かれていない値を推測させないことです。引用があれば、人がそのページを開いて数秒で照合できます。プロジェクトの CLAUDE.md に「部品の数値は docs/ のデータシートを根拠にし、ページ番号を添える」と書いておくと、毎回頼まずに済みます（CLAUDE.md の使い方は「<a href="../claude-code-firmware-loop/">Claude Code でファームウェア開発のループを回す</a>」で扱います）。</p>
+
+<h3>人が照合し、実物で確かめる</h3>
+
+<p>電源電圧、電流の上限、ピン配置の 3 つは、間違えると部品が壊れるので、必ず人がデータシートの該当箇所を開いて照合します。表の読み取りでは、列のずれや脚注の取りこぼしが起きることがあるので、引用された数値が表のどの行・列から来たかまで見ます。</p>
+
+<p>最後は実物です。組み立てたら、高い部品やマイコンをつなぐ前に、電源の電圧と流れる電流をテスターで測ります（測り方は「<a href="../electronics-tools/">電子工作の道具と測定</a>」で扱います）。データシートの読み違いは、ここで見つかることも多いです。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>データシートは目的に合わせて読む。部品を使えるか判断するときは、ピン配置、絶対最大定格、推奨動作条件、電気的特性、応用回路を見る。表の条件の列と脚注も一緒に読む</li>
+  <li>ピン配置図は、1 番ピンの印、上から見た図か下から見た図か、パッケージの違いを確かめる</li>
+  <li>絶対最大定格は「超えたら壊れうる」限界で、動作の保証ではない。設計は推奨動作条件の中で、余裕を持って行う</li>
+  <li>typ は参考値。設計には min と max を使い、どちらの端でも動くようにする</li>
+  <li>熱は T<sub>J</sub> ≒ T<sub>A</sub> + P × θ<sub>JA</sub> で目安を出せるが、θ<sub>JA</sub> は基板で大きく変わる</li>
+  <li>AI は実在する数値を別の項目に結びつけることがある。PDF を読ませてページと表を引用させ、人が照合し、実物で測って確かめる</li>
+</ul>
+
+<p>この記事の部品と数値はすべて説明用の架空の例です。データシートの書き方はメーカーによって違うので、実際の部品ではそのデータシートの定義に従ってください（2026 年 12 月時点）。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.analog.com/en/resources/analog-dialogue/raqs/raq-issue-50.html">What's the big deal about ABSOLUTE MAXIMUM RATINGS?（Analog Devices）</a>（絶対最大定格と推奨動作条件の違い）</li>
+  <li><a href="https://www.ti.com/lit/pdf/SPRA953">Semiconductor and IC Package Thermal Metrics（Texas Instruments, SPRA953）</a>（熱抵抗の定義と、θ<sub>JA</sub> を使うときの注意）</li>
+  <li><a href="https://sparkfun.com/tutorials/223">How to Read a Datasheet（SparkFun）</a></li>
+  <li><a href="https://www.electronicdesign.com/technologies/eda/article/55417978/e-sharp-ab-ai-design-review-why-generative-models-alone-cant-check-a-schematic">Can AI Really Review a Schematic?（Electronic Design）</a>（生成 AI だけで回路図を確かめることの限界）</li>
+</ul>
