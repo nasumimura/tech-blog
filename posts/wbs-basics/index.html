@@ -1,0 +1,227 @@
+<!--
+title: WBS の作り方：作業を漏れなく分解する
+date: 2026-12-12
+tags: [project-management, wbs]
+cover: clipboard, memo
+summary: プロジェクトの作業を、成果物を軸に木構造へ分解する WBS（Work Breakdown Structure）の作り方。100% ルール、工程で切るか成果物で切るか、ワークパッケージの粒度、WBS 辞書、見積もりとスケジュールへのつなげ方、漏れやすい作業をまとめる。
+-->
+<p>WBS（Work Breakdown Structure、作業分解構成図）は、プロジェクトでやることの全体を、木の形に分解した一覧です。見積もりも、担当の割り振りも、進捗の管理も、この一覧を土台にします。WBS に載っていない作業は見積もりにも入らないので、「スケジュールが足りない」の多くは WBS の漏れから始まります。</p>
+
+<p>この記事では、WBS を作るときのルールと、どこまで細かく分解するかの目安、作ったあとに見積もりやスケジュールへつなげる流れを整理します。完成したものを運用チームへ渡す作業については「<a href="../project-handover-design/">引継ぎ設計：作ったシステムを運用へ渡す</a>」で扱います。</p>
+
+<h2>WBS は「やることの全体」を木構造にしたもの</h2>
+
+<p>WBS は、プロジェクトの範囲（スコープ）全体を一番上に置き、それを構成する要素へ段階的に分けていきます。一番下の、それ以上分けない単位を<strong>ワークパッケージ</strong>と呼びます。各要素には「1.2.3」のような番号を振り、どの親に属するかが番号で分かるようにします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="予約管理システムの構築を一番上に置き、プロジェクト管理、要件定義、アプリケーション、テスト、移行と引継ぎに分け、アプリケーションをさらに画面、API、データベースに分けた木構造" font-family="sans-serif">
+    <g fill="none" stroke="#1a1a1a" stroke-width="1.5">
+      <path d="M30 46 V338"/>
+      <path d="M30 78 H50"/><path d="M30 118 H50"/><path d="M30 158 H50"/>
+      <path d="M30 298 H50"/><path d="M30 338 H50"/>
+      <path d="M70 174 V258"/>
+      <path d="M70 198 H90"/><path d="M70 228 H90"/><path d="M70 258 H90"/>
+    </g>
+    <rect x="10" y="14" width="300" height="32" rx="4" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="22" y="35" font-size="14" fill="#1a1a1a">0　予約管理システムの構築</text>
+    <rect x="50" y="62" width="230" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="62" y="83" font-size="14" fill="#1a1a1a">1　プロジェクト管理</text>
+    <rect x="50" y="102" width="230" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="62" y="123" font-size="14" fill="#1a1a1a">2　要件定義書</text>
+    <rect x="50" y="142" width="230" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="62" y="163" font-size="14" fill="#1a1a1a">3　アプリケーション</text>
+    <rect x="90" y="184" width="200" height="28" rx="4" fill="#ffffff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="100" y="203" font-size="13" fill="#1a1a1a">3.1　予約画面</text>
+    <rect x="90" y="214" width="200" height="28" rx="4" fill="#ffffff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="100" y="233" font-size="13" fill="#1a1a1a">3.2　予約 API</text>
+    <rect x="90" y="244" width="200" height="28" rx="4" fill="#ffffff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="100" y="263" font-size="13" fill="#1a1a1a">3.3　データベース</text>
+    <text x="300" y="233" font-size="13" fill="#65717b">ワーク</text>
+    <text x="300" y="250" font-size="13" fill="#65717b">パッケージ</text>
+    <rect x="50" y="282" width="230" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="62" y="303" font-size="14" fill="#1a1a1a">4　テスト</text>
+    <rect x="50" y="322" width="230" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="62" y="343" font-size="14" fill="#1a1a1a">5　移行・引継ぎ</text>
+    <text x="10" y="374" font-size="13" fill="#65717b">※ 1・2・4・5 も実際はさらに分解する</text>
+  </svg>
+  <figcaption>架空のシステム開発の WBS。上から下へ細かくなり、一番下（青枠）がワークパッケージ。</figcaption>
+</figure>
+
+<p>WBS には時間の順番がありません。「何をやるか」だけを並べたもので、「いつやるか」はこのあとスケジュールを作るときに決めます。ガントチャートと混同しやすいので、別物として覚えておきます。</p>
+
+<h2>分解するときのルール</h2>
+
+<h3>100% ルール：子を全部足すと親とぴったり同じになる</h3>
+
+<p>WBS で一番大事なルールが 100% ルールです。ある要素の子をすべて合わせると、親の作業の 100% になり、それ以上でもそれ以下でもない、という決まりです。足りなければ漏れがあり、はみ出していればスコープ外の作業が紛れ込んでいます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 210" width="400" role="img" aria-label="親のアプリケーションを 100 パーセントの帯で示し、その下で予約画面、予約 API、データベースの 3 つの帯がちょうど同じ長さを埋めている。帯の外にスコープ外の作業が置かれている" font-family="sans-serif">
+    <text x="20" y="26" font-size="14" fill="#1a1a1a">親：3 アプリケーション（100%）</text>
+    <rect x="20" y="36" width="360" height="34" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="20" y="98" font-size="14" fill="#1a1a1a">子：3 つを足すと、ちょうど 100%</text>
+    <rect x="20" y="108" width="140" height="34" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="90" y="130" text-anchor="middle" font-size="13" fill="#1a1a1a">3.1 画面</text>
+    <rect x="160" y="108" width="120" height="34" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="220" y="130" text-anchor="middle" font-size="13" fill="#1a1a1a">3.2 API</text>
+    <rect x="280" y="108" width="100" height="34" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="330" y="130" text-anchor="middle" font-size="13" fill="#1a1a1a">3.3 DB</text>
+    <rect x="20" y="162" width="200" height="30" fill="#ffffff" stroke="#65717b" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="120" y="182" text-anchor="middle" font-size="13" fill="#65717b">スコープ外の作業</text>
+    <text x="232" y="182" font-size="13" fill="#65717b">→ 入れない</text>
+  </svg>
+  <figcaption>100% ルール。子の合計が親と一致するかを、階層ごとに確かめる。</figcaption>
+</figure>
+
+<p>このルールは一番上にも当てはまります。つまり WBS 全体が、プロジェクトでやる作業のすべてを含んでいなければなりません。開発作業だけでなく、会議・報告・課題管理といったプロジェクト管理の作業も、独立した要素として WBS に入れます。</p>
+
+<h3>同じ作業を 2 か所に入れない</h3>
+
+<p>兄弟の要素どうしは重ならないようにします。同じ作業が 2 か所にあると、見積もりで二重に数えたり、担当がお互いに相手がやると思い込んだりします。「結合テスト」と「API のテスト」のように境目があいまいな要素は、どちらに含めるかを決めて、もう一方からは外します。</p>
+
+<h3>工程で切るか、成果物で切るか</h3>
+
+<p>2 段目の分け方には、大きく 2 つの流儀があります。どちらでも作れますが、<strong>同じ階層の中では 1 つの切り口にそろえる</strong>と、重なりと漏れが見つけやすくなります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>切り口</th><th>2 段目の例</th><th>向いている場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>工程（フェーズ）で切る</td><td>要件定義・設計・製造・テスト・移行</td><td>ウォーターフォール型で、工程ごとに区切って進捗を報告する</td></tr>
+      <tr><td>成果物で切る</td><td>予約画面・予約 API・データベース・運用手順書</td><td>機能ごとに担当を分ける。完成したかを成果物で判定したい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>実務では、2 段目を工程、3 段目以下を成果物で切る組み合わせがよく使われます。PMI（米国のプロジェクトマネジメント協会）の考え方では、WBS は成果物を軸にした分解とされ、要素の名前は「予約 API」のような名詞で書きます。「予約 API を実装する」のような動詞の形は、次の節で出てくるアクティビティ（作業の手順）の書き方です。</p>
+
+<h2>ワークパッケージはどこまで細かくするか</h2>
+
+<p>分解をやめる目安は、そのワークパッケージについて次の 4 つが言えるかどうかです。</p>
+
+<ul>
+  <li>工数や期間を、根拠を持って見積もれる</li>
+  <li>担当者（または担当チーム）を 1 つに決められる</li>
+  <li>終わったかどうかを、成果物で判定できる</li>
+  <li>進捗報告の間隔（たとえば 1 週間）の中で、少なくとも一度は状態が変わる</li>
+</ul>
+
+<p>経験則としては「8/80 ルール」もよく紹介されます。1 つのワークパッケージを 8 時間以上・80 時間以下に収める、という目安です。公式の規格ではなく目安なので、プロジェクトの規模に合わせて調整します。</p>
+
+<div class="note">
+  <p>先の工程は、最初から細かく分解できないことがほとんどです。近い工程は細かく、遠い工程は大きなまとまりのままにしておき、近づいたら分解する進め方を<strong>ローリングウェーブ計画</strong>（段階的詳細化）と呼びます。大きなまとまりのままの部分は見積もりの幅も大きい、ということを忘れないようにします。</p>
+</div>
+
+<h2>WBS 辞書：各要素の中身を書いておく</h2>
+
+<p>木構造の図には名前しか書けません。「3.2 予約 API」が何を含み、何を含まないかは、WBS 辞書と呼ばれる表に書きます。名前だけだと人によって解釈がずれ、境目の作業が漏れたり重なったりするためです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>項目</th><th>記入例（3.2 予約 API）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>番号・名前</td><td>3.2 予約 API</td></tr>
+      <tr><td>内容</td><td>予約の登録・変更・取消・照会の 4 つの API の設計、実装、単体テスト</td></tr>
+      <tr><td>含まないもの</td><td>画面との結合テスト（4.2 で行う）</td></tr>
+      <tr><td>完了条件</td><td>API 仕様書のレビュー完了、単体テストがすべて成功、ソースがメインブランチに統合済み</td></tr>
+      <tr><td>担当</td><td>バックエンド担当チーム</td></tr>
+      <tr><td>前提・依存</td><td>2 要件定義書の承認、3.3 のテーブル設計の確定</td></tr>
+      <tr><td>見積もり</td><td>工数と、その根拠（三点見積もりの値など）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>特に「含まないもの」と「完了条件」を書いておくと、あとで「それはやると思っていた」という食い違いを防げます。スケジュールの交渉で「この作業を削れば何日縮む」と示すときも、この表が根拠になります。</p>
+
+<h2>WBS から見積もり・スケジュールへつなげる</h2>
+
+<p>WBS はスケジュールそのものではなく、その材料です。ワークパッケージを実際の作業手順（アクティビティ）に分け、順番と工数を付けると、スケジュールになります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="WBS でワークパッケージを決め、それをアクティビティに分け、アクティビティの順序関係を決め、工数と期間を見積もり、最後にスケジュールを作る、という縦の流れ" font-family="sans-serif">
+    <defs>
+      <marker id="wbs-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="200" height="40" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="120" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">WBS（何をやるか）</text>
+    <text x="232" y="35" font-size="13" fill="#65717b">ワークパッケージ</text>
+    <line x1="120" y1="50" x2="120" y2="76" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#wbs-arrow)"/>
+    <rect x="20" y="78" width="200" height="40" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="103" text-anchor="middle" font-size="14" fill="#1a1a1a">アクティビティに分ける</text>
+    <text x="232" y="103" font-size="13" fill="#65717b">設計・実装・レビュー</text>
+    <line x1="120" y1="118" x2="120" y2="144" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#wbs-arrow)"/>
+    <rect x="20" y="146" width="200" height="40" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="171" text-anchor="middle" font-size="14" fill="#1a1a1a">順序関係を決める</text>
+    <text x="232" y="171" font-size="13" fill="#65717b">先行・後続</text>
+    <line x1="120" y1="186" x2="120" y2="212" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#wbs-arrow)"/>
+    <rect x="20" y="214" width="200" height="40" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="239" text-anchor="middle" font-size="14" fill="#1a1a1a">工数・期間を見積もる</text>
+    <text x="232" y="239" font-size="13" fill="#65717b">三点見積もりなど</text>
+    <line x1="120" y1="254" x2="120" y2="280" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#wbs-arrow)"/>
+    <rect x="20" y="282" width="200" height="40" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="307" text-anchor="middle" font-size="14" fill="#1a1a1a">スケジュール</text>
+    <text x="232" y="307" font-size="13" fill="#65717b">いつ・誰が</text>
+  </svg>
+  <figcaption>WBS からスケジュールまでの流れ。WBS に漏れがあると、以降のすべてに漏れが引き継がれる。</figcaption>
+</figure>
+
+<p>見積もりの合計が期限に収まらないとき、WBS があれば「どのワークパッケージを削るか、後ろに回すか」という形で具体的に話せます。逆に WBS がないと、「全体を 2 割縮めてほしい」のような根拠のない圧縮を受け入れるしかなくなります。</p>
+
+<h2>作り方の手順</h2>
+
+<ol>
+  <li><strong>範囲を確認する。</strong>要件定義書や契約書から、プロジェクトの成果物と、やらないことを確かめる</li>
+  <li><strong>上から分ける。</strong>2 段目の切り口（工程か成果物か）を決め、100% ルールを確かめながら 3〜4 段目まで分ける</li>
+  <li><strong>担当者と下から見直す。</strong>実際に作業する人に見てもらい、漏れている作業や、粒度が粗すぎる要素を指摘してもらう</li>
+  <li><strong>WBS 辞書を書く。</strong>ワークパッケージごとに内容・含まないもの・完了条件を書く</li>
+  <li><strong>変更を管理する。</strong>途中で作業が増えたら WBS に足し、見積もりとスケジュールにも反映する</li>
+</ol>
+
+<p>似たプロジェクトの WBS が過去にあれば、それをひな形にすると漏れが減ります。ひな形をそのまま使うのではなく、今回の範囲に合わせて足し引きします。</p>
+
+<h2>漏れやすい作業</h2>
+
+<p>WBS の漏れは、成果物として目立たない作業で起きやすい傾向があります。次のものが入っているかを見直します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>分類</th><th>漏れやすい作業の例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>プロジェクト管理</td><td>定例会議、進捗報告、課題・リスク管理、委託先との調整</td></tr>
+      <tr><td>品質</td><td>レビューとその指摘の修正、テストで見つかった不具合の修正と再テスト</td></tr>
+      <tr><td>環境</td><td>開発環境・テスト環境の構築、アカウント申請、ライセンス手配</td></tr>
+      <tr><td>移行</td><td>データ移行の準備とリハーサル、切り替え手順の作成</td></tr>
+      <tr><td>引継ぎ・教育</td><td>運用手順書の作成、運用チームへの説明と実地訓練、利用者向けの説明</td></tr>
+      <tr><td>受入れ</td><td>発注者の受入れテストへの対応、検収資料の作成</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>特に最後の 2 つは、プロジェクトの終盤にあるため、遅れが出たときに真っ先に削られがちです。引継ぎに必要な作業は「<a href="../project-handover-design/">引継ぎ設計</a>」の記事で詳しく扱います。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>WBS は、プロジェクトでやることの全体を木構造に分解した一覧。時間の順番は持たない</li>
+  <li>100% ルール：子の合計が親とぴったり一致する。プロジェクト管理の作業も含める</li>
+  <li>兄弟の要素は重ねない。同じ階層は 1 つの切り口（工程か成果物か）にそろえる</li>
+  <li>ワークパッケージは、見積もれて、担当が 1 つに決まり、完了を判定できるところまで分解する</li>
+  <li>WBS 辞書に「含まないもの」と「完了条件」を書き、解釈のずれを防ぐ</li>
+  <li>WBS は見積もりとスケジュールの土台であり、スケジュール交渉で「何を削るか」を示す根拠にもなる</li>
+</ul>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://en.wikipedia.org/wiki/Work_breakdown_structure">Work breakdown structure（Wikipedia）</a></li>
+  <li>Practice Standard for Work Breakdown Structures（Project Management Institute）</li>
+  <li>A Guide to the Project Management Body of Knowledge（PMBOK ガイド、Project Management Institute）</li>
+</ul>
