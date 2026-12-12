@@ -1,0 +1,296 @@
+<!--
+title: 機能安全：IEC 61508・IEC 61511 と安全計装システム
+date: 2026-12-12
+tags: [ot, safety]
+series: OT（制御システム）の基礎
+order: 8
+cover: rescue-workers-helmet, stop-sign
+summary: 安全のための仕組みが正しく動くことで安全を確保する「機能安全」の考え方。IEC 61508 と IEC 61511 の関係、安全ライフサイクル、HAZOP と LOPA によるリスク評価、防護層、安全計装システム（SIS）の構成、SIL と PFDavg、制御システムと SIS を分ける理由、セキュリティとの関係をまとめる。
+-->
+<p>制御システムには、ふだんの運転を受け持つ仕組みとは別に、危険な状態になったときに設備を安全側へ止める仕組みがあります。この「安全のための仕組みが、必要なときに正しく動くこと」で安全を確保する考え方を、機能安全と呼びます。</p>
+
+<p>この記事では、機能安全の基本になる規格 IEC 61508 と、プロセス産業向けの IEC 61511 を軸に、リスクの評価から安全計装システム（SIS）の設計・運用までの考え方を整理します。シリーズの全体像は「<a href="../ot-overview/">OT の全体像</a>」を、制御機器そのものは「<a href="../ot-control-components/">制御システムの構成要素</a>」を参照してください。</p>
+
+<h2>機能安全とは</h2>
+
+<p>IEC 61508 では、機能安全を「全体の安全のうち、システムや機器が入力に応じて正しく動作することに依存する部分」と定義しています。たとえば、水槽の液位が上がりすぎたら、液位計がそれを検知し、供給ポンプを止める。この一連の動きが正しく働くことで保たれる安全が、機能安全です。</p>
+
+<h3>本質安全との違い</h3>
+
+<p>危険そのものを設計でなくす考え方を、本質安全（本質的安全設計）と呼びます。危険な物質の量を減らす、圧力を下げる、水槽を溢れても危なくない構造にする、といった方法です。本質安全は何かが動かなくても効くので、まず本質安全で危険を減らし、残ったリスクを機能安全で下げる、という順番で考えます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>考え方</th><th>やり方</th><th>例（水槽の溢れ）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>本質安全</td><td>危険の原因を設計で取り除く・小さくする</td><td>供給ポンプの能力を、溢れる流量に届かない大きさにする</td></tr>
+      <tr><td>機能安全</td><td>危険を検知して、安全な状態へ動かす仕組みを置く</td><td>液位が高すぎたら、ポンプを止めて供給弁を閉じる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>規格の関係：IEC 61508 と分野別の規格</h2>
+
+<p>IEC 61508 は、電気・電子・プログラマブル電子の安全関連システムについての基本規格です。分野を問わず使える一般的な内容で、各分野にはこれをもとにした分野別の規格があります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="基本規格 IEC 61508 の下に、分野別の規格として、プロセス産業向けの IEC 61511、機械向けの IEC 62061 と ISO 13849、自動車向けの ISO 26262 が並ぶ" font-family="sans-serif">
+    <rect x="20" y="14" width="300" height="58" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="34" y="38" font-size="15" fill="#1a1a1a">IEC 61508（基本規格）</text>
+    <text x="34" y="60" font-size="13" fill="#65717b">分野を問わない機能安全の考え方</text>
+    <path d="M40 72 V270 M40 112 H60 M40 166 H60 M40 220 H60 M40 270 H60" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="60" y="88" width="300" height="48" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="72" y="109" font-size="14" fill="#1a1a1a">IEC 61511</text>
+    <text x="72" y="127" font-size="13" fill="#65717b">プロセス産業の安全計装システム</text>
+    <rect x="60" y="142" width="300" height="48" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="72" y="163" font-size="14" fill="#1a1a1a">IEC 62061 / ISO 13849</text>
+    <text x="72" y="181" font-size="13" fill="#65717b">機械の安全制御</text>
+    <rect x="60" y="196" width="300" height="48" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="72" y="217" font-size="14" fill="#1a1a1a">ISO 26262</text>
+    <text x="72" y="235" font-size="13" fill="#65717b">自動車の電気・電子システム</text>
+    <text x="72" y="275" font-size="13" fill="#65717b">ほかにも分野別の規格がある</text>
+  </svg>
+  <figcaption>機能安全の規格の関係。IEC 61508 が土台で、分野ごとの規格がそれを具体化する。</figcaption>
+</figure>
+
+<p>この記事では、プロセス（液体や気体を連続して扱う設備）を想定した IEC 61511 の用語で説明します。IEC 61511 は、機器を使ってシステムを組み上げる側（設計者や運用者）向けの規格です。安全用の機器そのものを作るメーカーは、IEC 61508 に沿って開発・認証を受けるのが一般的です。</p>
+
+<h2>安全ライフサイクル：計画から廃止まで</h2>
+
+<p>機能安全の規格は、安全計装システムを作って終わりではなく、計画から廃止までの全期間を「安全ライフサイクル」として管理することを求めています。事故の原因には、設計の誤りだけでなく、要求の漏れや、運用中の変更による劣化も多いからです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 440" width="400" role="img" aria-label="安全ライフサイクルの流れ。分析の段階でハザードとリスクの評価、防護層への割り当て、安全要求仕様。実現の段階で設計と製作、設置・試運転・妥当性確認。運用の段階で運用と保守、変更、廃止。全体を通して機能安全の管理と検証を行う" font-family="sans-serif">
+    <defs>
+      <marker id="fs-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="10" width="240" height="38" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="34">1. ハザードとリスクの評価</text>
+      <rect x="20" y="62" width="240" height="38" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="86">2. 防護層への割り当て</text>
+      <rect x="20" y="114" width="240" height="38" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+      <text x="32" y="138">3. 安全要求仕様（SRS）</text>
+      <rect x="20" y="166" width="240" height="38" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="190">4. 設計と製作</text>
+      <rect x="20" y="218" width="240" height="38" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="242">5. 設置・試運転・妥当性確認</text>
+      <rect x="20" y="270" width="240" height="38" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="294">6. 運用と保守</text>
+      <rect x="20" y="322" width="240" height="38" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="346">7. 変更</text>
+      <rect x="20" y="374" width="240" height="38" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="398">8. 廃止</text>
+    </g>
+    <g stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fs-arrow)">
+      <line x1="140" y1="48" x2="140" y2="60"/><line x1="140" y1="100" x2="140" y2="112"/>
+      <line x1="140" y1="152" x2="140" y2="164"/><line x1="140" y1="204" x2="140" y2="216"/>
+      <line x1="140" y1="256" x2="140" y2="268"/><line x1="140" y1="308" x2="140" y2="320"/>
+      <line x1="140" y1="360" x2="140" y2="372"/>
+    </g>
+    <path d="M272 12 H280 V150 H272" fill="none" stroke="#65717b" stroke-width="1.5"/>
+    <text x="288" y="86" font-size="13" fill="#65717b">分析</text>
+    <path d="M272 168 H280 V254 H272" fill="none" stroke="#65717b" stroke-width="1.5"/>
+    <text x="288" y="216" font-size="13" fill="#65717b">実現</text>
+    <path d="M272 272 H280 V410 H272" fill="none" stroke="#65717b" stroke-width="1.5"/>
+    <text x="288" y="346" font-size="13" fill="#65717b">運用</text>
+    <text x="20" y="434" font-size="13" fill="#65717b">全期間を通して：機能安全の管理、検証、評価</text>
+  </svg>
+  <figcaption>安全ライフサイクルの流れ（IEC 61511 をもとに簡略化）。7 の変更では、影響に応じて 1 の評価からやり直す。</figcaption>
+</figure>
+
+<p>中でも要になるのが 3 の<strong>安全要求仕様（SRS：Safety Requirements Specification）</strong>です。どの危険な状態を検知し、何秒以内に、どの機器をどう動かすか、どの程度の信頼性（SIL）が必要か、を書いた文書で、以降の設計と試験はすべてこれに照らして行います。</p>
+
+<h2>リスクを評価する：HAZOP と LOPA</h2>
+
+<h3>HAZOP：ずれから危険を洗い出す</h3>
+
+<p>HAZOP（Hazard and Operability Study）は、設備の設計図を区間ごとに見ながら、「流量が多い」「圧力が低い」「逆に流れる」のように、運転条件が設計の意図からずれた場合を一つずつ検討する手法です。ずれの原因、起きる結果、いまある対策を、運転・設計・保守など立場の違うメンバーで洗い出します。「多い」「少ない」「ない」「逆」といったガイドワードを使って、検討の漏れを防ぎます。</p>
+
+<h3>LOPA：防護層で足りるかを数で確かめる</h3>
+
+<p>LOPA（Layer of Protection Analysis、防護層解析）は、HAZOP で見つかった危険な筋書きについて、起きる頻度と、それを防ぐ各層の効き目を掛け合わせ、許容できる頻度まで下がっているかを確かめる手法です。足りない分が、安全計装システムに求める性能（SIL）になります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="LOPA の計算例。起因事象の頻度が年 0.3 回。警報と運転員の対応で 10 分の 1 になり年 0.03 回。許容できる頻度は年 0.0001 回なので、残りを 300 分の 1 以上にする必要があり、SIS に SIL 2 を求める" font-family="sans-serif">
+    <defs>
+      <marker id="fs-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="12" width="250" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="35" font-size="14" fill="#1a1a1a">起因事象：供給弁の故障</text>
+    <text x="32" y="56" font-size="13" fill="#65717b">年 0.3 回</text>
+    <line x1="145" y1="68" x2="145" y2="94" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fs-arrow2)"/>
+    <text x="155" y="86" font-size="13" fill="#65717b">警報と運転員　× 0.1</text>
+    <rect x="20" y="96" width="250" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="119" font-size="14" fill="#1a1a1a">SIS がない場合の頻度</text>
+    <text x="32" y="140" font-size="13" fill="#65717b">年 0.03 回</text>
+    <line x1="145" y1="152" x2="145" y2="178" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fs-arrow2)"/>
+    <text x="155" y="170" font-size="13" fill="#1a1a1a">SIS　× 1/300 以下</text>
+    <rect x="20" y="180" width="250" height="56" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="32" y="203" font-size="14" fill="#1a1a1a">許容できる頻度</text>
+    <text x="32" y="224" font-size="13" fill="#65717b">年 0.0001 回</text>
+    <text x="20" y="266" font-size="14" fill="#1a1a1a">SIS に必要な PFDavg：0.0001 ÷ 0.03 ≒ 0.0033</text>
+    <text x="20" y="290" font-size="14" fill="#1a1a1a">→ 0.001 以上 0.01 未満なので SIL 2</text>
+    <text x="20" y="318" font-size="13" fill="#65717b">※ 数値はすべて説明用の架空の値</text>
+  </svg>
+  <figcaption>LOPA の計算の流れ。各層の効き目を掛け合わせ、許容できる頻度との差を SIS に受け持たせる。</figcaption>
+</figure>
+
+<p>LOPA で効き目を数えてよい層は、互いに独立していて、効果を確かめられるものに限ります。同じ液位計を基本制御と SIS で共用していれば、その液位計が壊れたときに両方とも効かなくなるので、別々の層として数えられません。</p>
+
+<h2>防護層：何重にも守る</h2>
+
+<p>プロセスの安全は、1 つの仕組みに頼らず、いくつもの層を重ねて守ります。内側の層が効かなかったときに、次の層が受け止める考え方です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="防護層を内側から順に並べた図。プロセスの設計、基本制御システム、警報と運転員の対応、安全計装システム、物理的な保護、漏れたあとの保護、工場の緊急対応、地域の緊急対応" font-family="sans-serif">
+    <text x="20" y="20" font-size="13" fill="#65717b">内側（起きる前に防ぐ）</text>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="30" width="270" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="53">1. プロセスの設計（本質安全）</text>
+      <rect x="20" y="72" width="270" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="95">2. 基本制御システム（BPCS）</text>
+      <rect x="20" y="114" width="270" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="137">3. 警報と運転員の対応</text>
+      <rect x="20" y="156" width="270" height="36" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+      <text x="32" y="179">4. 安全計装システム（SIS）</text>
+      <rect x="20" y="198" width="270" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="221">5. 物理的な保護（安全弁など）</text>
+      <rect x="20" y="240" width="270" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="263">6. 漏れたあとの保護（防液堤）</text>
+      <rect x="20" y="282" width="270" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="305">7. 工場の緊急対応</text>
+      <rect x="20" y="324" width="270" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="347">8. 地域の緊急対応</text>
+    </g>
+    <text x="20" y="384" font-size="13" fill="#65717b">外側（起きたあとに被害を抑える）</text>
+    <path d="M310 40 V350" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fs-arrow3)"/>
+    <defs>
+      <marker id="fs-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="320" y="190" font-size="13" fill="#65717b">内側が</text>
+    <text x="320" y="207" font-size="13" fill="#65717b">効かない</text>
+    <text x="320" y="224" font-size="13" fill="#65717b">ときに次</text>
+  </svg>
+  <figcaption>防護層の例。安全計装システムは「起きる前に防ぐ」最後の層にあたる。</figcaption>
+</figure>
+
+<p>防護層は、図のように玉ねぎの皮のような同心円で描かれることも多く、各層の名前や分け方は資料によって少しずつ違います。どの層にどれだけ頼るかを決めるのが、前の節の LOPA です。</p>
+
+<h2>安全計装システム（SIS）の構成</h2>
+
+<p>安全計装システム（SIS：Safety Instrumented System）は、センサー、ロジックソルバー、最終要素の 3 つでできています。SIS が実行する 1 つ 1 つの安全のための機能を、安全計装機能（SIF：Safety Instrumented Function）と呼びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="SIS の構成。センサーの液位計が高液位を検知し、ロジックソルバーの安全用 PLC が判断し、最終要素の遮断弁を閉じてポンプを止める" font-family="sans-serif">
+    <defs>
+      <marker id="fs-arrow4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="14" width="230" height="64" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="40" font-size="15" fill="#1a1a1a">センサー</text>
+    <text x="32" y="62" font-size="13" fill="#65717b">液位計（専用のもの）</text>
+    <text x="262" y="50" font-size="13" fill="#1a1a1a">検知する</text>
+    <line x1="135" y1="78" x2="135" y2="110" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fs-arrow4)"/>
+    <rect x="20" y="112" width="230" height="64" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="32" y="138" font-size="15" fill="#1a1a1a">ロジックソルバー</text>
+    <text x="32" y="160" font-size="13" fill="#65717b">安全用 PLC など</text>
+    <text x="262" y="148" font-size="13" fill="#1a1a1a">判断する</text>
+    <line x1="135" y1="176" x2="135" y2="208" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fs-arrow4)"/>
+    <rect x="20" y="210" width="230" height="64" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="236" font-size="15" fill="#1a1a1a">最終要素</text>
+    <text x="32" y="258" font-size="13" fill="#65717b">遮断弁、ポンプの停止</text>
+    <text x="262" y="246" font-size="13" fill="#1a1a1a">安全側へ動かす</text>
+    <text x="20" y="296" font-size="13" fill="#65717b">※ 3 つの故障確率を足したものが全体になる</text>
+  </svg>
+  <figcaption>SIS の 3 つの要素。安全計装機能の信頼性は、この 3 つ全体で決まる。</figcaption>
+</figure>
+
+<p>実際の故障は、ロジックソルバーよりも、センサーや弁のような現場の機器で多く起きる傾向があります。そこで、センサーを 2 台や 3 台置いて多数決をとる構成（2 台のどちらかが検知したら止める「1oo2」、3 台中 2 台で止める「2oo3」など）がよく使われます。</p>
+
+<h2>SIL：求める信頼性の段階</h2>
+
+<p>安全計装機能にどれだけの信頼性を求めるかを、SIL（Safety Integrity Level、安全度水準）の 1〜4 で表します。作動の要求がまれな場合（低頻度作動要求モード。IEC 61508 では要求が年 1 回以下）は、要求されたときに機能しない確率の平均値 PFDavg（Average Probability of Failure on Demand）で決まります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>SIL</th><th>PFDavg（低頻度作動要求モード）</th><th>リスク低減係数</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>SIL 4</td><td>10<sup>-5</sup> 以上 10<sup>-4</sup> 未満</td><td>10,000 超〜100,000 以下</td></tr>
+      <tr><td>SIL 3</td><td>10<sup>-4</sup> 以上 10<sup>-3</sup> 未満</td><td>1,000 超〜10,000 以下</td></tr>
+      <tr><td>SIL 2</td><td>10<sup>-3</sup> 以上 10<sup>-2</sup> 未満</td><td>100 超〜1,000 以下</td></tr>
+      <tr><td>SIL 1</td><td>10<sup>-2</sup> 以上 10<sup>-1</sup> 未満</td><td>10 超〜100 以下</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>リスク低減係数は PFDavg の逆数で、「この層でリスクを何分の 1 にするか」を表します。作動の要求が頻繁な場合や連続している場合（高頻度作動要求モード・連続モード）は、PFDavg ではなく 1 時間あたりの危険側故障の頻度（PFH）で SIL を決めます。プロセス産業では SIL 4 を求める場面はまれで、多くは SIL 1〜3 です。</p>
+
+<h3>PFDavg はプルーフテストの間隔で変わる</h3>
+
+<p>SIS は、ふだんは動かずに待機しているため、壊れていても気づけない故障（検出されない危険側故障）が起こりえます。そこで定期的に実際に動かして確かめる試験を行い、これをプルーフテストと呼びます。機器が 1 台だけの単純な構成では、PFDavg はおおよそ次の式で見積もれます。</p>
+
+<pre><code class="language-text">PFDavg ≒ λDU × TI ÷ 2
+
+λDU : 検出されない危険側故障の発生率（1 時間あたり）
+TI  : プルーフテストの間隔（時間）</code></pre>
+
+<p>試験の間隔を半分にすれば PFDavg もおよそ半分になります。SIL は設計時の計算だけで決まるものではなく、運用中に決めた間隔で試験を続けて初めて保たれます。なお SIL を満たすには、この確率の条件のほかに、冗長性などの構成の条件や、開発・運用の手順の条件も満たす必要があります。</p>
+
+<h2>基本制御システムと SIS を分ける理由</h2>
+
+<p>ふだんの運転を受け持つ制御システムを、基本制御システム（BPCS：Basic Process Control System）と呼びます。IEC 61511 では、SIS を BPCS から独立させることを求めています。同じ機器を共用すると、1 つの故障で「運転の制御」と「安全のための停止」が同時に失われるためです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>BPCS（基本制御）</th><th>SIS（安全計装）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>役割</td><td>目標の値に保って運転する</td><td>危険な状態を検知して安全側に止める</td></tr>
+      <tr><td>動く頻度</td><td>常に動いている</td><td>ふだんは待機し、めったに動かない</td></tr>
+      <tr><td>変更</td><td>運転の改善のため、比較的よく変える</td><td>厳しい変更管理のもとで、まれに変える</td></tr>
+      <tr><td>防護層としての扱い</td><td>リスク低減係数 10 までしか見込めない</td><td>求める SIL に応じて見込む</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>運転の都合でよく変更される BPCS と、変更を厳しく管理する SIS を分けておけば、運転の変更が安全機能を壊すことも防げます。</p>
+
+<h2>セキュリティとの関係</h2>
+
+<p>SIS が攻撃で無効にされたり、誤って動かされたりすると、安全の最後の砦が失われます。2017 年に報告された TRITON（TRISIS とも呼ばれる）は、SIS のロジックソルバーを狙ったマルウェアとして広く報じられました。</p>
+
+<p>このため IEC 61511 の第 2 版（2016 年）では、SIS についてセキュリティのリスク評価を行うことが求められるようになりました。具体的な対策は、制御システムのセキュリティ規格 IEC 62443 の考え方で進めるのが一般的です。SIS を独立したゾーンにする、BPCS や IT 側との通信を必要最小限にする、といった方法です。詳しくは「<a href="../ot-security-iec62443/">OT セキュリティ：IEC 62443 とゾーン・コンジット</a>」で扱います。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>機能安全は、安全のための仕組みが正しく動くことで保たれる安全。まず本質安全で危険を減らし、残りを機能安全で下げる</li>
+  <li>IEC 61508 が基本規格で、プロセス産業向けの IEC 61511、機械向けの IEC 62061 / ISO 13849 などが分野別の規格</li>
+  <li>計画から廃止までを安全ライフサイクルとして管理する。要になるのは安全要求仕様（SRS）</li>
+  <li>HAZOP で危険な筋書きを洗い出し、LOPA で各防護層の効き目を掛け合わせて、SIS に必要な SIL を決める</li>
+  <li>SIS はセンサー・ロジックソルバー・最終要素からなる。低頻度作動要求モードの SIL は PFDavg で決まり、SIL 1 は 10<sup>-2</sup> 以上 10<sup>-1</sup> 未満</li>
+  <li>SIL はプルーフテストを続けて初めて保たれる。SIS は BPCS から独立させ、セキュリティの面からも守る</li>
+</ul>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://www.iec.ch/functional-safety">Functional safety（IEC）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/IEC_61508">IEC 61508（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/IEC_61511">IEC 61511（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Safety_integrity_level">Safety integrity level（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Layer_of_protection_analysis">Layer of protection analysis（Wikipedia）</a></li>
+</ul>

@@ -1,0 +1,250 @@
+<!--
+title: 産業用の通信プロトコル：Modbus・OPC UA・産業用 Ethernet
+date: 2026-12-12
+tags: [ot, network, security]
+series: OT（制御システム）の基礎
+order: 4
+cover: satellite-antenna, link
+summary: 制御システムの機器どうしをつなぐ通信プロトコルを整理する。フィールドバスから産業用 Ethernet への流れ、Modbus のデータモデルと弱点、OPC UA の情報モデルとセキュリティ、EtherNet/IP・PROFINET・EtherCAT のリアルタイム化の工夫、IIoT で使われる MQTT まで。
+-->
+<p>制御システムの機器は、4-20mA のような 1 対 1 の電気信号だけでなく、通信でもつながっています。PLC と画面、PLC と遠くの I/O、制御システムと上位のシステム。それぞれの区間で、求められる速さや確実さが違うため、使われるプロトコルも違います。</p>
+
+<p>この記事では、よく出てくるプロトコルを、生まれた順と使われる場所で整理します。通信でつながる機器（PLC・DCS・SCADA・HMI）の役割は前の記事「<a href="../ot-control-components/">制御システムの構成要素</a>」、ここで集めたデータを貯めるしくみは次の記事「<a href="../ot-historian-timeseries/">ヒストリアンと時系列データ</a>」で扱います。</p>
+
+<h2>配線から通信へ：プロトコルの移り変わり</h2>
+
+<p>産業用の通信は、おおまかに 3 つの段階を経てきました。新しい方式が古い方式を完全に置き換えたわけではなく、現場ではすべてが混在しています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="産業用通信の移り変わり。1 本の配線で 1 つの信号を送る時代から、シリアル通信のフィールドバス、標準の Ethernet を使う産業用 Ethernet、そしてクラウドや上位システムとつなぐ IIoT へ" font-family="sans-serif">
+    <defs>
+      <marker id="indp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="14" width="360" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="38" font-size="14" fill="#1a1a1a">1 信号 1 配線</text>
+    <text x="34" y="58" font-size="13" fill="#65717b">4-20mA、接点信号。配線が信号の数だけ要る</text>
+    <line x1="200" y1="70" x2="200" y2="90" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#indp-arrow)"/>
+    <rect x="20" y="92" width="360" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="116" font-size="14" fill="#1a1a1a">フィールドバス（1980 年代〜）</text>
+    <text x="34" y="136" font-size="13" fill="#65717b">1 本の通信線に多数の機器。Modbus RTU など</text>
+    <line x1="200" y1="148" x2="200" y2="168" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#indp-arrow)"/>
+    <rect x="20" y="170" width="360" height="56" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="34" y="194" font-size="14" fill="#1a1a1a">産業用 Ethernet（2000 年前後〜）</text>
+    <text x="34" y="214" font-size="13" fill="#65717b">標準の Ethernet にリアルタイム性を足す</text>
+    <line x1="200" y1="226" x2="200" y2="246" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#indp-arrow)"/>
+    <rect x="20" y="248" width="360" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="272" font-size="14" fill="#1a1a1a">IIoT・上位連携（2010 年代〜）</text>
+    <text x="34" y="292" font-size="13" fill="#65717b">OPC UA、MQTT。意味付きのデータを上へ</text>
+    <text x="20" y="324" font-size="13" fill="#65717b">年代はおおよその目安。現場ではすべてが混在する</text>
+  </svg>
+  <figcaption>産業用通信の移り変わり。下に行くほど、機器を速くつなぐことから、データを意味ごと渡すことへ関心が移っている。</figcaption>
+</figure>
+
+<p>フィールドバスの時代には方式が乱立し、のちにまとめて国際規格 IEC 61158 に収められました。1 つの規格の中に多数の方式が並んでいるのは、この経緯のためです。</p>
+
+<h2>Modbus：単純で、どこでも使える古参</h2>
+
+<p>Modbus は 1979 年に PLC 用に公開されたプロトコルで、仕様が公開されていて単純なため、今も多くの機器が対応しています。いまは Modbus Organization が仕様を管理しています。</p>
+
+<h3>Modbus RTU と Modbus TCP</h3>
+
+<p>同じ考え方のプロトコルが、通信路によって 2 つの形で使われています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>通信路</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Modbus RTU</td><td>RS-485 などのシリアル線</td><td>1 本の線に複数の機器をつなぎ、機器番号で相手を指定する。誤り検出に CRC を付ける</td></tr>
+      <tr><td>Modbus TCP</td><td>Ethernet（TCP の 502 番ポート）</td><td>RTU と同じ要求・応答を TCP に載せる。誤り検出は TCP に任せる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>どちらも、要求を出す側（クライアント、以前はマスターと呼んだ）と、それに答える側（サーバー、以前はスレーブと呼んだ）の 1 対 1 の問い合わせ型です。サーバー側から自発的にデータを送ることはなく、クライアントが一定の周期で読みに行きます（ポーリング）。</p>
+
+<h3>データモデル：4 種類の表と番号だけ</h3>
+
+<p>Modbus のデータは、4 種類の表に番号付きで並んだ値として扱います。値には名前も単位もなく、<strong>どの番号に何が入っているかは機器ごとの資料（レジスタマップ）を見ないと分からない</strong>のが特徴です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="Modbus の 4 種類のデータ。コイルは 1 ビットで読み書き、ディスクリート入力は 1 ビットで読むだけ、入力レジスタは 16 ビットで読むだけ、保持レジスタは 16 ビットで読み書き。番号に何が入るかは機器のレジスタマップで決まる" font-family="sans-serif">
+    <text x="20" y="22" font-size="13" fill="#65717b">名前</text>
+    <text x="230" y="22" font-size="13" fill="#65717b">大きさ</text>
+    <text x="300" y="22" font-size="13" fill="#65717b">操作</text>
+    <rect x="20" y="32" width="360" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="59" font-size="14" fill="#1a1a1a">コイル</text>
+    <text x="230" y="59" font-size="13" fill="#1a1a1a">1 ビット</text>
+    <text x="300" y="59" font-size="13" fill="#1a1a1a">読み書き</text>
+    <rect x="20" y="84" width="360" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="111" font-size="14" fill="#1a1a1a">ディスクリート入力</text>
+    <text x="230" y="111" font-size="13" fill="#1a1a1a">1 ビット</text>
+    <text x="300" y="111" font-size="13" fill="#1a1a1a">読むだけ</text>
+    <rect x="20" y="136" width="360" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="163" font-size="14" fill="#1a1a1a">入力レジスタ</text>
+    <text x="230" y="163" font-size="13" fill="#1a1a1a">16 ビット</text>
+    <text x="300" y="163" font-size="13" fill="#1a1a1a">読むだけ</text>
+    <rect x="20" y="188" width="360" height="44" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="34" y="215" font-size="14" fill="#1a1a1a">保持レジスタ</text>
+    <text x="230" y="215" font-size="13" fill="#1a1a1a">16 ビット</text>
+    <text x="300" y="215" font-size="13" fill="#1a1a1a">読み書き</text>
+    <text x="20" y="260" font-size="13" fill="#65717b">例：保持レジスタ 100 番 ＝ 水位の設定値（×0.01m）</text>
+    <text x="20" y="282" font-size="13" fill="#65717b">この対応は機器ごとのレジスタマップで決まる</text>
+  </svg>
+  <figcaption>Modbus のデータモデル。名前や単位はプロトコルに含まれず、番号と値だけがやり取りされる。</figcaption>
+</figure>
+
+<p>操作はファンクションコードという番号で指定します。たとえば 03 は保持レジスタの読み出し、06 は保持レジスタ 1 つの書き込み、16 は複数の書き込みです。</p>
+
+<div class="note">
+  <p>レジスタは 16 ビットなので、32 ビットの浮動小数点数は 2 つのレジスタにまたがって入ります。このとき、上位と下位のどちらを先のレジスタに入れるかは機器によって違います。読んだ値がおかしいときは、まず順番を疑います。</p>
+</div>
+
+<h3>弱点：認証も暗号化もない</h3>
+
+<p>Modbus は、閉じたネットワークの中で使う前提で作られたため、相手が正しいかを確かめる認証も、通信の暗号化もありません。ネットワークに入れた人なら誰でも、値を読むだけでなく、保持レジスタやコイルを書き換えて機器を動かせます。TLS を使う拡張仕様（Modbus/TCP Security）もありますが、対応する機器はまだ限られます。守り方は「<a href="../ot-security-iec62443/">OT セキュリティ</a>」の記事で扱います。</p>
+
+<h2>OPC UA：データを意味ごと渡す</h2>
+
+<p>OPC UA（Unified Architecture）は、異なるメーカーの機器やソフトの間で、データをその意味と一緒にやり取りするための規格です。OPC Foundation が策定し、IEC 62541 として国際規格にもなっています。</p>
+
+<h3>OPC Classic からの移行</h3>
+
+<p>前身の OPC（現在は OPC Classic と呼ぶ）は、Windows の COM/DCOM という技術の上に作られていました。そのため Windows でしか動かず、ファイアウォールを越えにくいという問題がありました。OPC UA はこれを作り直し、OS に依存せず、組み込み機器からクラウドまで同じ規格で動くようにしたものです。最初の仕様は 2008 年に公開されました。</p>
+
+<h3>情報モデル：名前と型と構造を持つ</h3>
+
+<p>Modbus との一番の違いは、データの持ち方です。OPC UA のサーバーは、中のデータを「アドレス空間」と呼ばれる木構造で公開します。各要素（ノード）には名前、データ型、単位などの属性があり、オブジェクト・変数・メソッドとして組み立てられます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 320" width="400" role="img" aria-label="OPC UA のアドレス空間の例。Objects の下に水槽 1 というオブジェクトがあり、その下に水位という変数（単位 m、型 Double）と、ポンプというオブジェクトがある。ポンプの下に運転中という変数と、起動というメソッドがある" font-family="sans-serif">
+    <g fill="none" stroke="#1a1a1a" stroke-width="1.5">
+      <path d="M36 50 V86 H56"/>
+      <path d="M76 116 V236"/>
+      <path d="M76 146 H96"/><path d="M76 206 H96"/>
+      <path d="M116 224 V293"/>
+      <path d="M116 256 H136"/><path d="M116 293 H136"/>
+    </g>
+    <rect x="20" y="14" width="140" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="37" font-size="14" fill="#1a1a1a">Objects</text>
+    <rect x="56" y="70" width="180" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="70" y="93" font-size="14" fill="#1a1a1a">水槽 1（オブジェクト）</text>
+    <rect x="96" y="124" width="200" height="44" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="110" y="143" font-size="14" fill="#1a1a1a">水位（変数）</text>
+    <text x="110" y="161" font-size="13" fill="#65717b">値 1.25、型 Double、単位 m</text>
+    <rect x="96" y="188" width="200" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="110" y="211" font-size="14" fill="#1a1a1a">ポンプ（オブジェクト）</text>
+    <rect x="136" y="240" width="160" height="30" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="148" y="260" font-size="13" fill="#1a1a1a">運転中（変数）</text>
+    <rect x="136" y="278" width="160" height="30" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="148" y="298" font-size="13" fill="#1a1a1a">起動()（メソッド）</text>
+  </svg>
+  <figcaption>OPC UA のアドレス空間の例。値だけでなく、名前・型・単位・機器の構造まで、クライアントがサーバーから読み取れる。</figcaption>
+</figure>
+
+<p>型そのものもサーバーの中で定義できます。「ポンプ」という型を 1 度定義すれば、どのポンプも同じ構造で公開できます。業界ごとに標準の型を定めた仕様（コンパニオン仕様）も多数作られています。</p>
+
+<h3>2 つの通信方式とセキュリティ</h3>
+
+<p>通信方式は 2 つあります。1 つはクライアントがサーバーに接続して読み書きするクライアント／サーバー方式で、TCP 上の独自の形式（ポート 4840 が既定）がよく使われます。もう 1 つは、データを多数の相手に配るパブサブ（PubSub）方式で、UDP や MQTT の上で動きます。</p>
+
+<p>セキュリティの機能は最初から規格に組み込まれています。アプリケーションごとに X.509 証明書を持って互いを確かめ、通信には「署名のみ」か「署名と暗号化」を選べます。ユーザー名とパスワードや証明書による利用者の認証もあります。ただし、設定で「セキュリティなし」も選べるので、規格に対応しているだけでは安全とは限りません。</p>
+
+<h2>産業用 Ethernet：標準の Ethernet にリアルタイム性を足す</h2>
+
+<p>普通の Ethernet は、いつデータが届くかを保証しません。混雑すれば遅れ、その遅れ方も一定ではありません。機械の動作をミリ秒以下の精度でそろえる制御では、これが問題になります。産業用 Ethernet は、Ethernet のケーブルや部品を使いながら、この遅れを小さく一定にする工夫を加えたものです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>リアルタイム性を出す工夫</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>EtherNet/IP</td><td>標準の TCP/UDP と IP の上に、産業用の共通プロトコル CIP を載せる。普通のスイッチがそのまま使える。周期的な I/O データは UDP で送る</td></tr>
+      <tr><td>PROFINET</td><td>周期データは IP を通さず Ethernet のフレームで直接送る（RT）。さらに厳しい用途では、専用のハードウェアで送信時刻を予約する方式（IRT）を使う</td></tr>
+      <tr><td>EtherCAT</td><td>1 つのフレームが全機器を数珠つなぎに通り、各機器は通過中のフレームから自分の分を読み書きする。短い周期と小さなばらつきを実現する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>方式ごとに互換性はなく、どれを使うかは主に PLC や機器の選定で決まります。今後の方向として、Ethernet の規格自体に時刻の同期と送信の予約を組み込む TSN（Time-Sensitive Networking、IEEE 802.1 の一連の規格）があり、異なる方式を同じネットワークに載せる基盤として期待されています（2026 年 12 月時点）。</p>
+
+<h2>MQTT：現場のデータを上へ送る</h2>
+
+<p>MQTT は、ブローカーと呼ぶ中継サーバーを介して、送り手（パブリッシャー）と受け手（サブスクライバー）がトピック名でデータをやり取りする軽量なプロトコルです。もとは産業用ではなく、回線の細い環境で小さな機器からデータを集めるために作られ、いまは OASIS の標準です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 260" width="400" role="img" aria-label="MQTT の構成。現場のゲートウェイがトピックを指定してブローカーにデータを送り、ブローカーがそのトピックを購読しているヒストリアンや分析システム、ダッシュボードに配る" font-family="sans-serif">
+    <defs>
+      <marker id="indp-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="14" width="200" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="36" text-anchor="middle" font-size="14" fill="#1a1a1a">現場のゲートウェイ</text>
+    <text x="120" y="54" text-anchor="middle" font-size="13" fill="#65717b">パブリッシャー</text>
+    <line x1="120" y1="64" x2="120" y2="100" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#indp-arrow2)"/>
+    <text x="132" y="88" font-size="13" fill="#65717b">トピック：line1/tank1/level</text>
+    <rect x="20" y="102" width="200" height="50" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="120" y="124" text-anchor="middle" font-size="14" fill="#1a1a1a">ブローカー</text>
+    <text x="120" y="142" text-anchor="middle" font-size="13" fill="#65717b">トピックごとに配る</text>
+    <line x1="80" y1="152" x2="80" y2="190" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#indp-arrow2)"/>
+    <line x1="160" y1="152" x2="160" y2="190" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#indp-arrow2)"/>
+    <rect x="20" y="192" width="110" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="75" y="214" text-anchor="middle" font-size="13" fill="#1a1a1a">ヒストリアン</text>
+    <text x="75" y="232" text-anchor="middle" font-size="13" fill="#65717b">購読者</text>
+    <rect x="140" y="192" width="110" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="195" y="214" text-anchor="middle" font-size="13" fill="#1a1a1a">分析・画面</text>
+    <text x="195" y="232" text-anchor="middle" font-size="13" fill="#65717b">購読者</text>
+    <text x="266" y="214" font-size="13" fill="#65717b">送り手と受け手</text>
+    <text x="266" y="232" font-size="13" fill="#65717b">は互いを知らない</text>
+  </svg>
+  <figcaption>MQTT の構成。送り手は受け手を知らなくてよいので、受け手を後から足しやすい。</figcaption>
+</figure>
+
+<p>IIoT（産業向けの IoT）では、現場のデータをクラウドや上位のシステムへ送る区間で使われます。送り手が外へ向かって接続する形なので、外から現場へ接続を許さずに済む点も利点です。一方、MQTT が決めるのはデータの運び方だけで、中身の形式やトピックの付け方は決めていません。そこを定めた仕様として Sparkplug があり、OPC UA を MQTT の上で使う方法も規格化されています。</p>
+
+<p>MQTT は機械を直接動かす制御には使いません。役割は、監視・分析のためにデータを集めて配ることです。</p>
+
+<h2>比較：どこで何を使うか</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>プロトコル</th><th>主な区間</th><th>通信の形</th><th>データの意味</th><th>セキュリティ</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Modbus RTU/TCP</td><td>機器と PLC、PLC と画面</td><td>問い合わせ型（ポーリング）</td><td>番号と値だけ</td><td>なし（拡張仕様はある）</td></tr>
+      <tr><td>産業用 Ethernet</td><td>PLC と現場の I/O・機器</td><td>周期的な送受信</td><td>方式ごとの定義</td><td>方式による。基本は閉じた網が前提</td></tr>
+      <tr><td>OPC UA</td><td>制御システムと上位、機器どうし</td><td>クライアント／サーバー、パブサブ</td><td>名前・型・構造を持つ</td><td>証明書・署名・暗号化が規格にある</td></tr>
+      <tr><td>MQTT</td><td>現場からクラウド・上位</td><td>ブローカー経由のパブサブ</td><td>決めない（Sparkplug などで補う）</td><td>TLS とブローカーの認証で守る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>おおまかには、下の層ほど速さと確実さ、上の層ほどデータの意味とつなぎやすさが重視されます。古いプロトコルほどセキュリティの機能を持たないので、ネットワークの分け方で守ることになります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>産業用の通信は、1 信号 1 配線 → フィールドバス → 産業用 Ethernet → IIoT と移ってきたが、現場では混在している</li>
+  <li>Modbus は単純で広く使われる。データは番号と値だけで、意味はレジスタマップで決まる。認証も暗号化もない</li>
+  <li>OPC UA は OS に依存しない規格で、名前・型・構造を持つ情報モデルとセキュリティの機能を備える</li>
+  <li>産業用 Ethernet は、標準の Ethernet にリアルタイム性を足したもの。EtherNet/IP・PROFINET・EtherCAT で工夫が違う</li>
+  <li>MQTT はブローカー経由のパブサブで、現場のデータを上位へ送る区間で使う。中身の形式は別に決める</li>
+</ul>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://www.modbus.org/">Modbus Organization</a></li>
+  <li><a href="https://opcfoundation.org/about/opc-technologies/opc-ua/">OPC Unified Architecture（OPC Foundation）</a></li>
+  <li><a href="https://mqtt.org/">MQTT</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Modbus">Modbus（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/OPC_Unified_Architecture">OPC Unified Architecture（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Industrial_Ethernet">Industrial Ethernet（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Time-Sensitive_Networking">Time-Sensitive Networking（Wikipedia）</a></li>
+</ul>

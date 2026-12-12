@@ -1,0 +1,284 @@
+<!--
+title: IT と OT の連携：MES・DMZ・エッジ
+date: 2026-12-12
+tags: [ot, network, security]
+series: OT（制御システム）の基礎
+order: 7
+cover: factory, link, cloud
+summary: 制御システム（OT）のデータを業務システムやクラウド（IT）とつなぐ構成の基本。ISA-95 のレベル 3 と 4 の連携（MES と ERP）、間に DMZ を置く構成とデータの向き、エッジゲートウェイ、MQTT とクラウド連携、ユニファイド・ネームスペース、IT 部門と現場の違いをまとめる。
+-->
+<p>工場やプラントの制御システム（OT）は、もともと業務システム（IT）から切り離して作られてきました。いまは、生産計画を現場に渡したり、運転データを分析に使ったりするために、両者をつなぐことが当たり前になっています。ただし、つなぎ方を誤ると、IT 側のマルウェアが制御システムまで届く道を作ってしまいます。</p>
+
+<p>この記事では、IT と OT を安全につなぐための基本的な構成を整理します。階層の考え方は「<a href="../ot-purdue-isa95/">OT の階層モデル</a>」、守り方の全体は「<a href="../ot-security-iec62443/">OT セキュリティ</a>」、運転データそのものの扱いは「<a href="../ot-historian-timeseries/">ヒストリアンと時系列データ</a>」で扱います。</p>
+
+<h2>なぜ IT と OT をつなぐのか</h2>
+
+<p>つなぐ目的は、大きく 2 つに分けられます。どちらの目的かで、データの向きと必要な速さが変わります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>目的</th><th>やりとりするもの</th><th>向き</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>生産管理</td><td>生産計画・作業指示を現場へ、生産実績・在庫を業務側へ</td><td>上下の両方向</td></tr>
+      <tr><td>データ活用</td><td>運転データ・設備の状態を、分析・保全・可視化に使う</td><td>OT から IT への一方向が中心</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>データ活用のためだけなら、IT 側から OT 側へ何かを書き込む必要はありません。<strong>データは OT から IT へ流す一方向を基本にする</strong>、というのがこの記事全体を通した原則です。</p>
+
+<h2>ISA-95 のレベル 3 と 4 の連携：MES と ERP</h2>
+
+<p>ISA-95（国際規格としては IEC 62264）は、企業の業務システムと製造現場のシステムの間で、どんな情報をやりとりするかを定めた規格です。業務側（レベル 4）には ERP（生産計画・購買・会計などを扱う基幹システム）、製造現場の管理（レベル 3）には MES（製造実行システム）が置かれます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="上にレベル 4 の ERP、その下にレベル 3 の MES、さらに下にレベル 2 以下の制御システム。ERP から MES へは生産計画と製品の定義が下り、MES から ERP へは生産実績と在庫が上がる。MES から制御システムへは作業指示やレシピが下り、制御システムから MES へは運転データと実績が上がる" font-family="sans-serif">
+    <defs>
+      <marker id="itot-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="360" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="34" font-size="13" fill="#65717b">レベル 4</text>
+    <text x="34" y="54" font-size="15" fill="#1a1a1a">ERP（業務・計画）</text>
+    <line x1="110" y1="66" x2="110" y2="124" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow)"/>
+    <text x="118" y="92" font-size="13" fill="#1a1a1a">生産計画</text>
+    <text x="118" y="110" font-size="13" fill="#1a1a1a">製品の定義</text>
+    <line x1="290" y1="124" x2="290" y2="66" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow)"/>
+    <text x="298" y="92" font-size="13" fill="#1a1a1a">生産実績</text>
+    <text x="298" y="110" font-size="13" fill="#1a1a1a">在庫</text>
+    <rect x="20" y="126" width="360" height="56" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="34" y="150" font-size="13" fill="#65717b">レベル 3</text>
+    <text x="34" y="170" font-size="15" fill="#1a1a1a">MES（製造の実行管理）</text>
+    <line x1="110" y1="182" x2="110" y2="240" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow)"/>
+    <text x="118" y="208" font-size="13" fill="#1a1a1a">作業指示</text>
+    <text x="118" y="226" font-size="13" fill="#1a1a1a">レシピ</text>
+    <line x1="290" y1="240" x2="290" y2="182" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow)"/>
+    <text x="298" y="208" font-size="13" fill="#1a1a1a">運転データ</text>
+    <text x="298" y="226" font-size="13" fill="#1a1a1a">実績</text>
+    <rect x="20" y="242" width="360" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="266" font-size="13" fill="#65717b">レベル 2 以下</text>
+    <text x="34" y="286" font-size="15" fill="#1a1a1a">制御システム（PLC・DCS など）</text>
+    <text x="20" y="322" font-size="13" fill="#65717b">下りは計画と指示、上りは実績とデータ</text>
+  </svg>
+  <figcaption>ISA-95 の考え方による上下の情報の流れ。MES が業務と制御の間の翻訳役になる。</figcaption>
+</figure>
+
+<p>MES は、ERP の「今週この製品をこれだけ作る」という計画を、現場の「どのラインで、どのレシピで、いつ作る」という指示に落とし込みます。逆に、現場で実際に作った量や使った材料をまとめて ERP に返します。両者は時間の粒度が違い、ERP は日や週、MES は時間や分、制御は秒以下で動きます。</p>
+
+<p>ISA-95 の情報モデルを XML で表したものとして、MESA International が公開している B2MML があります。ERP と MES の間でデータの形をそろえたいときに参照されます。</p>
+
+<h2>IT と OT の間に DMZ を置く</h2>
+
+<p>IT と OT をつなぐ基本の構成は、両者の間に DMZ（非武装地帯）を挟むことです。Purdue モデルでは、この DMZ をレベル 3 と 4 の間の「レベル 3.5」と呼ぶことがあります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 430" width="400" role="img" aria-label="上から IT ネットワーク、ファイアウォール、DMZ、ファイアウォール、OT ネットワークの順に縦に並ぶ。DMZ にはヒストリアンの複製、中継サーバー、更新ファイルの配布サーバーが置かれる。データは OT から DMZ へ、DMZ から IT へと上向きに流れ、IT と OT を直接結ぶ通信は禁止されている" font-family="sans-serif">
+    <defs>
+      <marker id="itot-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="280" height="60" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="34" font-size="15" fill="#1a1a1a">IT ネットワーク</text>
+    <text x="34" y="56" font-size="13" fill="#65717b">レベル 4〜5：ERP、分析基盤</text>
+    <line x1="160" y1="110" x2="160" y2="72" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow2)"/>
+    <rect x="20" y="110" width="280" height="30" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="160" y="130" text-anchor="middle" font-size="13" fill="#1a1a1a">ファイアウォール</text>
+    <line x1="160" y1="178" x2="160" y2="142" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow2)"/>
+    <rect x="20" y="178" width="280" height="96" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="34" y="202" font-size="15" fill="#1a1a1a">DMZ（レベル 3.5）</text>
+    <text x="34" y="224" font-size="13" fill="#65717b">ヒストリアンの複製</text>
+    <text x="34" y="244" font-size="13" fill="#65717b">中継サーバー</text>
+    <text x="34" y="264" font-size="13" fill="#65717b">更新ファイルの配布サーバー</text>
+    <line x1="160" y1="312" x2="160" y2="276" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow2)"/>
+    <rect x="20" y="312" width="280" height="30" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="160" y="332" text-anchor="middle" font-size="13" fill="#1a1a1a">ファイアウォール</text>
+    <line x1="160" y1="380" x2="160" y2="344" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow2)"/>
+    <rect x="20" y="380" width="280" height="40" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="405" font-size="15" fill="#1a1a1a">OT ネットワーク（レベル 3 以下）</text>
+    <text x="316" y="200" font-size="13" fill="#65717b">データは</text>
+    <text x="316" y="218" font-size="13" fill="#65717b">下から上へ</text>
+    <text x="316" y="250" font-size="13" fill="#65717b">IT と OT の</text>
+    <text x="316" y="268" font-size="13" fill="#65717b">直接通信は</text>
+    <text x="316" y="286" font-size="13" fill="#65717b">しない</text>
+  </svg>
+  <figcaption>DMZ を挟んだ構成。IT からの通信も OT からの通信も、DMZ で止まる。</figcaption>
+</figure>
+
+<h3>DMZ の原則：通信は DMZ で終わらせる</h3>
+
+<p>DMZ の要点は、IT と OT の間の通信をすべて DMZ の中のサーバーで終わらせ、IT と OT が直接つながる経路を作らないことです。IT 側の利用者が運転データを見たいときは、OT 側のヒストリアンではなく、DMZ に置いた複製を見に行きます。OT 側から見ると、外へ出ていく相手は DMZ のサーバーだけになります。</p>
+
+<p>DMZ に置かれる代表的なものは次のとおりです。</p>
+
+<ul>
+  <li>ヒストリアンの複製：OT 側のヒストリアンが DMZ 側へデータを送り、IT 側の利用者はこちらを見る</li>
+  <li>中継サーバー：保守のための遠隔接続を、いったん受けて記録・制限してから OT 側へ渡す</li>
+  <li>更新ファイルの配布サーバー：OS の更新やウイルス対策の定義ファイルを、検証してから OT 側へ配る</li>
+</ul>
+
+<h3>一方向を強制するデータダイオード</h3>
+
+<p>ファイアウォールは設定で通信の向きを制限しますが、設定を誤れば逆向きの通信も通ります。物理的に一方向にしか送れないようにする機器が、データダイオード（一方向ゲートウェイ）です。送信側と受信側の間を、光の送信部と受信部だけでつなぐなどして、逆向きの信号を物理的に通せない作りにしています。</p>
+
+<p>データダイオードは、TCP のような双方向のやりとりを前提にした通信をそのまま通せません。送信側と受信側にそれぞれ専用のソフトを置き、ヒストリアンの値やファイルを片方向で複製する形で使います。安全性が特に重視される設備で使われることが多い方式です。</p>
+
+<h2>エッジ：現場の近くでデータを整える</h2>
+
+<p>ヒストリアンを経由せず、現場の機器から直接データを集めて IT 側やクラウドへ送る構成も増えています。そのとき、現場の近くに置く小さなコンピューターがエッジゲートウェイです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 430" width="400" role="img" aria-label="PLC やセンサーから Modbus や OPC UA でエッジゲートウェイがデータを集める。エッジゲートウェイはプロトコル変換、前処理、通信が切れたときの一時保存を行い、MQTT でブローカーへ送る。ブローカーから MES、ダッシュボード、クラウドの分析基盤がデータを受け取る" font-family="sans-serif">
+    <defs>
+      <marker id="itot-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="240" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="140" y="37" text-anchor="middle" font-size="14" fill="#1a1a1a">PLC・センサー</text>
+    <line x1="140" y1="54" x2="140" y2="90" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow3)"/>
+    <text x="150" y="78" font-size="13" fill="#65717b">Modbus、OPC UA など</text>
+    <rect x="20" y="92" width="240" height="110" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="34" y="116" font-size="15" fill="#1a1a1a">エッジゲートウェイ</text>
+    <text x="34" y="140" font-size="13" fill="#1a1a1a">・プロトコル変換</text>
+    <text x="34" y="162" font-size="13" fill="#1a1a1a">・前処理（間引き・集計）</text>
+    <text x="34" y="184" font-size="13" fill="#1a1a1a">・切断時の一時保存</text>
+    <line x1="140" y1="202" x2="140" y2="238" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow3)"/>
+    <text x="150" y="226" font-size="13" fill="#65717b">MQTT（外向きに接続）</text>
+    <rect x="20" y="240" width="240" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="140" y="267" text-anchor="middle" font-size="14" fill="#1a1a1a">MQTT ブローカー</text>
+    <line x1="140" y1="284" x2="140" y2="320" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#itot-arrow3)"/>
+    <text x="150" y="308" font-size="13" fill="#65717b">購読している相手へ配る</text>
+    <rect x="20" y="322" width="240" height="96" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="346" font-size="14" fill="#1a1a1a">受け取る側</text>
+    <text x="34" y="368" font-size="13" fill="#65717b">MES、ダッシュボード、</text>
+    <text x="34" y="388" font-size="13" fill="#65717b">クラウドの分析基盤</text>
+    <text x="34" y="408" font-size="13" fill="#65717b">（必要なものだけ購読）</text>
+  </svg>
+  <figcaption>エッジゲートウェイと MQTT を使った構成の例。ブローカーは DMZ やクラウドに置かれることが多い。</figcaption>
+</figure>
+
+<p>エッジゲートウェイの主な役割は 3 つです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>役割</th><th>内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>プロトコル変換</td><td>Modbus や各社の独自プロトコルで読んだ値を、MQTT や HTTP のような IT 側で扱いやすい形に変える</td></tr>
+      <tr><td>前処理</td><td>1 秒ごとの値を 1 分ごとの平均にする、変化があったときだけ送る、単位をそろえる、といった加工で通信量を減らす</td></tr>
+      <tr><td>一時保存</td><td>上位との通信が切れている間はデータを貯めておき、つながったらまとめて送る（ストア・アンド・フォワード）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>エッジゲートウェイは OT のネットワークの中、またはその境目に置かれるので、それ自体が攻撃の入口にならないよう、OT の機器と同じように管理します。</p>
+
+<h2>MQTT でクラウドとつなぐ</h2>
+
+<p>エッジから上位へデータを送るときによく使われるのが MQTT です。MQTT は、送る側（パブリッシャー）と受け取る側（サブスクライバー）の間にブローカーという中継役を置く、パブリッシュ／サブスクライブ型の軽いプロトコルで、OASIS の標準になっています。</p>
+
+<p>データには「トピック」という階層的な名前を付けて送ります。受け取る側は、欲しいトピックだけを購読します。</p>
+
+<pre><code class="language-bash"># トピックの例（架空）
+site-a/area-1/tank-1/level        # 水槽 1 の液位
+site-a/area-1/pump-2/flow         # ポンプ 2 の流量
+
+# 購読の例：エリア 1 のすべての値（+ は 1 階層、# は以下すべて）
+site-a/area-1/#</code></pre>
+
+<p>MQTT が OT との連携に向いている理由の 1 つは、接続の向きです。エッジ側がブローカーへ外向きに接続し、そのまま値を送り出すので、OT 側のファイアウォールで外からの接続を受け入れる穴を開ける必要がありません。これは「データは OT から IT へ」という原則と相性がよい性質です。</p>
+
+<div class="note">
+  <p>MQTT 自体は、トピックの付け方やデータの中身の形式を決めていません。産業用途向けには、それを決めた Sparkplug という仕様（Eclipse Foundation）があります。どの形式を使うかは、受け取る側とそろえて決めます。</p>
+</div>
+
+<h2>ユニファイド・ネームスペースという考え方</h2>
+
+<p>システムどうしを 1 対 1 でつないでいくと、つなぐ数が増えるほど接続が網の目のように増え、管理できなくなります。これに対して、ブローカーを中心に置き、すべてのシステムが自分の最新の状態を決まった名前の体系で書き込み、必要なものを購読する、という設計の考え方が広まりつつあります。これをユニファイド・ネームスペース（UNS）と呼びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 340" width="400" role="img" aria-label="上は 1 対 1 でつなぐ場合で、ERP、MES、ヒストリアン、制御システムの 4 つがお互いに線で結ばれ網の目になる。下はユニファイド・ネームスペースの場合で、中央のブローカーに 4 つがそれぞれ 1 本の線でつながる" font-family="sans-serif">
+    <text x="20" y="22" font-size="14" fill="#1a1a1a">1 対 1 でつなぐ（線が 6 本）</text>
+    <g stroke="#65717b" stroke-width="1.5">
+      <line x1="90" y1="55" x2="310" y2="55"/><line x1="90" y1="135" x2="310" y2="135"/>
+      <line x1="90" y1="55" x2="90" y2="135"/><line x1="310" y1="55" x2="310" y2="135"/>
+      <line x1="90" y1="55" x2="310" y2="135"/><line x1="310" y1="55" x2="90" y2="135"/>
+    </g>
+    <g fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5">
+      <rect x="40" y="40" width="100" height="30" rx="4"/><rect x="260" y="40" width="100" height="30" rx="4"/>
+      <rect x="40" y="120" width="100" height="30" rx="4"/><rect x="260" y="120" width="100" height="30" rx="4"/>
+    </g>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <text x="90" y="60">ERP</text><text x="310" y="60">MES</text>
+      <text x="90" y="140">ヒストリアン</text><text x="310" y="140">制御</text>
+    </g>
+    <text x="20" y="192" font-size="14" fill="#1a1a1a">UNS：ブローカーを中心にする（線が 4 本）</text>
+    <g stroke="#1a1a1a" stroke-width="1.5">
+      <line x1="90" y1="225" x2="200" y2="265"/><line x1="310" y1="225" x2="200" y2="265"/>
+      <line x1="90" y1="305" x2="200" y2="265"/><line x1="310" y1="305" x2="200" y2="265"/>
+    </g>
+    <g fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5">
+      <rect x="40" y="210" width="100" height="30" rx="4"/><rect x="260" y="210" width="100" height="30" rx="4"/>
+      <rect x="40" y="290" width="100" height="30" rx="4"/><rect x="260" y="290" width="100" height="30" rx="4"/>
+    </g>
+    <rect x="150" y="250" width="100" height="30" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <text x="90" y="230">ERP</text><text x="310" y="230">MES</text>
+      <text x="90" y="310">ヒストリアン</text><text x="310" y="310">制御</text>
+      <text x="200" y="270">ブローカー</text>
+    </g>
+  </svg>
+  <figcaption>1 対 1 の接続とユニファイド・ネームスペースの比較。システムが n 個なら、1 対 1 では最大 n(n−1)/2 本、UNS では n 本になる。</figcaption>
+</figure>
+
+<p>名前の体系には、ISA-95 の設備の階層（企業・拠点・エリア・ライン・設備）を使うことが多く、トピック名を見ればどこの何の値かが分かるようにします。新しいシステムを足すときは、ブローカーにつないで必要なトピックを購読するだけで済みます。</p>
+
+<p>ユニファイド・ネームスペースは、規格として定められたものではなく、2020 年代に広まってきた設計の考え方です（2026 年 12 月時点）。呼び方や細かい作法は人や団体によって違い、ブローカーが止まるとすべてが止まる、名前の体系を全体で守る運用が要る、といった注意点もあります。採用するときは、これらへの備えも一緒に考えます。</p>
+
+<h2>IT 部門と現場の違いを前提にする</h2>
+
+<p>IT と OT の連携では、技術よりも組織の違いのほうが難しいことがよくあります。それぞれが守ってきたものが違うためです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>IT 部門</th><th>OT（現場）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>最優先</td><td>情報の機密性、データを漏らさないこと</td><td>止めないこと（可用性）と、人と設備の安全</td></tr>
+      <tr><td>更新の考え方</td><td>脆弱性が出たら早く更新する</td><td>動作確認の済んだ状態を変えない。更新は定期修理などの停止時に</td></tr>
+      <tr><td>機器の寿命</td><td>数年で入れ替える</td><td>十年以上使い続けることが多い</td></tr>
+      <tr><td>変更の手続き</td><td>変更管理の手順に沿って随時</td><td>運転への影響を評価し、現場の承認を得てから</td></tr>
+      <tr><td>障害の影響</td><td>業務が止まる、情報が漏れる</td><td>生産が止まる、設備が壊れる、人がけがをする</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>どちらが正しいということではなく、守るものが違うだけです。連携を進めるときは、DMZ や境界の機器を誰が管理するか、障害が起きたらどちらが一次対応するか、といった責任の境目を、両者で決めて文書にしておきます。IT と OT の違いそのものは「<a href="../ot-overview/">OT の全体像</a>」で扱っています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>IT と OT をつなぐ目的は、生産管理（計画と実績のやりとり）とデータ活用（運転データの分析）。データ活用は OT から IT への一方向を基本にする</li>
+  <li>ISA-95 では、ERP（レベル 4）と MES（レベル 3）の間で計画と実績をやりとりし、MES が業務と制御の間をつなぐ</li>
+  <li>IT と OT の間には DMZ（レベル 3.5）を置き、通信はすべて DMZ で終わらせる。物理的に一方向にするならデータダイオードを使う</li>
+  <li>エッジゲートウェイは、プロトコル変換・前処理・一時保存を受け持つ</li>
+  <li>MQTT はエッジから外向きに接続するので、OT 側に受け入れの穴を開けずにデータを送れる</li>
+  <li>ユニファイド・ネームスペースは、ブローカーを中心に共通の名前の体系でつなぐ考え方。規格ではなく、広まりつつある設計思想</li>
+  <li>IT 部門と現場は守るものが違う。管理と障害対応の責任の境目を先に決める</li>
+</ul>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://www.isa.org/standards-and-publications/isa-standards/isa-95-standard">ISA-95 Standard: Enterprise-Control System Integration（ISA）</a></li>
+  <li><a href="https://mqtt.org/">MQTT（mqtt.org）</a></li>
+  <li><a href="https://sparkplug.eclipse.org/">Eclipse Sparkplug（Eclipse Foundation）</a></li>
+  <li><a href="https://csrc.nist.gov/pubs/sp/800/82/r3/final">NIST SP 800-82 Rev. 3: Guide to Operational Technology (OT) Security（NIST）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Purdue_Enterprise_Reference_Architecture">Purdue Enterprise Reference Architecture（Wikipedia）</a></li>
+</ul>

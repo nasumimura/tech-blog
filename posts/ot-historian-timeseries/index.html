@@ -1,0 +1,333 @@
+<!--
+title: ヒストリアンと時系列データ
+date: 2026-12-12
+tags: [ot, time-series]
+series: OT（制御システム）の基礎
+order: 5
+cover: chart-increasing, factory
+summary: 制御システムの計測値を集めて長く貯めるヒストリアンのしくみ。タグという単位、ポーリングと例外報告、デッドバンドとスイングドア圧縮、データ品質、補間と時間加重平均、縦持ちと横持ち、分析で使うときの注意をまとめる。
+-->
+<p>工場やプラントの制御システムは、温度・圧力・流量・液位といった値を、数秒からミリ秒の間隔で読み続けています。制御そのものは今の値だけで回りますが、あとで「昨日の夜に何が起きたか」を調べたり、運転データを分析したりするには、過去の値を貯めておく仕組みが要ります。その役割を担うのが<strong>ヒストリアン</strong>（プロセスヒストリアン）です。</p>
+
+<p>この記事では、ヒストリアンがどうやって値を集め、どう間引いて貯め、どう取り出すかを整理し、そのデータを分析に使うときの注意点までをまとめます。制御システムの構成は「<a href="../ot-control-components/">制御システムの構成要素</a>」、データを IT 側へ渡す構成は「<a href="../it-ot-integration/">IT と OT の連携</a>」で扱います。</p>
+
+<h2>ヒストリアンは制御システムの値を長く貯める専用の仕組み</h2>
+
+<p>ヒストリアンは、PLC や DCS などの制御機器から計測値を集め、時刻と一緒に何年分も保存し、トレンドグラフや集計で取り出せるようにするソフトウェアです。Purdue モデルでは、おもにレベル 2〜3 に置かれます（「<a href="../ot-purdue-isa95/">OT の階層モデル</a>」参照）。</p>
+
+<figure>
+  <svg viewBox="0 0 400 390" width="400" role="img" aria-label="センサーの値を PLC や DCS が読み、収集ソフトがその値を集めてヒストリアンに送り、ヒストリアンに貯めた値を運転員のトレンド画面や分析、IT 側のシステムが使う、という縦の流れ" font-family="sans-serif">
+    <defs>
+      <marker id="hst-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="220" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="130" y="37" text-anchor="middle" font-size="14" fill="#1a1a1a">センサー・機器</text>
+    <text x="252" y="37" font-size="13" fill="#65717b">液位・流量など</text>
+    <line x1="130" y1="54" x2="130" y2="80" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#hst-arrow)"/>
+    <rect x="20" y="82" width="220" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="130" y="109" text-anchor="middle" font-size="14" fill="#1a1a1a">PLC・DCS</text>
+    <text x="252" y="109" font-size="13" fill="#65717b">今の値で制御</text>
+    <line x1="130" y1="126" x2="130" y2="152" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#hst-arrow)"/>
+    <rect x="20" y="154" width="220" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="130" y="181" text-anchor="middle" font-size="14" fill="#1a1a1a">収集ソフト</text>
+    <text x="252" y="174" font-size="13" fill="#65717b">OPC UA などで</text>
+    <text x="252" y="191" font-size="13" fill="#65717b">値を読む</text>
+    <line x1="130" y1="198" x2="130" y2="224" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#hst-arrow)"/>
+    <rect x="20" y="226" width="220" height="56" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="130" y="250" text-anchor="middle" font-size="14" fill="#1a1a1a">ヒストリアン</text>
+    <text x="130" y="270" text-anchor="middle" font-size="13" fill="#65717b">圧縮して長期保存</text>
+    <line x1="130" y1="282" x2="130" y2="308" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#hst-arrow)"/>
+    <rect x="20" y="310" width="220" height="70" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="334" font-size="13" fill="#1a1a1a">使う側</text>
+    <text x="34" y="354" font-size="13" fill="#65717b">トレンド画面、集計、</text>
+    <text x="34" y="372" font-size="13" fill="#65717b">分析、IT 側のシステム</text>
+  </svg>
+  <figcaption>ヒストリアンの位置づけ。制御は今の値で回り、ヒストリアンは過去の値を受け持つ。</figcaption>
+</figure>
+
+<p>汎用のデータベースで代用しないのは、次のような OT 向けの機能が最初から揃っているからです。</p>
+
+<ul>
+  <li>制御機器や OPC UA などのプロトコルから直接値を集める接続機能</li>
+  <li>大量の点を何年分も持つための圧縮</li>
+  <li>値ごとに「信用してよいか」を示すデータ品質の記録</li>
+  <li>任意の時刻の値を補間して返す、時間加重で平均するといった時系列向けの取り出し方</li>
+</ul>
+
+<h2>タグ：1 つの計測点が 1 本の時系列になる</h2>
+
+<p>ヒストリアンでは、1 つの計測点を<strong>タグ</strong>（ポイントとも呼ぶ）という単位で管理します。「水槽 1 の液位」「ポンプ 2 の吐出圧力」「ポンプ 2 の運転状態」がそれぞれ 1 タグで、タグごとに独立した時系列が貯まります。大きな設備では、タグの数が数万から数十万に達することもあります。</p>
+
+<p>タグには、値そのもの以外に次のような属性を持たせます。これらは分析のときにも重要な手がかりになります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>属性</th><th>例</th><th>意味</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>タグ名</td><td>TANK1.LEVEL</td><td>命名規則で、設備と計測量が分かるようにする</td></tr>
+      <tr><td>説明</td><td>水槽 1 液位</td><td>人が読むための名前</td></tr>
+      <tr><td>単位</td><td>%、m、kPa</td><td>単位が違うタグを混ぜて計算しないために必要</td></tr>
+      <tr><td>データ型</td><td>実数、整数、真偽、文字列</td><td>連続値か、オンとオフのような状態かを区別する</td></tr>
+      <tr><td>計測範囲</td><td>0〜100</td><td>範囲外の値は異常とみなす手がかり</td></tr>
+      <tr><td>圧縮の設定</td><td>許容幅 0.2</td><td>どこまで間引いてよいか（後述）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>値の集め方：ポーリングと例外報告</h2>
+
+<p>制御機器から値を集める方式は、大きく 2 つあります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>方式</th><th>しくみ</th><th>特徴</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ポーリング（周期読み出し）</td><td>収集側が決まった間隔（例：1 秒ごと）で値を読みに行く</td><td>しくみが単純。値が変わらなくても毎回通信する</td></tr>
+      <tr><td>例外報告（変化時通知）</td><td>値が一定以上変わったときだけ、機器側から送る</td><td>通信量が少ない。変化がない間はデータが来ない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>OPC UA のサブスクリプションは、後者に近い方式です。サーバー側が決まった間隔で値を確かめ（サンプリング）、変化があったときだけクライアントに通知します。変化とみなす幅はデッドバンドとして設定できます。</p>
+
+<div class="note">
+  <p>例外報告で集めたデータは、「データが来ていない＝値が変わっていない」なのか「通信が切れている」なのかを区別できない場合があります。そのため、変化がなくても一定時間ごとに値を送る設定（最大間隔）を併用するのが一般的です。</p>
+</div>
+
+<h2>圧縮：意味のある変化だけを残す</h2>
+
+<p>数万タグを 1 秒ごとに何年も貯めると、データ量が膨大になります。そこでヒストリアンは、値をそのまま全部は残さず、あとから元の波形をほぼ再現できる点だけを残します。代表的な考え方が、デッドバンドとスイングドア圧縮です。</p>
+
+<h3>デッドバンド：前回の値から一定以上変わったら残す</h3>
+
+<p>デッドバンドは、最後に残した値を中心に許容幅を決め、その幅の中に収まる値は捨て、外に出た値だけを残す方法です。単純で分かりやすい一方、値がゆっくり一定の傾きで変化していると、傾きの途中の点を必要以上に残したり、変化の形が階段状になったりします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 260" width="400" role="img" aria-label="時間とともに値が変化するグラフ。最後に残した値の上下に許容幅の帯があり、帯の中の点は捨てられ、帯の外に出た点が残されて、そこから新しい帯が始まる" font-family="sans-serif">
+    <line x1="40" y1="200" x2="380" y2="200" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="40" y1="20" x2="40" y2="200" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="380" y="220" text-anchor="end" font-size="13" fill="#65717b">時間</text>
+    <text x="46" y="30" font-size="13" fill="#65717b">値</text>
+    <rect x="60" y="130" width="140" height="40" fill="#ecf5ff" stroke="none"/>
+    <rect x="200" y="74" width="160" height="40" fill="#ecf5ff" stroke="none"/>
+    <g fill="#ffffff" stroke="#65717b" stroke-width="1.5">
+      <circle cx="90" cy="146" r="4"/><circle cx="120" cy="156" r="4"/>
+      <circle cx="150" cy="140" r="4"/><circle cx="175" cy="136" r="4"/>
+      <circle cx="235" cy="100" r="4"/><circle cx="270" cy="88" r="4"/>
+      <circle cx="300" cy="94" r="4"/><circle cx="335" cy="104" r="4"/>
+    </g>
+    <g fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5">
+      <circle cx="60" cy="150" r="5"/><circle cx="200" cy="94" r="5"/>
+    </g>
+    <text x="64" y="186" font-size="13" fill="#65717b">許容幅の帯</text>
+    <circle cx="60" cy="240" r="5" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="72" y="245" font-size="13" fill="#1a1a1a">残す点</text>
+    <circle cx="170" cy="240" r="4" fill="#ffffff" stroke="#65717b" stroke-width="1.5"/>
+    <text x="182" y="245" font-size="13" fill="#1a1a1a">捨てる点（帯の中）</text>
+  </svg>
+  <figcaption>デッドバンドの考え方。帯の外に出た点を残し、そこを中心に新しい帯を張り直す。</figcaption>
+</figure>
+
+<h3>スイングドア圧縮：直線で結べる点は省く</h3>
+
+<p>スイングドア圧縮は、「最後に残した点から引いた直線で、途中の点がすべて許容幅の中に収まるなら、途中の点は省ける」という考え方です。直線で近似できなくなった時点で 1 つ前の点を残し、そこから新しい直線を引き直します。値が一定の傾きで変わり続けても、両端の 2 点だけで表せるため、デッドバンドより効率よく間引けます。</p>
+
+<p>どちらの方式でも、残っていない時刻の値は、残した点の間を直線で結んで（補間して）再現します。つまりヒストリアンから取り出した値は、<strong>実際に計測した値ではなく、許容幅の範囲で近似した値</strong>である場合があります。許容幅を大きくしすぎると、短い異常の山が消えてしまうので、タグの用途に合わせて決めます。</p>
+
+<div class="note warn">
+  <p>実際の製品では、収集側での例外報告と、保存時の圧縮の 2 段階で間引くことが多く、設定の名前や細かい挙動は製品ごとに違います。分析に使う前に、対象のタグがどれくらい間引かれているかを確かめておきます。</p>
+</div>
+
+<h2>データ品質：その値を信用してよいか</h2>
+
+<p>制御システムの値には、センサーの故障、通信の途切れ、計測範囲の超過といった理由で、信用できないものが混ざります。そこでヒストリアンは、値と一緒にデータ品質を記録します。OPC UA では、値ごとに StatusCode という 32 ビットの符号が付き、その上位 2 ビットで大きく 3 段階に分かれます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>品質</th><th>意味</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Good</td><td>信用してよい</td><td>正常に計測できた値</td></tr>
+      <tr><td>Uncertain</td><td>使えるが、確かとは言えない</td><td>最後に読めた値を使い続けている、範囲の端に張り付いている</td></tr>
+      <tr><td>Bad</td><td>使ってはいけない</td><td>通信が切れた、センサーが故障した、機器が設定されていない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Bad の値は、0 のようなそれらしい数値で記録されていることがあります。品質を見ずに平均を取ると、通信が切れていた時間の 0 が混ざって結果がずれます。分析では、まず品質で絞り込むのが基本です。</p>
+
+<h2>取り出し方：補間と集計</h2>
+
+<p>ヒストリアンから値を取り出すときは、記録された点をそのまま取るだけでなく、指定した時刻の値を補間したり、区間ごとに集計したりできます。</p>
+
+<h3>補間：連続値は直線、状態は階段</h3>
+
+<p>記録された点と点の間の値は、タグの性質によって埋め方が変わります。温度や液位のように連続して変わる値は、前後の点を直線で結んで補間します。運転・停止のような状態や、運転員が変える設定値は、次に変わるまで前の値が続くので、階段状（前の値を保持）に埋めます。状態のタグを直線で補間すると、「運転 0.5」のようなありえない値ができてしまいます。</p>
+
+<h3>集計：単純平均ではなく時間加重平均を使う</h3>
+
+<p>例外報告や圧縮で集めたデータは、点の間隔がばらばらです。この点の値を単純に平均すると、変化が多かった時間帯ほど点が多く、結果がそちらに引っ張られます。そこで、各値が続いた時間の長さで重みを付ける時間加重平均を使います。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="0 時 00 分に値 10、0 時 50 分に値 30 が記録された階段状のグラフ。記録された 2 点の単純平均は 20 だが、10 が 50 分、30 が 10 分続いたので、時間加重平均は約 13.3 になる" font-family="sans-serif">
+    <line x1="40" y1="170" x2="380" y2="170" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="40" y1="30" x2="40" y2="170" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="28" y="134" text-anchor="end" font-size="13" fill="#65717b">10</text>
+    <text x="28" y="64" text-anchor="end" font-size="13" fill="#65717b">30</text>
+    <text x="40" y="190" text-anchor="middle" font-size="13" fill="#65717b">0:00</text>
+    <text x="323" y="190" text-anchor="middle" font-size="13" fill="#65717b">0:50</text>
+    <text x="380" y="190" text-anchor="middle" font-size="13" fill="#65717b">1:00</text>
+    <rect x="40" y="130" width="283" height="40" fill="#ecf5ff" stroke="none"/>
+    <rect x="323" y="60" width="57" height="110" fill="#ecf5ff" stroke="none"/>
+    <path d="M40 130 H323 V60 H380" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="40" cy="130" r="5" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <circle cx="323" cy="60" r="5" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="180" y="155" text-anchor="middle" font-size="13" fill="#1a1a1a">10 が 50 分</text>
+    <text x="300" y="50" text-anchor="end" font-size="13" fill="#1a1a1a">30 が 10 分</text>
+    <text x="20" y="226" font-size="14" fill="#1a1a1a">単純平均：(10 + 30) ÷ 2 = 20</text>
+    <text x="20" y="254" font-size="14" fill="#1a1a1a">時間加重平均：</text>
+    <text x="20" y="276" font-size="14" fill="#1a1a1a">(10 × 50 + 30 × 10) ÷ 60 ≒ 13.3</text>
+  </svg>
+  <figcaption>1 時間の平均を求める例。記録された点は 2 つだけだが、実際の値はほとんどの時間 10 だった。</figcaption>
+</figure>
+
+<p>集計の種類には、平均のほかに最大・最小・区間の始めと終わりの値・変化の回数などがあります。最大や最小は記録された点から取るので、圧縮で短い山が消えていると、本当の最大値より小さく出ることがあります。</p>
+
+<h2>データの持ち方：縦持ちと横持ち</h2>
+
+<p>ヒストリアンの中では、タグごとに時系列を持つのが基本です。これを表に出すと、1 行に「タグ・時刻・値・品質」を持つ<strong>縦持ち</strong>（ロング形式）になります。分析ツールで扱うときは、時刻を行、タグを列に並べた横持ち（ワイド形式）に変えることがよくあります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th colspan="4">縦持ち：1 行 = 1 タグの 1 つの記録</th></tr>
+      <tr><th>タグ</th><th>時刻</th><th>値</th><th>品質</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>TANK1.LEVEL</td><td>10:00:00</td><td>52.1</td><td>Good</td></tr>
+      <tr><td>PUMP2.FLOW</td><td>10:00:03</td><td>12.4</td><td>Good</td></tr>
+      <tr><td>TANK1.LEVEL</td><td>10:00:07</td><td>52.6</td><td>Good</td></tr>
+      <tr><td>PUMP2.FLOW</td><td>10:00:15</td><td>0.0</td><td>Bad</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th colspan="3">横持ち：1 行 = 1 つの時刻（10 秒ごとにそろえた例）</th></tr>
+      <tr><th>時刻</th><th>TANK1.LEVEL</th><th>PUMP2.FLOW</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>10:00:00</td><td>52.1</td><td>（補間が必要）</td></tr>
+      <tr><td>10:00:10</td><td>52.6</td><td>12.4</td></tr>
+      <tr><td>10:00:20</td><td>52.9</td><td>（Bad のため空）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>形式</th><th>向いていること</th><th>注意</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>縦持ち</td><td>タグが増えても表の形が変わらない。品質をそのまま持てる。保存と受け渡し</td><td>複数タグを並べて比べるには変換が要る</td></tr>
+      <tr><td>横持ち</td><td>相関や機械学習など、同じ時刻の複数の値を並べる分析</td><td>時刻をそろえるために補間が要る。品質の情報が落ちやすい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>縦持ちから横持ちに変えるときは、時刻のそろえ方（何秒刻みにするか、補間か前の値の保持か）と、Bad の値をどう扱うか（空にするか、行ごと捨てるか）を決めて、その決め方を分析の結果と一緒に残しておきます。</p>
+
+<h2>ヒストリアンと汎用の時系列データベースの違い</h2>
+
+<p>IT の世界には、監視や IoT 向けの汎用の時系列データベースもあります。どちらも「時刻付きの値を大量に貯める」点は同じですが、得意なことが違います。2026 年 12 月時点では、両者の境目は少しずつ近づいています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>ヒストリアン</th><th>汎用の時系列データベース</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>主な利用者</td><td>運転員、設備や工程の技術者</td><td>開発者、データ分析者</td></tr>
+      <tr><td>データの集め方</td><td>制御機器や産業用プロトコルへの接続が揃っている</td><td>接続は別に用意する（エッジのソフトなど）</td></tr>
+      <tr><td>品質と圧縮</td><td>データ品質、スイングドア圧縮などを標準で持つ</td><td>汎用の圧縮。品質は自分で列を設計する</td></tr>
+      <tr><td>取り出し方</td><td>補間・時間加重平均などの時系列向けの関数、トレンド表示</td><td>SQL や独自のクエリ言語。可視化は別のツール</td></tr>
+      <tr><td>置き場所</td><td>OT 側のネットワーク（レベル 2〜3）が多い</td><td>IT 側やクラウドが多い</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>実際には、現場のヒストリアンで集めて貯め、その一部を IT 側やクラウドのデータ基盤へ複製して分析する、という組み合わせがよく見られます。その構成は「<a href="../it-ot-integration/">IT と OT の連携</a>」で扱います。</p>
+
+<h2>分析に使うときの注意</h2>
+
+<p>ヒストリアンのデータは、分析用に設計されたデータではありません。そのまま使うと結果を誤ることがあるので、次の点を確かめてから使います。</p>
+
+<h3>タグごとにサンプリングの間隔が違う</h3>
+
+<p>タグごとに収集の間隔も圧縮の設定も違うので、記録された点の時刻はタグ間でそろっていません。2 つのタグを並べて比べるには、共通の時刻の格子に補間してからにします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 230" width="400" role="img" aria-label="タグ A とタグ B の記録時刻がばらばらに並び、その下に 10 秒刻みの共通の時刻があり、両方のタグをその時刻に補間してそろえる" font-family="sans-serif">
+    <text x="20" y="38" font-size="14" fill="#1a1a1a">タグ A</text>
+    <line x1="90" y1="34" x2="380" y2="34" stroke="#65717b" stroke-width="1.5"/>
+    <g fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5">
+      <circle cx="100" cy="34" r="5"/><circle cx="165" cy="34" r="5"/><circle cx="290" cy="34" r="5"/><circle cx="360" cy="34" r="5"/>
+    </g>
+    <text x="20" y="88" font-size="14" fill="#1a1a1a">タグ B</text>
+    <line x1="90" y1="84" x2="380" y2="84" stroke="#65717b" stroke-width="1.5"/>
+    <g fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5">
+      <circle cx="125" cy="84" r="5"/><circle cx="215" cy="84" r="5"/><circle cx="240" cy="84" r="5"/><circle cx="335" cy="84" r="5"/>
+    </g>
+    <text x="20" y="150" font-size="14" fill="#1a1a1a">共通</text>
+    <line x1="90" y1="146" x2="380" y2="146" stroke="#1a1a1a" stroke-width="1.5"/>
+    <g fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5">
+      <rect x="105" y="140" width="10" height="12"/><rect x="175" y="140" width="10" height="12"/>
+      <rect x="245" y="140" width="10" height="12"/><rect x="315" y="140" width="10" height="12"/>
+    </g>
+    <g stroke="#65717b" stroke-width="1" stroke-dasharray="3 3">
+      <line x1="110" y1="44" x2="110" y2="136"/><line x1="180" y1="44" x2="180" y2="136"/>
+      <line x1="250" y1="44" x2="250" y2="136"/><line x1="320" y1="44" x2="320" y2="136"/>
+    </g>
+    <text x="20" y="190" font-size="13" fill="#65717b">記録時刻はタグごとにばらばら。共通の時刻（青）</text>
+    <text x="20" y="210" font-size="13" fill="#65717b">での値を、それぞれ補間で求めてから並べる</text>
+  </svg>
+  <figcaption>時刻のそろえ方。補間の方法（直線か、前の値の保持か）はタグの性質で選ぶ。</figcaption>
+</figure>
+
+<h3>欠測を 0 や直線で埋めない</h3>
+
+<p>通信が切れていた時間は、Bad の値が並ぶか、データがまったくないかのどちらかになります。データがない区間を補間で埋めると、何時間も直線でつながった、実際にはなかった値ができてしまいます。欠測の区間は欠測として扱い、補間してよい長さに上限を決めておきます。</p>
+
+<h3>時刻のずれとタイムゾーンをそろえる</h3>
+
+<p>記録される時刻は、機器が計測した時刻のこともあれば、収集ソフトやヒストリアンが受け取った時刻のこともあります。機器の時計がずれていると、本来は前後関係にある 2 つの変化が逆の順番で記録されることもあります。保存は UTC、表示は現地時刻、と決めているシステムが多いので、取り出した時刻がどちらかも確かめます。現地時刻のまま扱うと、夏時間がある地域では、切り替えの日に同じ時刻が 2 回現れたり、1 時間が抜けたりします。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ヒストリアンは、制御システムの計測値を集め、時刻と品質と一緒に長期保存し、時系列向けの方法で取り出せるようにする仕組み</li>
+  <li>1 つの計測点を 1 タグとして管理し、タグごとに時系列が貯まる。単位やデータ型などの属性も分析の手がかりになる</li>
+  <li>値はポーリングか例外報告で集め、デッドバンドやスイングドア圧縮で間引いて貯める。取り出した値は近似値の場合がある</li>
+  <li>値ごとに Good / Uncertain / Bad の品質があり、分析ではまず品質で絞り込む</li>
+  <li>補間は連続値なら直線、状態なら前の値の保持。点の間隔がばらばらなので、平均は時間加重平均を使う</li>
+  <li>保存と受け渡しは縦持ち、複数タグを並べる分析は横持ち。変換の決め方を記録しておく</li>
+  <li>分析では、サンプリング間隔の違い、欠測、時刻のずれとタイムゾーンに注意する</li>
+</ul>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://reference.opcfoundation.org/Core/Part4/v105/docs/">OPC UA Part 4: Services（StatusCode の定義を含む、OPC Foundation）</a></li>
+  <li><a href="https://reference.opcfoundation.org/Core/Part13/v105/docs/">OPC UA Part 13: Aggregates（OPC Foundation）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Operational_historian">Operational historian（Wikipedia）</a></li>
+</ul>

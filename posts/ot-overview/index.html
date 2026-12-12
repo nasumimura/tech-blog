@@ -1,0 +1,213 @@
+<!--
+title: OT の全体像：IT との違い
+date: 2026-12-12
+tags: [ot, security]
+series: OT（制御システム）の基礎
+order: 1
+cover: factory, gear
+summary: 工場やプラントの機械を動かす OT（Operational Technology）の全体像。OT とは何か、IT との違い（可用性と安全が最優先、長い機器寿命、リアルタイム性、止められない事情）、OT の世界の主な構成要素、IT と OT が近づいてきた流れを整理する。シリーズの入口の記事。
+-->
+<p>OT（Operational Technology）は、工場の生産ライン、プラント、ビルの空調、水道や電力の設備など、物理的な機械や設備を監視し、動かすための技術の総称です。社内の PC やサーバーを扱う IT（Information Technology）と同じコンピューターやネットワークを使っていても、守るものと優先順位が大きく違います。</p>
+
+<p>この記事は、シリーズ「OT（制御システム）の基礎」の入口です。OT とは何か、IT と何が違うのか、OT の世界にどんな構成要素があるのかを 1 枚の地図にまとめ、続く記事がその地図のどこを扱うのかを示します。</p>
+
+<h2>OT は「物理世界を動かす」コンピューター</h2>
+
+<p>米国 NIST のガイドライン SP 800-82 Rev. 3（2023 年）は、OT を「物理環境と直接やり取りする、またはそうした機器を管理する、プログラム可能なシステムや機器」と説明しています。IT がデータを扱うのに対し、OT はモーターを回し、バルブを開け閉めし、温度や圧力を変えます。</p>
+
+<p>例として、水槽の液位を一定に保つしくみを考えます。液位センサーが水位を測り、コントローラーが目標値と比べ、ポンプの回転数を変えて水位を戻します。この「測る → 判断する → 動かす」の繰り返しが、OT の一番小さな単位です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="水槽の液位制御のループ。液位センサーが水位を測り、コントローラーが目標値と比べ、ポンプを動かして水位を変える。これが繰り返される" font-family="sans-serif">
+    <defs>
+      <marker id="otov-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="110" y="16" width="180" height="56" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="40" text-anchor="middle" font-size="14" fill="#1a1a1a">コントローラー</text>
+    <text x="200" y="60" text-anchor="middle" font-size="13" fill="#65717b">目標値と比べて判断</text>
+    <path d="M110 44 H50 V112" fill="none" stroke="#1a1a1a" stroke-width="1.5" marker-start="url(#otov-arrow)"/>
+    <text x="16" y="96" font-size="13" fill="#65717b">測る</text>
+    <path d="M290 44 H350 V112" fill="none" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otov-arrow)"/>
+    <text x="356" y="96" font-size="13" fill="#65717b">動かす</text>
+    <rect x="16" y="116" width="80" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="56" y="135" text-anchor="middle" font-size="13" fill="#1a1a1a">液位</text>
+    <text x="56" y="152" text-anchor="middle" font-size="13" fill="#1a1a1a">センサー</text>
+    <rect x="304" y="116" width="80" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="344" y="143" text-anchor="middle" font-size="13" fill="#1a1a1a">ポンプ</text>
+    <rect x="130" y="150" width="140" height="120" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="132" y="200" width="136" height="68" fill="#ecf5ff"/>
+    <line x1="132" y1="200" x2="268" y2="200" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="240" text-anchor="middle" font-size="13" fill="#1a1a1a">水槽</text>
+    <line x1="56" y1="160" x2="56" y2="200" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="56" y1="200" x2="128" y2="200" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <line x1="344" y1="160" x2="344" y2="230" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="344" y1="230" x2="272" y2="230" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otov-arrow)"/>
+    <text x="200" y="292" text-anchor="middle" font-size="13" fill="#65717b">「測る → 判断する → 動かす」を繰り返す</text>
+  </svg>
+  <figcaption>OT の最小単位である制御ループ。コンピューターの判断が、ポンプを通じて物理世界を変える。</figcaption>
+</figure>
+
+<p>OT のうち、こうした制御を行うシステムをまとめて ICS（Industrial Control System、産業用制御システム）と呼びます。PLC、DCS、SCADA などがその代表で、シリーズの 3 本目で詳しく扱います。</p>
+
+<h2>IT と OT は優先順位が逆になる</h2>
+
+<p>情報セキュリティでは、守るべき性質を機密性（Confidentiality）・完全性（Integrity）・可用性（Availability）の 3 つ、頭文字を取って CIA で表します。IT では一般に機密性が最優先ですが、OT では順番がほぼ逆になり、<strong>その上に人と設備の安全が乗ります</strong>。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="IT では機密性、完全性、可用性の順に優先する。OT では安全が最優先で、その下に可用性、完全性、機密性の順に並ぶ" font-family="sans-serif">
+    <text x="20" y="24" font-size="15" fill="#1a1a1a">IT の優先順位</text>
+    <rect x="20" y="34" width="360" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="55" font-size="14" fill="#1a1a1a">1. 機密性（情報が漏れない）</text>
+    <rect x="20" y="70" width="360" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="91" font-size="14" fill="#1a1a1a">2. 完全性（情報が改ざんされない）</text>
+    <rect x="20" y="106" width="360" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="127" font-size="14" fill="#1a1a1a">3. 可用性（使いたいときに使える）</text>
+    <text x="20" y="170" font-size="15" fill="#1a1a1a">OT の優先順位</text>
+    <rect x="20" y="180" width="360" height="32" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="34" y="201" font-size="14" fill="#1a1a1a">0. 安全（人・設備・環境を傷つけない）</text>
+    <rect x="20" y="216" width="360" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="237" font-size="14" fill="#1a1a1a">1. 可用性（止まらない） 2. 完全性</text>
+    <rect x="20" y="252" width="360" height="32" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="273" font-size="14" fill="#1a1a1a">3. 機密性</text>
+  </svg>
+  <figcaption>IT と OT の優先順位。OT では「止まらないこと」と「危険を起こさないこと」が情報の秘密より先に来る。</figcaption>
+</figure>
+
+<p>理由は、OT が止まったり誤動作したりしたときの被害が、情報漏えいではなく物理的な事故や生産停止になるからです。たとえば、コントローラーへの不正な命令（完全性の侵害）は、タンクのあふれや機械の暴走につながります。一方、液位の値が外に漏れても（機密性の侵害）、それだけで事故にはなりません。</p>
+
+<div class="note">
+  <p>「OT は A・I・C の順」という言い方はよく使われる目安です。実際の優先順位は設備や業界によって変わり、製造レシピのように機密性が重要な情報もあります。</p>
+</div>
+
+<h2>IT との違いを一覧で見る</h2>
+
+<p>優先順位の違いから、運用のしかたにも多くの違いが生まれます。代表的なものを表にまとめます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>IT</th><th>OT</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>主な目的</td><td>情報を処理し、守る</td><td>物理的な設備を安全に動かし続ける</td></tr>
+      <tr><td>機器の寿命</td><td>3〜5 年程度で入れ替える</td><td>15〜20 年以上使われることも珍しくない</td></tr>
+      <tr><td>応答時間</td><td>多少遅れても困らないことが多い</td><td>ミリ秒〜秒単位で決まった周期に間に合うこと（決定論性）が必要</td></tr>
+      <tr><td>停止</td><td>夜間や週末に再起動できる</td><td>止めると生産や供給が止まる。停止は年に数回の計画停止に限られることがある</td></tr>
+      <tr><td>パッチ適用</td><td>定期的に、比較的すぐ当てる</td><td>メーカーの動作確認と停止の機会が必要で、すぐには当てられない</td></tr>
+      <tr><td>通信プロトコル</td><td>TCP/IP と標準的なプロトコル</td><td>産業用プロトコル。古いものは認証や暗号化を持たない</td></tr>
+      <tr><td>障害の影響</td><td>情報漏えい、業務の停止</td><td>人身事故、設備の損傷、環境への影響、生産停止</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>長く使い、止められない</h3>
+
+<p>OT の機器は、設備そのものと一緒に 10 年、20 年と使われます。その間に OS のサポートが切れても、制御ソフトがその OS でしか動かないため入れ替えられない、ということが起きます。IT の常識である「古くなったら入れ替える」「問題があればすぐ再起動する」が、そのままでは通用しません。</p>
+
+<h3>決まった周期で必ず動く</h3>
+
+<p>OT のコントローラーは、入力を読み、計算し、出力するという処理を、数ミリ秒〜数百ミリ秒の決まった周期で繰り返します。平均して速いことより、毎回必ず周期内に終わることが大事です。この性質を決定論的（deterministic）と言います。ウイルス対策ソフトのスキャンのような、いつ重くなるか分からない処理を入れにくいのはこのためです。</p>
+
+<h2>OT の世界の構成要素</h2>
+
+<p>OT の世界は、物理的なプロセスを一番下にした層の積み重ねとして描けます。下の層ほど物理に近く、速い周期で動きます。上の層ほど IT に近く、扱う時間の単位が長くなります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 440" width="400" role="img" aria-label="OT の構成要素を下から積んだ図。物理プロセス、センサーとアクチュエーター、コントローラー（PLC と DCS）、監視（SCADA、HMI、ヒストリアン）、工場の業務システム（MES）、企業の IT（ERP）。右側にシリーズの記事番号を対応させている" font-family="sans-serif">
+    <defs>
+      <marker id="otov-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="20" y="20" font-size="13" fill="#65717b">IT に近い・遅い（日〜月）</text>
+    <rect x="20" y="30" width="270" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="52" font-size="14" fill="#1a1a1a">企業の IT</text>
+    <text x="32" y="70" font-size="13" fill="#65717b">ERP（生産計画・受注・会計）</text>
+    <rect x="20" y="88" width="270" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="110" font-size="14" fill="#1a1a1a">工場の業務システム</text>
+    <text x="32" y="128" font-size="13" fill="#65717b">MES（製造指示・実績・品質）</text>
+    <rect x="20" y="146" width="270" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="168" font-size="14" fill="#1a1a1a">監視と記録</text>
+    <text x="32" y="186" font-size="13" fill="#65717b">SCADA・HMI・ヒストリアン</text>
+    <rect x="20" y="204" width="270" height="50" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="32" y="226" font-size="14" fill="#1a1a1a">コントローラー</text>
+    <text x="32" y="244" font-size="13" fill="#65717b">PLC・DCS</text>
+    <rect x="20" y="262" width="270" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="284" font-size="14" fill="#1a1a1a">センサーとアクチュエーター</text>
+    <text x="32" y="302" font-size="13" fill="#65717b">液位計・温度計・ポンプ・バルブ</text>
+    <rect x="20" y="320" width="270" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="342" font-size="14" fill="#1a1a1a">物理プロセス</text>
+    <text x="32" y="360" font-size="13" fill="#65717b">水槽・コンベア・炉</text>
+    <text x="20" y="392" font-size="13" fill="#65717b">物理に近い・速い（ミリ秒〜秒）</text>
+    <line x1="310" y1="34" x2="310" y2="366" stroke="#1a1a1a" stroke-width="1.5" marker-start="url(#otov-arrow2)" marker-end="url(#otov-arrow2)"/>
+    <text x="320" y="56" font-size="13" fill="#65717b">記事 7</text>
+    <text x="320" y="114" font-size="13" fill="#65717b">記事 7</text>
+    <text x="320" y="172" font-size="13" fill="#65717b">記事 3・5</text>
+    <text x="320" y="230" font-size="13" fill="#65717b">記事 3</text>
+    <text x="320" y="288" font-size="13" fill="#65717b">記事 3</text>
+    <text x="20" y="420" font-size="13" fill="#65717b">層の分け方 → 記事 2 ／ 層をつなぐ通信 → 記事 4</text>
+    <text x="20" y="438" font-size="13" fill="#65717b">守り方 → 記事 6 ／ 事故を防ぐ仕組み → 記事 8</text>
+  </svg>
+  <figcaption>OT の世界の地図。右の数字は、その層を扱うシリーズの記事の番号。</figcaption>
+</figure>
+
+<p>層ごとの役割をひとことで言うと、次のようになります。</p>
+
+<ul>
+  <li>センサーとアクチュエーター：物理量を測る機器と、物理世界を動かす機器</li>
+  <li>コントローラー：センサーの値を読み、決まった周期でアクチュエーターに命令する。PLC や DCS</li>
+  <li>監視と記録：人が状態を見て操作する画面（HMI、SCADA）と、計測値を時系列で貯めるヒストリアン</li>
+  <li>工場の業務システム：何をいつ作るかの指示や、作った実績・品質の記録（MES）</li>
+  <li>企業の IT：受注や生産計画、会計などの基幹業務（ERP）</li>
+</ul>
+
+<p>この層の分け方には、Purdue モデルや ISA-95 という定番の参照モデルがあります。2 本目の記事で扱います。</p>
+
+<h2>IT と OT は近づいている</h2>
+
+<p>かつての OT は、外部のネットワークとつながらない閉じた世界でした。独自の通信方式を使い、「つながっていないから安全」と考えられていました。この前提は、次のような流れで崩れてきています。</p>
+
+<ul>
+  <li>データ活用：設備の稼働データを集めて、品質改善や予知保全に使いたい</li>
+  <li>標準技術への移行：OT の機器も Ethernet や TCP/IP、汎用 OS を使うようになった</li>
+  <li>遠隔からの保守：メーカーや保守担当が、現地に行かずに設備を診断したい</li>
+  <li>IIoT とクラウド：センサーのデータを直接クラウドに送る構成が増えた</li>
+</ul>
+
+<p>こうした流れは、ドイツの「Industrie 4.0」や IIoT（Industrial Internet of Things）といった言葉で呼ばれてきました。つながることで便利になる一方、IT の世界の攻撃が OT にも届くようになりました。2010 年に見つかった Stuxnet は、制御システムを狙って物理的な設備に被害を与えたマルウェアとして広く知られています。</p>
+
+<p>そのため、今の OT では「どこまで IT とつなぎ、どこで区切るか」を設計することが重要になっています。区切り方はシリーズの 6 本目（セキュリティ）と 7 本目（IT と OT の連携）で扱います。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>OT は、物理的な設備を監視し動かすための技術。最小単位は「測る → 判断する → 動かす」の制御ループ</li>
+  <li>OT では安全が最優先で、その次に可用性が来る。IT の「機密性が最優先」とは順番がほぼ逆</li>
+  <li>OT の機器は長く使われ、止めにくく、決まった周期で必ず動くことが求められる。そのためパッチや再起動を IT と同じようには扱えない</li>
+  <li>OT の世界は、物理プロセスからセンサー、コントローラー、監視、MES、ERP へと層を積んだ形で描ける</li>
+  <li>データ活用や標準技術への移行で IT と OT はつながりつつあり、どこで区切るかの設計が大切になっている</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li>OT の全体像：IT との違い（この記事）</li>
+  <li><a href="../ot-purdue-isa95/">OT の階層モデル：Purdue モデルと ISA-95</a></li>
+  <li><a href="../ot-control-components/">制御システムの構成要素：センサー・PLC・DCS・SCADA・HMI</a></li>
+  <li><a href="../industrial-protocols/">産業用の通信プロトコル：Modbus・OPC UA・産業用 Ethernet</a></li>
+  <li><a href="../ot-historian-timeseries/">ヒストリアンと時系列データ</a></li>
+  <li><a href="../ot-security-iec62443/">OT セキュリティ：IEC 62443 とゾーン・コンジット</a></li>
+  <li><a href="../it-ot-integration/">IT と OT の連携：MES・DMZ・エッジ</a></li>
+  <li><a href="../functional-safety/">機能安全：IEC 61508・IEC 61511 と安全計装システム</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://csrc.nist.gov/pubs/sp/800/82/r3/final">NIST SP 800-82 Rev. 3: Guide to Operational Technology (OT) Security</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Operational_technology">Operational technology（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Industrial_control_system">Industrial control system（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Stuxnet">Stuxnet（Wikipedia）</a></li>
+</ul>

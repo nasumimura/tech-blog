@@ -1,0 +1,256 @@
+<!--
+title: OT の階層モデル：Purdue モデルと ISA-95
+date: 2026-12-12
+tags: [ot, network, security]
+series: OT（制御システム）の基礎
+order: 2
+cover: factory, office-building
+summary: OT のシステムを層に分けて考えるための 2 つの参照モデル。ネットワークを区切る目安として使われる Purdue モデル（レベル 0〜5 と DMZ のレベル 3.5）と、業務の機能と時間の単位で分ける ISA-95（IEC 62264）のレベル 0〜4、MES と ERP の位置づけ、両者の関係と限界を整理する。
+-->
+<p>OT の話をしていると、「レベル 2 の HMI」「レベル 3 の MES」のように、レベルの番号で場所を指す言い方がよく出てきます。この番号の元になっているのが、Purdue モデルと ISA-95 という 2 つの参照モデルです。どちらも、工場のシステムを物理に近い層から経営に近い層まで、縦に積んで整理します。</p>
+
+<p>2 つはよく似ていますが、使われる目的が違います。Purdue モデルは主にネットワークをどこで区切るかの目安として、ISA-95 は業務システムの役割分担と、層の間でやり取りする情報を決めるために使われます。シリーズの全体像は「<a href="../ot-overview/">OT の全体像：IT との違い</a>」にまとめています。</p>
+
+<h2>Purdue モデル：レベル 0〜5 と DMZ</h2>
+
+<p>Purdue モデルは、1990 年代初めに米国パデュー大学を中心とする研究で作られた企業参照アーキテクチャ（PERA）が元になっています。現在は特に OT セキュリティの分野で、ネットワークの区切り方を説明する図として広く使われています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 470" width="400" role="img" aria-label="Purdue モデルの層。上からレベル 5 企業ネットワーク、レベル 4 業務システム、レベル 3.5 DMZ、レベル 3 工場の運用、レベル 2 監視制御、レベル 1 基本制御、レベル 0 物理プロセス。レベル 4 と 5 が IT の領域、レベル 0 から 3 が OT の領域で、その間を DMZ が区切る" font-family="sans-serif">
+    <text x="20" y="20" font-size="13" fill="#65717b">IT の領域（企業ゾーン）</text>
+    <rect x="20" y="28" width="300" height="48" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="49" font-size="14" fill="#1a1a1a">レベル 5　企業ネットワーク</text>
+    <text x="32" y="67" font-size="13" fill="#65717b">インターネット接続、全社の基盤</text>
+    <rect x="20" y="82" width="300" height="48" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="103" font-size="14" fill="#1a1a1a">レベル 4　業務システム</text>
+    <text x="32" y="121" font-size="13" fill="#65717b">ERP、メール、事務系の PC</text>
+    <rect x="20" y="142" width="300" height="48" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="32" y="163" font-size="14" fill="#1a1a1a">レベル 3.5　DMZ</text>
+    <text x="32" y="181" font-size="13" fill="#65717b">データの中継サーバー、更新配布</text>
+    <text x="20" y="214" font-size="13" fill="#65717b">OT の領域（製造ゾーン）</text>
+    <rect x="20" y="222" width="300" height="48" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="243" font-size="14" fill="#1a1a1a">レベル 3　工場の運用</text>
+    <text x="32" y="261" font-size="13" fill="#65717b">MES、ヒストリアン、工場全体の管理</text>
+    <rect x="20" y="276" width="300" height="48" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="297" font-size="14" fill="#1a1a1a">レベル 2　監視制御</text>
+    <text x="32" y="315" font-size="13" fill="#65717b">HMI、SCADA、エンジニアリング端末</text>
+    <rect x="20" y="330" width="300" height="48" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="351" font-size="14" fill="#1a1a1a">レベル 1　基本制御</text>
+    <text x="32" y="369" font-size="13" fill="#65717b">PLC、DCS のコントローラー</text>
+    <rect x="20" y="384" width="300" height="48" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="405" font-size="14" fill="#1a1a1a">レベル 0　物理プロセス</text>
+    <text x="32" y="423" font-size="13" fill="#65717b">センサー、アクチュエーター、設備</text>
+    <line x1="340" y1="28" x2="340" y2="130" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="348" y="84" font-size="13" fill="#1a1a1a">IT</text>
+    <line x1="340" y1="222" x2="340" y2="432" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="348" y="332" font-size="13" fill="#1a1a1a">OT</text>
+    <text x="20" y="460" font-size="13" fill="#65717b">※ 資料によってはレベル 4 と 5 をまとめる</text>
+  </svg>
+  <figcaption>Purdue モデルの層。IT と OT の間に DMZ（レベル 3.5）を挟み、直接の通信をさせない。</figcaption>
+</figure>
+
+<h3>各レベルの役割</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>レベル</th><th>役割</th><th>主な機器・システム</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>0</td><td>物理的なプロセスそのもの。測る・動かす</td><td>センサー、モーター、ポンプ、バルブ</td></tr>
+      <tr><td>1</td><td>センサーの値を読み、決まった周期で制御する</td><td>PLC、DCS のコントローラー、安全計装システム</td></tr>
+      <tr><td>2</td><td>一つのエリアやラインを、人が監視・操作する</td><td>HMI、SCADA、エンジニアリング端末</td></tr>
+      <tr><td>3</td><td>工場全体の運用を管理する</td><td>MES、ヒストリアン、工場内のサーバー</td></tr>
+      <tr><td>3.5</td><td>IT と OT の間でデータを受け渡す緩衝地帯</td><td>中継サーバー、ヒストリアンの複製、パッチ配布サーバー</td></tr>
+      <tr><td>4〜5</td><td>企業の業務と全社のネットワーク</td><td>ERP、メール、インターネット接続</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>レベル 3.5 の DMZ：IT と OT を直接つながない</h3>
+
+<p>Purdue モデルの使い方で一番大事なのが、レベル 3.5 の DMZ（非武装地帯）です。<strong>IT 側と OT 側の機器が直接通信しないよう、間に中継の層を置きます</strong>。IT 側は DMZ にある複製や中継サーバーからデータを受け取り、OT 側の機器には直接触れません。</p>
+
+<p>DMZ の層は、元の PERA にはなく、後から OT セキュリティの実務の中で足されたものです。IT の世界で、インターネットと社内ネットワークの間に公開サーバーを置く DMZ と同じ考え方です。具体的な構成はシリーズの 7 本目「<a href="../it-ot-integration/">IT と OT の連携</a>」で扱います。</p>
+
+<h2>ISA-95：機能と時間の単位で分ける</h2>
+
+<p>ISA-95 は、国際計測制御学会（ISA）の規格で、国際規格としては IEC 62264 になっています。企業の業務システムと、工場の制御システムを統合するための規格で、どの層がどの機能を持ち、層の間でどんな情報をやり取りするかを定めています。</p>
+
+<p>ISA-95 の機能階層はレベル 0〜4 の 5 段です。それぞれのレベルが扱う時間の単位が違うことが、このモデルの特徴です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 350" width="400" role="img" aria-label="ISA-95 の機能階層。レベル 4 は事業計画と物流で月から日の単位、レベル 3 は製造オペレーション管理で日から秒の単位、レベル 2 は監視と自動制御で時間から秒未満、レベル 1 は測定と操作で秒から秒未満、レベル 0 は実際の生産プロセス" font-family="sans-serif">
+    <text x="20" y="20" font-size="13" fill="#65717b">レベル</text>
+    <text x="260" y="20" font-size="13" fill="#65717b">扱う時間の単位</text>
+    <rect x="20" y="30" width="230" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="53" font-size="14" fill="#1a1a1a">4　事業計画・物流</text>
+    <text x="32" y="74" font-size="13" fill="#65717b">ERP</text>
+    <text x="260" y="62" font-size="13" fill="#1a1a1a">月・週・日</text>
+    <rect x="20" y="94" width="230" height="56" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="32" y="117" font-size="14" fill="#1a1a1a">3　製造オペレーション管理</text>
+    <text x="32" y="138" font-size="13" fill="#65717b">MES / MOM</text>
+    <text x="260" y="118" font-size="13" fill="#1a1a1a">日・シフト・時</text>
+    <text x="260" y="136" font-size="13" fill="#1a1a1a">分・秒</text>
+    <rect x="20" y="158" width="230" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="181" font-size="14" fill="#1a1a1a">2　監視・自動制御</text>
+    <text x="32" y="202" font-size="13" fill="#65717b">HMI、SCADA</text>
+    <text x="260" y="182" font-size="13" fill="#1a1a1a">時・分・秒</text>
+    <text x="260" y="200" font-size="13" fill="#1a1a1a">秒未満</text>
+    <rect x="20" y="222" width="230" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="245" font-size="14" fill="#1a1a1a">1　測定・操作</text>
+    <text x="32" y="266" font-size="13" fill="#65717b">センサー、アクチュエーター</text>
+    <text x="260" y="254" font-size="13" fill="#1a1a1a">秒・秒未満</text>
+    <rect x="20" y="286" width="230" height="56" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="32" y="309" font-size="14" fill="#1a1a1a">0　実際の生産プロセス</text>
+    <text x="32" y="330" font-size="13" fill="#65717b">設備・材料・製品</text>
+  </svg>
+  <figcaption>ISA-95 の機能階層。上に行くほど、扱う時間の単位が長くなる。</figcaption>
+</figure>
+
+<h3>レベル 1〜2：制御の世界</h3>
+
+<p>レベル 1 と 2 は、設備を実際に動かす制御の層です。ISA-95 は、この部分を生産方式によってバッチ制御・連続制御・ディスクリート制御（個別部品の組立など）に分けるだけで、中身は規定しません。制御の中身は、それぞれの制御システムの領分という扱いです。</p>
+
+<h3>レベル 3：MES / MOM</h3>
+
+<p>レベル 3 は製造オペレーション管理（MOM、Manufacturing Operations Management）の層です。この層を担うシステムは、一般に MES（Manufacturing Execution System、製造実行システム）と呼ばれます。ISA-95 は、レベル 3 の活動を次の 4 つの領域に分けています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>領域</th><th>扱う内容の例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>生産オペレーション</td><td>製造指示の配布、作業の進捗、生産実績の収集</td></tr>
+      <tr><td>保全オペレーション</td><td>設備の点検・修理の計画と記録</td></tr>
+      <tr><td>品質オペレーション</td><td>検査の指示、検査結果の記録、規格外品の扱い</td></tr>
+      <tr><td>在庫オペレーション</td><td>工場内の材料・仕掛品の移動と保管</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>レベル 4：ERP</h3>
+
+<p>レベル 4 は事業計画と物流の層で、ERP が担います。受注から生産計画を立て、資材を手配し、原価や在庫を会計につなげます。ここでは「今月この製品を何個作るか」のように、日から月の単位で考えます。</p>
+
+<h3>ISA-95 の中心はレベル 3 と 4 の境目</h3>
+
+<p>ISA-95 が特に詳しく定めているのは、レベル 4（ERP）とレベル 3（MES）の間でやり取りする情報です。ERP から MES へは生産計画や製品の定義が、MES から ERP へは生産実績や在庫の情報が流れます。このやり取りを XML で表すための形式として、B2MML という実装も公開されています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 230" width="400" role="img" aria-label="レベル 4 の ERP からレベル 3 の MES へ生産計画と製品の定義が流れ、MES から ERP へ生産実績と在庫と設備の状態が流れる" font-family="sans-serif">
+    <defs>
+      <marker id="otpi-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="14" width="360" height="44" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="41" text-anchor="middle" font-size="14" fill="#1a1a1a">レベル 4　ERP</text>
+    <line x1="110" y1="58" x2="110" y2="168" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otpi-arrow)"/>
+    <text x="24" y="98" font-size="13" fill="#1a1a1a">生産計画</text>
+    <text x="24" y="116" font-size="13" fill="#1a1a1a">製品の定義</text>
+    <line x1="290" y1="170" x2="290" y2="60" stroke="#3ea8ff" stroke-width="2" marker-end="url(#otpi-arrow)"/>
+    <text x="300" y="98" font-size="13" fill="#1a1a1a">生産実績</text>
+    <text x="300" y="116" font-size="13" fill="#1a1a1a">在庫</text>
+    <text x="300" y="134" font-size="13" fill="#1a1a1a">設備の状態</text>
+    <rect x="20" y="172" width="360" height="44" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="199" text-anchor="middle" font-size="14" fill="#1a1a1a">レベル 3　MES</text>
+  </svg>
+  <figcaption>ISA-95 が定めるレベル 4 と 3 の間の情報のやり取り（主なものの例）。</figcaption>
+</figure>
+
+<h2>2 つのモデルの関係</h2>
+
+<p>Purdue モデルと ISA-95 は、レベルの番号がほぼ同じ場所を指すように揃っています。そのため「レベル 3」と言えば、どちらのモデルでも MES のある工場運用の層を指します。違いは、何を区切るためのモデルかです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>Purdue モデル</th><th>ISA-95（IEC 62264）</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>主な使われ方</td><td>ネットワークの区切りと通信の制限（セキュリティ）</td><td>業務システムの役割分担と、層の間の情報の定義</td></tr>
+      <tr><td>レベル</td><td>0〜5 と DMZ のレベル 3.5</td><td>0〜4</td></tr>
+      <tr><td>分け方の軸</td><td>機器とネットワークがどこにあるか</td><td>どの機能を担い、どの時間の単位で動くか</td></tr>
+      <tr><td>規格かどうか</td><td>規格ではなく、参照モデル</td><td>国際規格</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>なお、OT セキュリティの国際規格 IEC 62443 は、Purdue のレベルではなく「ゾーン」と「コンジット」でネットワークを区切って考えます。ゾーンを決めるときの出発点として Purdue のレベルがよく使われますが、規格がそれを求めているわけではありません。詳しくはシリーズの 6 本目「<a href="../ot-security-iec62443/">OT セキュリティ</a>」で扱います。</p>
+
+<h2>Purdue モデルの限界</h2>
+
+<p>Purdue モデルは、「データは隣り合うレベルの間だけを順に流れる」という前提で作られています。この前提が、近年の構成では当てはまらない場面が増えています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="従来はデータがレベル 0 から 1、2、3 と順に上がっていく。IIoT ではレベル 0 のセンサーが途中のレベルを飛ばして、直接クラウドにデータを送る" font-family="sans-serif">
+    <defs>
+      <marker id="otpi-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+      <marker id="otpi-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#3ea8ff"/>
+      </marker>
+    </defs>
+    <rect x="250" y="14" width="130" height="40" rx="20" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="315" y="39" text-anchor="middle" font-size="14" fill="#1a1a1a">クラウド</text>
+    <rect x="20" y="64" width="150" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="95" y="87" text-anchor="middle" font-size="13" fill="#1a1a1a">レベル 3</text>
+    <rect x="20" y="124" width="150" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="95" y="147" text-anchor="middle" font-size="13" fill="#1a1a1a">レベル 2</text>
+    <rect x="20" y="184" width="150" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="95" y="207" text-anchor="middle" font-size="13" fill="#1a1a1a">レベル 1</text>
+    <rect x="20" y="244" width="150" height="36" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="95" y="267" text-anchor="middle" font-size="13" fill="#1a1a1a">レベル 0 センサー</text>
+    <line x1="95" y1="244" x2="95" y2="222" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otpi-arrow2)"/>
+    <line x1="95" y1="184" x2="95" y2="162" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otpi-arrow2)"/>
+    <line x1="95" y1="124" x2="95" y2="102" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otpi-arrow2)"/>
+    <path d="M170 262 C 290 262, 315 160, 315 58" fill="none" stroke="#3ea8ff" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#otpi-arrow3)"/>
+    <text x="190" y="294" font-size="13" fill="#1a1a1a">IIoT：途中のレベルを飛ばす</text>
+    <text x="20" y="40" font-size="13" fill="#65717b">従来：順に上がる</text>
+  </svg>
+  <figcaption>従来の流れと IIoT の流れ。センサーのデータが途中のレベルを経由せずにクラウドへ届く。</figcaption>
+</figure>
+
+<ul>
+  <li>IIoT：センサーやエッジ機器が、レベル 1〜3 を経由せずに直接クラウドへデータを送る</li>
+  <li>クラウドの利用：ヒストリアンや MES の一部がクラウドに移り、「レベル 3 は工場の中」という前提が崩れる</li>
+  <li>遠隔保守：メーカーが外部から直接、レベル 1〜2 の機器に接続して診断する</li>
+  <li>仮想化：複数のレベルの機能が、同じサーバー上の仮想マシンやコンテナで動く</li>
+</ul>
+
+<p>こうした変化から、「Purdue モデルはもう古い」という議論もあります。一方で、機器の役割と通信の向きを整理する共通言語としては、2026 年 12 月時点でも広く使われています。今の実務では、Purdue のレベルを出発点にしつつ、IEC 62443 のゾーンとコンジットで、実際の通信経路に合わせて区切りを設計するのが一般的な考え方です。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Purdue モデルと ISA-95 は、工場のシステムを物理に近い層から経営に近い層まで縦に整理する参照モデル</li>
+  <li>Purdue モデルはレベル 0〜5 で、IT と OT の間にレベル 3.5 の DMZ を置き、直接の通信をさせない。主にセキュリティの文脈で使う</li>
+  <li>ISA-95（IEC 62264）はレベル 0〜4 で、上に行くほど扱う時間の単位が長くなる。レベル 3 が MES / MOM、レベル 4 が ERP</li>
+  <li>ISA-95 は特に、ERP と MES の間でやり取りする情報を詳しく定めている</li>
+  <li>IIoT やクラウドで層をまたぐ通信が増え、Purdue モデルの前提は崩れつつある。区切りの設計はゾーンとコンジットで考える</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../ot-overview/">OT の全体像：IT との違い</a></li>
+  <li>OT の階層モデル：Purdue モデルと ISA-95（この記事）</li>
+  <li><a href="../ot-control-components/">制御システムの構成要素：センサー・PLC・DCS・SCADA・HMI</a></li>
+  <li><a href="../industrial-protocols/">産業用の通信プロトコル：Modbus・OPC UA・産業用 Ethernet</a></li>
+  <li><a href="../ot-historian-timeseries/">ヒストリアンと時系列データ</a></li>
+  <li><a href="../ot-security-iec62443/">OT セキュリティ：IEC 62443 とゾーン・コンジット</a></li>
+  <li><a href="../it-ot-integration/">IT と OT の連携：MES・DMZ・エッジ</a></li>
+  <li><a href="../functional-safety/">機能安全：IEC 61508・IEC 61511 と安全計装システム</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://en.wikipedia.org/wiki/Purdue_Enterprise_Reference_Architecture">Purdue Enterprise Reference Architecture（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/ANSI/ISA-95">ANSI/ISA-95（Wikipedia）</a></li>
+  <li><a href="https://www.isa.org/standards-and-publications/isa-standards/isa-95-standard">ISA-95 Standard（ISA）</a></li>
+  <li><a href="https://csrc.nist.gov/pubs/sp/800/82/r3/final">NIST SP 800-82 Rev. 3: Guide to Operational Technology (OT) Security</a></li>
+</ul>

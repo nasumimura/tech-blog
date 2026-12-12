@@ -1,0 +1,345 @@
+<!--
+title: 制御システムの構成要素：センサー・PLC・DCS・SCADA・HMI
+date: 2026-12-12
+tags: [ot, electronics]
+series: OT（制御システム）の基礎
+order: 3
+cover: gear, control-knobs
+summary: 工場やプラントの制御システムを作る機器の役割を整理する。センサーとアクチュエーター、4-20mA とデジタル入出力、PLC のスキャンサイクルと IEC 61131-3 の言語、DCS との違い、広域を監視する SCADA、操作画面とアラームを受け持つ HMI まで。
+-->
+<p>工場やプラントの制御システムは、現場の状態を測るセンサー、判断する制御装置、実際に動かすアクチュエーター、そして人が監視・操作する画面の組み合わせでできています。PLC・DCS・SCADA・HMI といった略語は、この中のどこを受け持つかで名前が分かれています。</p>
+
+<p>この記事では、それぞれの機器の役割と、互いのつながり方を整理します。各機器が階層のどこに位置するかは前の記事「<a href="../ot-purdue-isa95/">OT の階層モデル</a>」、機器どうしの通信は次の記事「<a href="../industrial-protocols/">産業用の通信プロトコル</a>」で扱います。</p>
+
+<h2>制御の基本形：測る・判断する・動かす</h2>
+
+<p>制御システムの最小単位は、1 つの量を目標の値に保つ制御ループです。ここでは、水槽の水位を一定に保つ例で考えます。水位計が水位を測り、制御装置が目標との差を計算し、バルブの開き具合を変えて流入量を調整します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="水位計が水位を測り、制御装置が設定値と比べて操作量を計算し、調節弁の開度を変えて水槽への流入量を調整し、その結果をまた水位計が測るループ" font-family="sans-serif">
+    <defs>
+      <marker id="otcc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="80" y="14" width="240" height="56" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="14" fill="#1a1a1a">制御装置</text>
+    <text x="200" y="58" text-anchor="middle" font-size="13" fill="#65717b">SP と PV の差から MV を計算</text>
+    <rect x="20" y="120" width="150" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="95" y="142" text-anchor="middle" font-size="14" fill="#1a1a1a">水位計</text>
+    <text x="95" y="160" text-anchor="middle" font-size="13" fill="#65717b">センサー</text>
+    <rect x="230" y="120" width="150" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="305" y="142" text-anchor="middle" font-size="14" fill="#1a1a1a">調節弁</text>
+    <text x="305" y="160" text-anchor="middle" font-size="13" fill="#65717b">アクチュエーター</text>
+    <rect x="120" y="230" width="160" height="90" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="122" y="270" width="156" height="48" fill="#ecf5ff"/>
+    <line x1="122" y1="270" x2="278" y2="270" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="200" y="300" text-anchor="middle" font-size="14" fill="#1a1a1a">水槽</text>
+    <line x1="95" y1="120" x2="140" y2="72" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow)"/>
+    <text x="22" y="96" font-size="13" fill="#1a1a1a">PV（測定値）</text>
+    <line x1="260" y1="72" x2="300" y2="118" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow)"/>
+    <text x="292" y="96" font-size="13" fill="#1a1a1a">MV（操作量）</text>
+    <line x1="305" y1="170" x2="262" y2="228" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow)"/>
+    <text x="300" y="206" font-size="13" fill="#65717b">流入量が変わる</text>
+    <line x1="138" y1="228" x2="95" y2="172" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow)"/>
+    <text x="10" y="206" font-size="13" fill="#65717b">水位を測る</text>
+    <text x="20" y="352" font-size="13" fill="#65717b">SP（設定値）は人が画面から与える</text>
+    <text x="20" y="372" font-size="13" fill="#65717b">目標の水位。PV を SP に近づけ続ける</text>
+  </svg>
+  <figcaption>水位を一定に保つ制御ループ。測る（センサー）、判断する（制御装置）、動かす（アクチュエーター）が輪になっている。</figcaption>
+</figure>
+
+<p>制御の分野では、次の 3 つの略語がよく出てきます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>略語</th><th>意味</th><th>水位の例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>PV（Process Value）</td><td>測定した現在の値</td><td>いまの水位</td></tr>
+      <tr><td>SP（Set Point）</td><td>目標の値（設定値）</td><td>保ちたい水位</td></tr>
+      <tr><td>MV（Manipulated Variable）</td><td>制御装置が出す操作量</td><td>バルブの開度</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>PV と SP の差から MV をどう計算するかには、PID 制御がよく使われます。その中身は「<a href="../motors-and-feedback-control/">モーターとフィードバック制御</a>」で扱っているので、ここでは「差を小さくするように MV を出し続ける」とだけ押さえておきます。</p>
+
+<h2>センサーとアクチュエーター：現場の入口と出口</h2>
+
+<h3>センサーは物理量を電気信号に変える</h3>
+
+<p>温度・圧力・流量・水位などを測る機器がセンサーです。プロセス制御の現場では、測定した値を標準の電気信号に変えて送り出す機器を<strong>伝送器（トランスミッター）</strong>と呼び、センサーと一体になっていることが多くあります。</p>
+
+<h3>アクチュエーターは電気信号で物を動かす</h3>
+
+<p>制御装置の出力を受けて、現場の物を実際に動かす機器がアクチュエーター（操作端）です。開度を連続的に変える調節弁、開か閉だけの電磁弁、回転数を変えられるモーターなどがあります。モーターの回転数は、インバーターで電源の周波数を変えて調整するのが一般的です。</p>
+
+<h2>現場の信号：アナログの 4-20mA とデジタル入出力</h2>
+
+<p>センサーやアクチュエーターと制御装置の間は、昔から決まった形式の電気信号でつながっています。大きく分けて、連続的な値を送るアナログ信号と、オンかオフかを送るデジタル信号があります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>代表的な形式</th><th>送るもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>アナログ入力（AI）</td><td>4-20mA の電流</td><td>水位・温度などの測定値</td></tr>
+      <tr><td>アナログ出力（AO）</td><td>4-20mA の電流</td><td>調節弁の開度などの指令</td></tr>
+      <tr><td>デジタル入力（DI）</td><td>DC 24V の接点信号</td><td>スイッチのオン・オフ、機器の運転中・停止中</td></tr>
+      <tr><td>デジタル出力（DO）</td><td>DC 24V やリレー接点</td><td>ポンプの起動・停止、電磁弁の開閉</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>4-20mA が使われる理由</h3>
+
+<p>4-20mA は、測定範囲の下限を 4mA、上限を 20mA の電流で表す方式です。たとえば水位 0〜2m を測るなら、0m が 4mA、1m が 12mA、2m が 20mA になります。電圧ではなく電流で送るのは、配線が長くても抵抗による電圧降下の影響を受けにくく、ノイズにも強いためです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 220" width="400" role="img" aria-label="横軸を電流、縦軸を測定値とする直線。4mA が測定範囲の 0 パーセント、12mA が 50 パーセント、20mA が 100 パーセント。4mA 未満は断線などの異常を示す" font-family="sans-serif">
+    <line x1="50" y1="170" x2="380" y2="170" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="50" y1="170" x2="50" y2="20" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="50" y="20" width="60" height="150" fill="#ecf5ff"/>
+    <line x1="110" y1="170" x2="350" y2="40" stroke="#3ea8ff" stroke-width="2.5"/>
+    <circle cx="110" cy="170" r="4" fill="#1a1a1a"/>
+    <circle cx="230" cy="105" r="4" fill="#1a1a1a"/>
+    <circle cx="350" cy="40" r="4" fill="#1a1a1a"/>
+    <text x="110" y="190" text-anchor="middle" font-size="13" fill="#1a1a1a">4</text>
+    <text x="230" y="190" text-anchor="middle" font-size="13" fill="#1a1a1a">12</text>
+    <text x="350" y="190" text-anchor="middle" font-size="13" fill="#1a1a1a">20</text>
+    <text x="380" y="210" text-anchor="end" font-size="13" fill="#65717b">電流（mA）</text>
+    <text x="242" y="100" font-size="13" fill="#1a1a1a">50%</text>
+    <text x="300" y="36" font-size="13" fill="#1a1a1a">100%</text>
+    <text x="118" y="160" font-size="13" fill="#1a1a1a">0%</text>
+    <text x="56" y="40" font-size="13" fill="#65717b">4mA</text>
+    <text x="56" y="56" font-size="13" fill="#65717b">未満は</text>
+    <text x="56" y="72" font-size="13" fill="#65717b">異常</text>
+    <text x="10" y="210" font-size="13" fill="#65717b">0mA は「断線」と区別できる</text>
+  </svg>
+  <figcaption>4-20mA の対応関係。下限を 0mA ではなく 4mA にしているので、電流が流れていない状態を「測定値 0」ではなく異常として見分けられる。</figcaption>
+</figure>
+
+<p>下限を 4mA にしているのにも理由があります。0mA を下限にすると、「値が 0」なのか「断線して電流が流れていない」のかを区別できません。4mA を下限にすれば、4mA を大きく下回る電流は異常として検出できます。また、2 本の電線で、信号を送りながら伝送器自体への電源も供給する方式（2 線式）が広く使われています。</p>
+
+<div class="note">
+  <p>4-20mA の電流に、デジタルの情報を重ねて送る HART という通信方式もあります。アナログの測定値はそのまま使いながら、機器の設定や診断の情報を同じ配線でやり取りできます。</p>
+</div>
+
+<h2>PLC：決まった手順を高速に繰り返す制御装置</h2>
+
+<p>PLC（Programmable Logic Controller）は、工場の機械や設備を制御するための専用のコンピューターです。もとはリレー（電磁石で接点を切り替える部品）を組み合わせた制御盤を置き換えるために生まれました。振動・温度変化・電気的なノイズのある現場で、何年も止まらずに動くように作られています。</p>
+
+<h3>スキャンサイクル：入力を読み、計算し、出力する</h3>
+
+<p>PLC は、プログラムを 1 回実行して終わるのではなく、同じ処理を一定の周期で繰り返します。この 1 周をスキャン（スキャンサイクル）と呼びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="PLC のスキャンサイクル。入力の読み取り、プログラムの実行、出力の書き込み、通信と自己診断を順に行い、最初に戻って繰り返す" font-family="sans-serif">
+    <defs>
+      <marker id="otcc-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="70" y="14" width="220" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="180" y="36" text-anchor="middle" font-size="14" fill="#1a1a1a">1. 入力を読む</text>
+    <text x="180" y="54" text-anchor="middle" font-size="13" fill="#65717b">全入力の状態をメモリに写す</text>
+    <line x1="180" y1="64" x2="180" y2="88" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow2)"/>
+    <rect x="70" y="90" width="220" height="50" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="180" y="112" text-anchor="middle" font-size="14" fill="#1a1a1a">2. プログラムを実行</text>
+    <text x="180" y="130" text-anchor="middle" font-size="13" fill="#65717b">写した値を使って上から順に</text>
+    <line x1="180" y1="140" x2="180" y2="164" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow2)"/>
+    <rect x="70" y="166" width="220" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="180" y="188" text-anchor="middle" font-size="14" fill="#1a1a1a">3. 出力を書く</text>
+    <text x="180" y="206" text-anchor="middle" font-size="13" fill="#65717b">計算結果をまとめて出力へ</text>
+    <line x1="180" y1="216" x2="180" y2="240" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow2)"/>
+    <rect x="70" y="242" width="220" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="180" y="264" text-anchor="middle" font-size="14" fill="#1a1a1a">4. 通信・自己診断</text>
+    <text x="180" y="282" text-anchor="middle" font-size="13" fill="#65717b">画面との通信、異常の確認</text>
+    <path d="M290 267 H340 V39 H294" fill="none" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow2)"/>
+    <text x="350" y="150" font-size="13" fill="#65717b">繰</text>
+    <text x="350" y="166" font-size="13" fill="#65717b">り</text>
+    <text x="350" y="182" font-size="13" fill="#65717b">返</text>
+    <text x="350" y="198" font-size="13" fill="#65717b">す</text>
+    <text x="20" y="318" font-size="13" fill="#65717b">1 周（スキャンタイム）は数 ms〜数十 ms 程度が多い</text>
+  </svg>
+  <figcaption>PLC のスキャンサイクル。プログラムの実行中に入力が変わっても、その回のスキャンでは最初に読んだ値が使われる。</figcaption>
+</figure>
+
+<p>スキャンの時間はプログラムの大きさで変わり、一般には数ミリ秒から数十ミリ秒程度です。スキャンより短い時間だけ入った信号は取りこぼすことがあるので、そうした信号には専用の高速入力や割り込みを使います。</p>
+
+<h3>プログラムの言語：IEC 61131-3</h3>
+
+<p>PLC のプログラム言語は、国際規格 IEC 61131-3 で定められています。規格には次の言語があり、現場ではラダー図が今も広く使われています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>言語</th><th>形式</th><th>向いている処理</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ラダー図（LD）</td><td>図。リレー回路の見た目</td><td>オン・オフの組み合わせ（インターロックなど）</td></tr>
+      <tr><td>ファンクションブロックダイアグラム（FBD）</td><td>図。部品をつなぐ</td><td>PID などの部品を組み合わせる制御</td></tr>
+      <tr><td>ストラクチャードテキスト（ST）</td><td>文字。Pascal に似た文法</td><td>計算や条件分岐の多い処理</td></tr>
+      <tr><td>シーケンシャルファンクションチャート（SFC）</td><td>図。状態と遷移</td><td>手順を順番に進める制御（工程の切り替え）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>以前はアセンブリ言語に近いインストラクションリスト（IL）も含まれていましたが、2013 年の第 3 版で非推奨になりました。</p>
+
+<p>ラダー図は、左右の縦線を電源の両側に見立て、その間に接点とコイルを並べて書きます。次の図は、起動ボタンを押すとポンプが動き続け、停止ボタンで止まる「自己保持回路」です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 230" width="400" role="img" aria-label="ラダー図の自己保持回路。左の縦線から、起動ボタンの a 接点と、それに並列なポンプ運転の a 接点、続いて停止ボタンの b 接点を通り、ポンプ運転のコイルにつながり、右の縦線へ" font-family="sans-serif">
+    <line x1="20" y1="20" x2="20" y2="170" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="380" y1="20" x2="380" y2="170" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="20" y1="60" x2="80" y2="60" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="80" y1="48" x2="80" y2="72" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="96" y1="48" x2="96" y2="72" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="96" y1="60" x2="160" y2="60" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="88" y="38" text-anchor="middle" font-size="13" fill="#1a1a1a">起動</text>
+    <path d="M40 60 V130 H80" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="80" y1="118" x2="80" y2="142" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="96" y1="118" x2="96" y2="142" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M96 130 H140 V60" fill="none" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="88" y="162" text-anchor="middle" font-size="13" fill="#1a1a1a">ポンプ運転</text>
+    <line x1="160" y1="48" x2="160" y2="72" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="176" y1="48" x2="176" y2="72" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="156" y1="74" x2="180" y2="46" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="168" y="38" text-anchor="middle" font-size="13" fill="#1a1a1a">停止</text>
+    <line x1="176" y1="60" x2="276" y2="60" stroke="#1a1a1a" stroke-width="1.5"/>
+    <path d="M286 46 A16 16 0 0 0 286 74" fill="none" stroke="#3ea8ff" stroke-width="2.5"/>
+    <path d="M306 46 A16 16 0 0 1 306 74" fill="none" stroke="#3ea8ff" stroke-width="2.5"/>
+    <line x1="276" y1="60" x2="282" y2="60" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="310" y1="60" x2="380" y2="60" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="296" y="38" text-anchor="middle" font-size="13" fill="#1a1a1a">ポンプ運転</text>
+    <text x="20" y="196" font-size="13" fill="#65717b">| | は a 接点（押すと閉じる）、斜線入りは b 接点</text>
+    <text x="20" y="216" font-size="13" fill="#65717b">（押すと開く）、( ) はコイル（出力）</text>
+  </svg>
+  <figcaption>自己保持回路。起動ボタンを離しても、並列に入れた「ポンプ運転」の接点が回路を保ち続ける。停止ボタンで回路が切れて止まる。</figcaption>
+</figure>
+
+<h2>DCS：多数の制御ループを統合して扱うシステム</h2>
+
+<p>DCS（Distributed Control System、分散制御システム）は、発電や上下水道のように、温度や流量を絶えず調整し続ける連続プロセスのために発達した制御システムです。数百〜数千の制御ループを扱い、制御装置・操作画面・エンジニアリング用のツールが 1 つのシステムとしてまとまっています。</p>
+
+<p>「分散」は、制御の処理を現場の近くに置いた複数のコントローラーに分け、1 台が止まっても全体が止まらないようにしていることを指します。操作は中央の制御室から一元的に行います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>PLC</th><th>DCS</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>得意な制御</td><td>オン・オフの組み合わせ、機械の動作順序（ディスクリート制御）</td><td>連続量のアナログ制御（プロセス制御）</td></tr>
+      <tr><td>規模</td><td>1 台の機械やラインから</td><td>プラント全体</td></tr>
+      <tr><td>構成</td><td>PLC、画面、ソフトを組み合わせて作る</td><td>制御・画面・データベースが最初から統合</td></tr>
+      <tr><td>冗長化</td><td>必要に応じて構成する</td><td>コントローラーや通信の二重化が標準的</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ただし、この区別は年々あいまいになっています。PLC も PID 制御や二重化に対応し、DCS もディスクリート制御を扱えるようになりました。現在は「どちらの機能があるか」より、システムとしてどこまで統合されているかの違いと考える方が実態に合います。</p>
+
+<h2>SCADA：広い範囲に散らばった設備を監視する</h2>
+
+<p>SCADA（Supervisory Control And Data Acquisition）は、広い地域に散らばった設備を、中央から監視し、データを集め、必要なら遠隔操作するシステムです。上下水道のポンプ場、電力の変電所、パイプラインのように、設備が何 km も離れて点在する場面で使われます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="中央の監視センターに SCADA サーバーと操作画面があり、通信回線を通して、離れた場所にある複数の現場の制御装置とつながっている。現場の制御装置がそれぞれのポンプを直接制御する" font-family="sans-serif">
+    <rect x="90" y="14" width="220" height="60" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="14" fill="#1a1a1a">監視センター</text>
+    <text x="200" y="58" text-anchor="middle" font-size="13" fill="#65717b">SCADA サーバー・操作画面</text>
+    <line x1="200" y1="74" x2="200" y2="110" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="70" y="110" width="260" height="34" rx="17" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="200" y="132" text-anchor="middle" font-size="13" fill="#1a1a1a">通信回線（専用線・無線・広域網）</text>
+    <line x1="110" y1="144" x2="110" y2="180" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="290" y1="144" x2="290" y2="180" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="30" y="180" width="160" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="110" y="202" text-anchor="middle" font-size="14" fill="#1a1a1a">現場 A</text>
+    <text x="110" y="220" text-anchor="middle" font-size="13" fill="#65717b">RTU または PLC</text>
+    <rect x="210" y="180" width="160" height="50" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="290" y="202" text-anchor="middle" font-size="14" fill="#1a1a1a">現場 B</text>
+    <text x="290" y="220" text-anchor="middle" font-size="13" fill="#65717b">RTU または PLC</text>
+    <line x1="110" y1="230" x2="110" y2="250" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="290" y1="230" x2="290" y2="250" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="110" y="268" text-anchor="middle" font-size="13" fill="#1a1a1a">ポンプ・水位計</text>
+    <text x="290" y="268" text-anchor="middle" font-size="13" fill="#1a1a1a">ポンプ・水位計</text>
+    <text x="20" y="292" font-size="13" fill="#65717b">実際の制御は現場の装置が行い、中央は監視と指令</text>
+  </svg>
+  <figcaption>SCADA の構成。離れた現場には RTU（Remote Terminal Unit）や PLC を置き、通信回線で中央とつなぐ。</figcaption>
+</figure>
+
+<p>名前の「Supervisory（監視・監督）」が示すとおり、SCADA の中心は監視とデータ収集です。ミリ秒単位の制御は現場の PLC や RTU が受け持ち、中央は状態の把握や設定値の変更、起動・停止の指令を出します。通信が途切れても現場の制御が続くようにするためです。</p>
+
+<div class="note">
+  <p>工場内の監視ソフトを「SCADA」と呼ぶこともよくあります。本来の意味は広域の監視ですが、実際には「PLC の上に乗る監視・データ収集のソフト」という広い意味で使われることが多いので、文脈で読み分けます。</p>
+</div>
+
+<h2>HMI：人と制御システムの接点</h2>
+
+<p>HMI（Human Machine Interface）は、運転員が設備の状態を見て、操作するための画面です。機械の横に付いたタッチパネルから、制御室に並んだ大きなモニターまで、形はさまざまです。主な機能は次の 4 つです。</p>
+
+<ul>
+  <li>現在値の表示：配管やタンクを模した画面（グラフィック画面）に、水位や温度を表示する</li>
+  <li>操作：設定値の変更、ポンプの起動・停止、自動と手動の切り替え</li>
+  <li>トレンド：測定値の時間変化をグラフで表示する</li>
+  <li>アラーム：異常を知らせ、運転員の確認（アクノリッジ）を記録する</li>
+</ul>
+
+<h3>アラームは「多すぎる」ことが問題になる</h3>
+
+<p>HMI で特に設計が難しいのがアラームです。異常が起きると関連するアラームが一斉に鳴り、運転員が本当に重要なものを見落とす状態（アラームフラッド）が起こりえます。このため、アラームの優先度付けや、意味のないアラームの削減を体系的に行うアラームマネジメントの考え方があり、ISA-18.2 や IEC 62682 として規格化されています。</p>
+
+<p>画面の設計そのものにも指針があります。ISA-101 は、色を異常の表示に絞り、正常時は灰色を基調にするなど、運転員が異常に気づきやすい画面の作り方を示しています。</p>
+
+<h2>構成要素の全体像</h2>
+
+<p>ここまでの機器を、下から上へ積み上げると次のようになります。下ほど現場に近く、速い周期で動き、上ほど人に近く、広い範囲を扱います。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="下から、センサーとアクチュエーター、PLC や DCS のコントローラー、SCADA と HMI の順に積み重なった図。下は現場に近く速い周期、上は人に近く広い範囲" font-family="sans-serif">
+    <defs>
+      <marker id="otcc-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="290" height="70" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="46" font-size="14" fill="#1a1a1a">監視・操作：SCADA、HMI</text>
+    <text x="34" y="68" font-size="13" fill="#65717b">見る・設定値を変える・記録する</text>
+    <rect x="20" y="110" width="290" height="70" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="34" y="136" font-size="14" fill="#1a1a1a">制御：PLC、DCS のコントローラー</text>
+    <text x="34" y="158" font-size="13" fill="#65717b">PV と SP から MV を計算し続ける</text>
+    <rect x="20" y="200" width="290" height="70" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="34" y="226" font-size="14" fill="#1a1a1a">現場：センサー、アクチュエーター</text>
+    <text x="34" y="248" font-size="13" fill="#65717b">測る・動かす（4-20mA、DI/DO）</text>
+    <line x1="350" y1="262" x2="350" y2="30" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#otcc-arrow3)"/>
+    <text x="380" y="292" text-anchor="end" font-size="13" fill="#65717b">人に近い・広い</text>
+  </svg>
+  <figcaption>制御システムの構成要素の積み重なり。前の記事の階層モデルでは、下からレベル 0・1・2 にあたる。</figcaption>
+</figure>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>制御ループは、センサーが測り（PV）、制御装置が目標（SP）との差から操作量（MV）を計算し、アクチュエーターが動かす輪</li>
+  <li>現場の信号は、アナログの 4-20mA と、オン・オフのデジタル入出力が基本。4mA を下限にすることで断線を見分けられる</li>
+  <li>PLC は入力・実行・出力のスキャンサイクルを繰り返す。言語は IEC 61131-3 で、ラダー図が広く使われる</li>
+  <li>DCS は連続プロセス向けに制御・画面・データベースを統合したシステム。PLC との境界はあいまいになっている</li>
+  <li>SCADA は広域に散らばった設備の監視とデータ収集。制御そのものは現場の装置が受け持つ</li>
+  <li>HMI は人との接点。アラームが多すぎないように設計することが重要</li>
+</ul>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://en.wikipedia.org/wiki/Programmable_logic_controller">Programmable logic controller（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/IEC_61131-3">IEC 61131-3（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Distributed_control_system">Distributed control system（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/SCADA">SCADA（Wikipedia）</a></li>
+  <li><a href="https://en.wikipedia.org/wiki/Current_loop">Current loop（Wikipedia）</a></li>
+  <li><a href="../motors-and-feedback-control/">モーターとフィードバック制御（こじログ）</a></li>
+</ul>
