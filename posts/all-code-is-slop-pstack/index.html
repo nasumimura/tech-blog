@@ -1,0 +1,295 @@
+<!--
+title: エージェントのコードを信頼できるものにする：講演「All Code Is Slop」と pstack
+date: 2026-12-13
+tags: [claude-code, testing, code-quality]
+cover: robot, broom, check-mark-button
+summary: Lauren Tan（poteto）の講演「All Code Is Slop (Except Mine)」の主張と、それを実装したスキル集 pstack の構成を整理する。間違いは文章のルールより先にコードとチェックで防ぎ、レビューは検証の証拠で行い、自動化は内側のループが整ってから広げる。
+-->
+<p>コーディングエージェントに大量のコードを書かせると、品質の低いコード（slop、スロップ）が増えやすくなります。この記事では、その問題に正面から答えた講演「All Code Is Slop (Except Mine)」の主張と、講演者が同じ考え方をスキル集として公開した pstack の中身を整理します。</p>
+
+<p>講演は Lauren Tan（poteto）による AI Engineer CODE 2026 での発表です（2026 年 11 月 11 日、YouTube 公開は 11 月 14 日、約 17 分半）。講演の内容は、公開されている字幕と講演ノートをもとにまとめました。pstack は 2026 年 12 月時点のリポジトリ（バージョン 0.15.51）を読んで書いています。</p>
+
+<h2>講演の主張：品質を保ったまま量を増やす</h2>
+
+<p>タイトルの「自分以外のコードは全部スロップ」は、開発者がつい抱く優越感をからかった自嘲です。講演者が本当に言いたいのは、ソフトウェアエンジニアの仕事は「生産性を大きく上げながら、コードの質を保つか、むしろ上げる方法を考えること」だという点です。</p>
+
+<p>そのための答えは、エージェントを盲目的に信じることではありません。<strong>エージェントが正しいことをすると信じられるように、エージェントが働く環境に投資する</strong>、というのが講演の中心です。講演者はこの環境づくりに約 6 か月をかけたと話しています。</p>
+
+<h2>信頼のピラミッド：文章より先にコードで縛る</h2>
+
+<p>講演では、エージェントの環境を 3 つの層に分け、上から順に頼るように説明しています。上の層ほど決定的（毎回同じ結果になる）で、下の層ほど判断に頼ります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="信頼のピラミッド。逆三角形に 3 段の箱を積む。一番上で一番広いのがコード（API 設計、アーキテクチャ、型、lint、テスト）。次が検証（実行時の検証、形式検証）。一番下で一番狭いのが文章のルール（AGENTS.md、スキル）。上ほど決定的、下ほど判断が要る" font-family="sans-serif">
+    <rect x="20" y="20" width="360" height="80" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="48" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">1. コード</text>
+    <text x="200" y="70" text-anchor="middle" font-size="13" fill="#1a1a1a">API 設計・アーキテクチャ・型</text>
+    <text x="200" y="89" text-anchor="middle" font-size="13" fill="#1a1a1a">lint・コンパイラ・テスト</text>
+
+    <rect x="60" y="115" width="280" height="70" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="143" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">2. 検証</text>
+    <text x="200" y="166" text-anchor="middle" font-size="13" fill="#1a1a1a">実行時の検証・形式検証</text>
+
+    <rect x="100" y="200" width="200" height="70" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="228" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">3. 文章のルール</text>
+    <text x="200" y="251" text-anchor="middle" font-size="13" fill="#1a1a1a">AGENTS.md・スキル</text>
+
+    <text x="200" y="298" text-anchor="middle" font-size="13" fill="#65717b">上ほど決定的で、毎回同じように効く</text>
+    <text x="200" y="318" text-anchor="middle" font-size="13" fill="#65717b">下は判断が要るものだけに使う</text>
+  </svg>
+  <figcaption>信頼のピラミッド。普通のピラミッドと逆に、土台になるコードの層が一番広い。</figcaption>
+</figure>
+
+<p>講演で繰り返される一文が、この図の使い方を表しています。「エージェントを直すたびに、ルールや AGENTS.md に 1 行足すのではなく、それを決定的なチェックにできないか考える」。文章の指示はエージェントが読み飛ばせば何も起きませんが、lint や型のエラーは毎回必ず出ます。</p>
+
+<h3>使いこなしに判断が要る API はスロップを生む</h3>
+
+<p>講演のスライドには「Nuance tends to lead to slop」という一文があります。うまく使うのに細かな判断が要るものほど、エージェントに任せると誤用されやすい、という意味です。</p>
+
+<p>例として挙がったのが React の <code>useEffect</code> です。講演者のチームは、自前のクライアント向けフレームワークの内部だけで <code>useEffect</code> を使い、製品コードでは禁止しました。<code>useEffect</code> そのものが悪いのではなく、正しく使う判断をエージェントにさせないよう、判断が要る部分をフレームワークに閉じ込めて、呼び出す側には狭い API だけを見せたということです。こうすると、その種類の誤用はレビューで毎回見つける必要がなくなります。</p>
+
+<p>同じ考え方で、Electron のメインプロセスとレンダラープロセスのコードをディレクトリで分け、レンダラーからメイン側を import できないように依存関係の解析と lint で止めています。境界をレビュアーの記憶ではなく仕組みで守る例です。</p>
+
+<h3>コードベースは庭：悪い前例はコピーされる</h3>
+
+<p>エージェントは、コードベースにある既存の書き方をまねます。古い回避策や使われなくなったコードが残っていると、それが「このプロジェクトの流儀」として次の変更に複製されます。</p>
+
+<p>講演者はこれを庭の雑草にたとえ、エンジニアの役割は庭師であり検証者になっていくと話しています。新しく悪い書き方が入るのをチェックで止め、すでにある悪い前例は消していく、の両方が要ります。</p>
+
+<h3>コメントを禁止して、lint のエラーで直させる</h3>
+
+<p>講演者のチームは、製品コードのコメントの約 99% を禁止したそうです。理由は 3 つあります。コメントは古くなる、何も強制しない、そしてエージェントが「正しいやり方をしなかった理由」を書いて手抜きを正当化する逃げ道になる、という点です。</p>
+
+<p>代わりに、よくある間違いは lint のルールにし、<strong>エラーメッセージに直し方を書く</strong>ようにしています。エージェントはエラーを読んで根本原因を直します。たとえば ESLint では、特定の import を禁止し、代わりに何を使うかをメッセージで伝えられます。</p>
+
+<pre data-file="eslint.config.js"><code class="language-js">export default [
+  {
+    files: ["src/features/**/*.tsx"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        paths: [{
+          name: "react",
+          importNames: ["useEffect"],
+          message: "製品コードでは useEffect を使わない。データの取得は src/lib/data の useQuery を使う。"
+        }],
+        patterns: [{
+          group: ["**/main/**"],
+          message: "renderer から main は import できない。IPC は src/renderer/ipc.ts の関数を使う。"
+        }]
+      }]
+    }
+  }
+];</code></pre>
+
+<p>上のコードは考え方を示すための架空の例です。ポイントは、エラーが「だめ」と言うだけでなく、使うべきファイルや関数の名前まで示していることです。</p>
+
+<h2>レビューは検証の証拠で行う</h2>
+
+<p>講演者のコードレビューは、差分を 1 行ずつ読むことから、エージェントが出した検証の証拠（動画、スクリーンショット、図、形式検証の結果）を見ることに移っています。コードを書くことはもう一番難しい部分ではなく、確かめることがボトルネックだという認識です。</p>
+
+<p>実行時の検証では、ユーザーから見た機能の一覧（feature map）を用意し、専用の CLI や Chrome DevTools Protocol を使って、エージェントが実際のアプリをユーザーと同じように操作できるようにしています。操作の結果は動画やスクリーンショットとして残ります。</p>
+
+<p>さらに強い手段として、TLA+ によるモデル検査、Lean による証明、UI のプロパティベーステストも試しています。いくつかバグを見つけたものの、講演者自身は銀の弾丸ではなく道具の 1 つという位置づけで、E2E テストの代わりになるとは言っていません。トークンの大半を検証に使っている、という話も出てきます。</p>
+
+<h2>自動化は内側のループが整ってから</h2>
+
+<p>講演の後半の警告は「内側のループがスロップを生むなら、そのループを自動化してもスロップが増えるだけ」というものです。並列化や夜間の自動実行は、1 つの変更を書いて確かめる流れが信頼できるようになってから広げます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 340" width="400" role="img" aria-label="内側のループと外側のループ。先に内側のループ（書く、検証する、直す）を整える。整ってから外側のループ（並列のエージェント、夜間の実行、リリースごとの自動 fuzz と修正 PR）に広げる。内側がスロップを生むまま自動化すると、スロップが速く増えるだけ" font-family="sans-serif">
+    <defs>
+      <marker id="slop-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="20" y="24" font-size="14" font-weight="700" fill="#1a1a1a">先に：内側のループ</text>
+    <rect x="20" y="36" width="360" height="100" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="66" text-anchor="middle" font-size="13" fill="#1a1a1a">1 つの変更を書く → 実際に動かして検証する</text>
+    <text x="200" y="90" text-anchor="middle" font-size="13" fill="#1a1a1a">→ チェックのエラーを読んで直す</text>
+    <text x="200" y="118" text-anchor="middle" font-size="13" fill="#65717b">コード・lint・検証の仕組みで品質が決まる</text>
+
+    <line x1="200" y1="142" x2="200" y2="180" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#slop-arrow)"/>
+    <text x="212" y="166" font-size="13" fill="#1a1a1a">整ってから</text>
+
+    <text x="20" y="204" font-size="14" font-weight="700" fill="#1a1a1a">後で：外側のループ</text>
+    <rect x="20" y="216" width="360" height="74" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="246" text-anchor="middle" font-size="13" fill="#1a1a1a">並列のエージェント・夜間の実行</text>
+    <text x="200" y="270" text-anchor="middle" font-size="13" fill="#1a1a1a">リリースごとの自動 fuzz と修正 PR</text>
+
+    <text x="200" y="314" text-anchor="middle" font-size="13" fill="#65717b">順番を逆にすると、スロップが速く増えるだけ</text>
+  </svg>
+  <figcaption>自動化の順番。内側のループの質が、外側でそのまま増幅される。</figcaption>
+</figure>
+
+<p>講演者のチームでは、土台が整ったあとで、リリースのたびにエージェントがアプリ全体をユーザーのように使って fuzz し、見つけたバグの修正 PR を開き、自動でマージするところまで進めています。</p>
+
+<p>講演で紹介された数字は次のとおりです。いずれも講演者の自己申告で、外部から確かめられるものではありません。</p>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>項目</th><th>講演での説明</th></tr></thead>
+  <tbody>
+    <tr><td>講演者個人の PR</td><td>前月に本番へ約 3,000 件</td></tr>
+    <tr><td>チーム全体の PR</td><td>1 か月で約 11,000 件、約 227 人が貢献</td></tr>
+    <tr><td>revert の割合</td><td>約 0.5%</td></tr>
+    <tr><td>製品の性能</td><td>起動や入力、チャットの切り替えなどが以前より速くなった</td></tr>
+  </tbody>
+</table></div>
+
+<div class="note">revert の割合が低くても、不具合が少ないとは限りません。revert せずに別の PR で直したバグはこの数字に入らないからです。PR の件数も量の指標で、質の指標ではありません。</div>
+
+<h2>pstack：講演の考え方をスキルにしたもの</h2>
+
+<p>pstack は、講演者が日々使っているスキルをまとめたプラグインで、Cursor の公式プラグイン集（<code>cursor/plugins</code> リポジトリの <code>pstack</code> フォルダ）に MIT ライセンスで公開されています。README の一文「速く進みたいなら、まず深く進め（if you want to go fast, go deep first）」が全体の方針です。目標はコードの行数を増やすことではなく、少なくて質の高いコードを書くことだと明記されています。</p>
+
+<p>Cursor 向けに作られていますが、Claude Code でもプラグインとして入れられます。Claude Code 版は Cursor 版から自動生成されていて、Cursor にしかない機能を使う手順は 1 行の注記を出して飛ばします。</p>
+
+<pre><code class="language-bash"># Claude Code の中で実行する
+/plugin marketplace add cursor/plugins
+/plugin install pstack@cursor-plugins
+
+# モデルの割り当てを選ぶ（初回）
+/pstack:setup-pstack</code></pre>
+
+<p>Claude Code ではプラグインのコマンドに名前の接頭辞が付くため、<code>/poteto-mode</code> は <code>/pstack:poteto-mode</code> になります。</p>
+
+<h3>入口は poteto-mode の 1 つだけ</h3>
+
+<p>pstack には 60 のスキルがありますが、普段使うのは <code>/poteto-mode</code> だけで足りるように作られています。依頼を読んで 22 種類のプレイブック（作業手順書）から合うものを選び、その手順を ToDo リストに写し、手順に応じてほかのスキルを呼び出します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="poteto-mode の流れ。依頼を受け取り、原則の一覧を読み、22 種類のプレイブックから合うものを選ぶ。手順を ToDo リストに写し、手順ごとに必要なスキルを呼び出す。最後に検証の証拠と、どの原則がどの判断を変えたかを添えて報告する" font-family="sans-serif">
+    <defs>
+      <marker id="slop-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="50" y="10" width="300" height="46" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="31" text-anchor="middle" font-size="13" fill="#1a1a1a">依頼：目標と「完了」の確かめ方</text>
+    <text x="200" y="48" text-anchor="middle" font-size="13" fill="#65717b">例：再現してから直し、検証して</text>
+    <line x1="200" y1="56" x2="200" y2="78" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#slop-arrow2)"/>
+
+    <rect x="50" y="80" width="300" height="46" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="101" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">/poteto-mode</text>
+    <text x="200" y="118" text-anchor="middle" font-size="13" fill="#1a1a1a">原則の一覧を読む</text>
+    <line x1="200" y1="126" x2="200" y2="148" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#slop-arrow2)"/>
+
+    <rect x="50" y="150" width="300" height="46" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="171" text-anchor="middle" font-size="13" fill="#1a1a1a">プレイブックを選ぶ（22 種類）</text>
+    <text x="200" y="188" text-anchor="middle" font-size="13" fill="#65717b">バグ修正・機能追加・調査・性能 など</text>
+    <line x1="200" y1="196" x2="200" y2="218" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#slop-arrow2)"/>
+
+    <rect x="50" y="220" width="300" height="36" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="243" text-anchor="middle" font-size="13" fill="#1a1a1a">手順を ToDo リストにそのまま写す</text>
+    <line x1="200" y1="256" x2="200" y2="278" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#slop-arrow2)"/>
+
+    <rect x="50" y="280" width="300" height="46" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="301" text-anchor="middle" font-size="13" fill="#1a1a1a">手順ごとにスキルを呼ぶ</text>
+    <text x="200" y="318" text-anchor="middle" font-size="13" fill="#65717b">architect・tdd・interrogate など</text>
+    <line x1="200" y1="326" x2="200" y2="348" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#slop-arrow2)"/>
+
+    <rect x="50" y="350" width="300" height="56" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="372" text-anchor="middle" font-size="13" fill="#1a1a1a">報告：検証の証拠と、</text>
+    <text x="200" y="392" text-anchor="middle" font-size="13" fill="#1a1a1a">どの原則がどの判断を変えたか</text>
+  </svg>
+  <figcaption>poteto-mode の流れ。手順の組み立てはプレイブックが持ち、人は目標と完了条件だけを渡す。</figcaption>
+</figure>
+
+<p>たとえばバグ修正のプレイブックは、自分で再現する、仮説を立てて二分探索で原因を絞る、修正を計画する、同じ方法で再現が消えたことを確かめる、失敗するテストを修正より先にコミットする、PR を開く、という順になっています。「効くかもしれない」念のための変更は仮説であって修正ではないので出荷しない、とまで書かれています。</p>
+
+<h3>依頼に書くこと、書かないこと</h3>
+
+<p>pstack のガイドは、依頼（プロンプト）に入れるとよいものを 5 つ挙げています。</p>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>入れるもの</th><th>内容</th></tr></thead>
+  <tbody>
+    <tr><td>目標</td><td>何がおかしいか、何がほしいか</td></tr>
+    <tr><td>完了の確かめ方</td><td>合格か不合格かが決まるもの。「良くして」は確かめ方にならない</td></tr>
+    <tr><td>見たい証拠</td><td>実際のコマンド出力、操作の動画、保存された値、前後の数字</td></tr>
+    <tr><td>分かっていること</td><td>症状、再現手順、ログの行、リンク</td></tr>
+    <tr><td>本当の制約</td><td>「先に再現」「まだコードは変えない」「振る舞いは変えない」など</td></tr>
+  </tbody>
+</table></div>
+
+<p>逆に、やり方（どのスキルをどの順で使うか）と、最初から自分の原因の見立てを書くのは避けるよう勧めています。手順はプレイブックが持っているので、手書きの手順は順番を崩しがちです。見立てを先に言うと、エージェントの探索がそこに狭まります。</p>
+
+<h3>原則は「名前で舵を切る」ための語彙</h3>
+
+<p>pstack には 24 の原則が、それぞれ独立したスキルとして入っています。<code>/poteto-mode</code> は作業の始めに原則の一覧を読み、当てはまるものを適用し、返答の中で「どの原則がどの判断を変えたか」を書きます。</p>
+
+<p>人は原則を呼び出すのではなく、名前で作業の向きを変えるのに使います。たとえば「Prove It Works を適用して。実際の取り込みを動かして、書き込まれたレコードを見せて」と一言いえば、ビルドが通っただけで完了とするのをやめさせられます。</p>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>分類</th><th>代表的な原則</th></tr></thead>
+  <tbody>
+    <tr><td>中核（10）</td><td>Laziness Protocol（削除と最小の変更を選ぶ）、Subtract Before You Add（足す前に削る）、Build the Lever（作業を手でやらず、再実行できるスクリプトを作る）</td></tr>
+    <tr><td>アーキテクチャ（6）</td><td>Type System Discipline（不正な状態を型で表せなくする）、Boundary Discipline（検証は境界で行い、内側は型を信じる）</td></tr>
+    <tr><td>検証（5）</td><td>Prove It Works（代理ではなく本物で確かめる）、Fix Root Causes（再現して原因まで遡る）、Test Behavior, Not Implementation</td></tr>
+    <tr><td>委任（2）</td><td>Guard the Context Window（大量の読み込みはサブエージェントに任せる）、Never Block on the Human（元に戻せる作業は聞かずに進める）</td></tr>
+    <tr><td>メタ（1）</td><td>Encode Lessons in Structure（同じ指示を 2 回書いたら、lint・チェック・スクリプトにする）</td></tr>
+  </tbody>
+</table></div>
+
+<p>最後の Encode Lessons in Structure が、講演の「ルールに 1 行足す前に決定的なチェックにする」をそのまま原則にしたものです。構造で直せるなら構造の修正だけを使い、指示の文章は症状にすぎない、と書かれています。</p>
+
+<h3>講演の考え方とスキルの対応</h3>
+
+<p>講演で話された考え方の多くは、pstack の個別のスキルとして実行できる形になっています。</p>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>講演の考え方</th><th>対応するスキル</th></tr></thead>
+  <tbody>
+    <tr><td>直すたびにチェックにする</td><td><code>/correct</code>：履歴から繰り返される間違いを探し、アーキテクチャ、型、lint、テスト、文章の順に、効く一番上の層で防ぐ</td></tr>
+    <tr><td>コメントを逃げ道にしない</td><td><code>/no-comments</code>：レビュー前にコメントを削り、コメントで主張していた制約をコードで強制する案を出す</td></tr>
+    <tr><td>実際のアプリで確かめる</td><td><code>/create-verification-skill</code>：起動・操作・証拠の取得・後片付けの手順と feature map を、そのプロジェクト専用のスキルとして作る。<code>/maintain-verification-skill</code> で実物とのずれを直す</td></tr>
+    <tr><td>形式検証</td><td><code>/statechart</code>：TLA+ のモデルを TLC で検査し（Lean 4 の証明にも対応）、結果を Mermaid の状態図として描く</td></tr>
+    <tr><td>証拠のある指摘だけ残す</td><td><code>/interrogate</code>：複数のモデルに変更を壊させ、実行して再現できた指摘だけを残す</td></tr>
+    <tr><td>並列化</td><td><code>/swarm</code>（担当を分けて並列に作業し 1 つの報告にまとめる）、<code>/arena</code>（同じ課題を並列に解かせ、良いところを組み合わせる）</td></tr>
+  </tbody>
+</table></div>
+
+<p><code>/correct</code> の前提は特に講演の考え方を表しています。「すべての貢献者は、開いたファイルしか見ず、一番近い例をまね、コンパイルが通る最短の道を選ぶエージェントだと考える。1 ファイルから見て正しそうな変更が、リポジトリ全体でも正しくなるように設計する」。新しいチェックは、過去に実際にあった間違いで失敗することを確かめてから入れます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 360" width="400" role="img" aria-label="繰り返される間違いをどの層で防ぐかの順番。1 アーキテクチャで消す、2 型で書けなくする、3 直し方を示す lint や CI、4 振る舞いのテスト、5 最後に文章のルール。上でできなければ次の層に下がる" font-family="sans-serif">
+    <text x="20" y="22" font-size="14" font-weight="700" fill="#1a1a1a">同じ間違いが 2 回起きたら</text>
+    <rect x="20" y="36" width="360" height="44" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="36" y="63" font-size="13" fill="#1a1a1a">1. アーキテクチャで消す（正しい道を 1 つに）</text>
+    <rect x="20" y="92" width="360" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="119" font-size="13" fill="#1a1a1a">2. 型で書けなくする</text>
+    <rect x="20" y="148" width="360" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="175" font-size="13" fill="#1a1a1a">3. lint・CI（エラーに直し方を書く）</text>
+    <rect x="20" y="204" width="360" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="231" font-size="13" fill="#1a1a1a">4. 振る舞いのテスト</text>
+    <rect x="20" y="260" width="360" height="44" rx="6" fill="#ffffff" stroke="#65717b" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="36" y="287" font-size="13" fill="#65717b">5. 文章のルール（判断が要るものだけ）</text>
+    <text x="20" y="334" font-size="13" fill="#65717b">上の層でできないときだけ、次の層に下がる</text>
+  </svg>
+  <figcaption>/correct が間違いを防ぐ層を選ぶ順番。信頼のピラミッドを、作業の手順にしたもの。</figcaption>
+</figure>
+
+<h2>自分の環境に持ち帰るときの見方</h2>
+
+<p>講演の事例は、大きなチームが自前のフレームワークを持っている環境の話です。<code>useEffect</code> の禁止やコメントの 99% 禁止は、その環境での選択であって、どのプロジェクトにも当てはまる規則ではありません。</p>
+
+<p>持ち帰れるのは、具体的な規則よりも判断の順番です。エージェントを同じことで 2 回直したら、AGENTS.md や CLAUDE.md に書き足す前に、その間違いをアーキテクチャ・型・lint・テストのどこかで止められないかを考えます。そして「完了」を、エージェントが自分で実行できる検証として渡します。テストを中心にした進め方は「<a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>講演の主張は、エージェントを盲信するのではなく、正しく動くと信じられる環境に投資すること</li>
+  <li>環境は「コード → 検証 → 文章のルール」の順に頼る。間違いを直すたびに、文章ではなく決定的なチェックにできないか考える</li>
+  <li>判断が要る API は誤用されやすいので、フレームワークに閉じ込めて狭い API だけを見せる。悪い前例はまねされるので消していく</li>
+  <li>レビューは差分を読むことから、動画やスクリーンショットなどの検証の証拠を見ることに移る</li>
+  <li>並列化や自動マージは、1 つの変更を書いて確かめる内側のループが信頼できてから広げる</li>
+  <li>pstack は、この考え方を <code>/poteto-mode</code>、22 のプレイブック、24 の原則、<code>/correct</code> や <code>/create-verification-skill</code> などのスキルとして実装したもの</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.youtube.com/watch?v=O_zcc6Xl12g">All Code Is Slop (Except Mine) — Lauren Tan（AI Engineer 公式 YouTube）</a></li>
+  <li><a href="https://ai.engineer/code/2026/talks/lauren-tan">AI Engineer CODE 2026 の講演ページ</a></li>
+  <li><a href="https://github.com/cursor/plugins/tree/main/pstack">pstack（cursor/plugins リポジトリ）</a></li>
+  <li><a href="https://github.com/cursor/plugins/tree/main/pstack/docs/guide">pstack guide（使い方のガイド）</a></li>
+</ul>
