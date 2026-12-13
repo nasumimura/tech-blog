@@ -1,0 +1,252 @@
+<!--
+title: Cloudflare Workers でリクエストとレスポンスを加工する：オリジンの切り替え・ヘッダー・HTMLRewriter
+date: 2026-12-13
+tags: [cloudflare, edge, http]
+series: Cloudflare Workers
+order: 4
+cover: left-right-arrow, pencil
+summary: 既存サイトの前に Worker を置いて、リクエストとレスポンスを途中で加工するパターンのまとめ。Request と Response を作り直す理由、オリジンの切り替え、リダイレクト、ヘッダーの操作、HTMLRewriter による HTML の書き換え、前段での認証チェックを扱う。
+-->
+<p>Workers のいちばん基本的な使い方は、既存の Web サイトの前に立って、行き来するリクエストとレスポンスを途中で加工することです。オリジン（元のサーバー）には手を入れずに、振り分け、ヘッダーの追加、HTML の書き換え、簡単な認証などを足せます。</p>
+
+<p>この記事では、そのためのよく使うパターンを整理します。Worker の作り方は「<a href="../workers-wrangler-basics/">Wrangler で最初の Worker を作る</a>」を参照してください。</p>
+
+<h2>前に立つ Worker の基本形</h2>
+
+<p>既存サイトの前に Worker を置くには、Cloudflare に登録したドメインに<strong>ルート</strong>（URL のパターン）を設定し、そこに Worker を割り当てます。ルートに合うリクエストは、オリジンに届く前に Worker を通ります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 360" width="400" role="img" aria-label="前に立つ Worker の基本形。利用者のリクエストを Worker が受け取り、リクエストを加工してオリジンに送り、返ってきたレスポンスを加工して利用者に返す" font-family="sans-serif">
+    <defs>
+      <marker id="rr-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="50" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="41" font-size="15" font-weight="700" text-anchor="middle" fill="#1a1a1a">利用者</text>
+    <line x1="150" y1="62" x2="150" y2="98" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#rr-a)"/>
+    <line x1="250" y1="98" x2="250" y2="62" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#rr-a)"/>
+    <rect x="10" y="102" width="380" height="146" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="128" font-size="15" font-weight="700" fill="#1a1a1a">Worker（ルートに割り当て）</text>
+    <text x="24" y="154" font-size="13" fill="#1a1a1a">行き：振り分け、URL の書き換え、認証チェック</text>
+    <text x="24" y="178" font-size="13" fill="#1a1a1a">帰り：ヘッダーの追加・削除、HTML の書き換え</text>
+    <text x="24" y="202" font-size="13" fill="#65717b">オリジンに送らず、その場で返すこともできる</text>
+    <text x="24" y="226" font-size="13" fill="#65717b">（リダイレクト、401、メンテナンス表示など）</text>
+    <line x1="150" y1="250" x2="150" y2="286" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#rr-a)"/>
+    <line x1="250" y1="286" x2="250" y2="250" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#rr-a)"/>
+    <rect x="10" y="290" width="380" height="60" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="316" font-size="15" font-weight="700" text-anchor="middle" fill="#1a1a1a">オリジン</text>
+    <text x="200" y="338" font-size="13" text-anchor="middle" fill="#65717b">既存のサーバー（手を入れない）</text>
+  </svg>
+  <figcaption>前に立つ Worker の基本形。行きと帰りの両方で加工できる。</figcaption>
+</figure>
+
+<p>何もしない Worker は次のようになります。届いたリクエストをそのままオリジンに送り、返ってきたレスポンスをそのまま返します。ここに加工を足していきます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request) {
+    return fetch(request);
+  },
+};</code></pre>
+
+<div class="note">
+  <p>ルートで割り当てた Worker の中から同じ URL に <code>fetch(request)</code> すると、Worker をもう一度通らず、オリジンに届きます。Worker 自体をアプリの本体にする場合は、ルートではなくカスタムドメインで公開します。</p>
+</div>
+
+<h2>Request と Response は作り直して書き換える</h2>
+
+<p>ハンドラーに渡される <code>request</code> は書き換えできません。URL やヘッダーを変えたいときは、元のリクエストをもとに新しい <code>Request</code> を作ります。</p>
+
+<p><code>fetch()</code> で受け取ったレスポンスのヘッダーも、そのままでは変えられません。<code>new Response(元の本文, 元のレスポンス)</code> で作り直すと、ヘッダーを変えられるコピーになります。本文はストリームのまま渡るので、大きなレスポンスでもメモリに全部読み込みません。</p>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request) {
+    // 行き：URL を書き換えた新しいリクエストを作る
+    const url = new URL(request.url);
+    url.pathname = "/v2" + url.pathname;
+    const originRequest = new Request(url, request);
+
+    // 帰り：ヘッダーを変えられるコピーを作る
+    const originResponse = await fetch(originRequest);
+    const response = new Response(originResponse.body, originResponse);
+    response.headers.set("X-Served-By", "edge");
+    return response;
+  },
+};</code></pre>
+
+<h2>オリジンを切り替える</h2>
+
+<p>パスやヘッダー、利用者の国などを見て、送り先のオリジンを変えられます。たとえば <code>/api/</code> だけ別のサーバーに送る、新しいサーバーへ一部の URL から少しずつ移す、といった使い方です。</p>
+
+<p>リクエストには Cloudflare が付ける <code>request.cf</code> という情報があります。国（<code>country</code>）、都市（<code>city</code>）、受けた拠点（<code>colo</code>）などが入っていて、振り分けに使えます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+
+    // パスで振り分ける
+    if (url.pathname.startsWith("/api/")) {
+      url.hostname = "api-origin.example.com";
+      return fetch(new Request(url, request));
+    }
+
+    // 国で振り分ける（cf.country は ISO の 2 文字の国コード）
+    if (request.cf?.country === "JP") {
+      url.hostname = "jp-origin.example.com";
+      return fetch(new Request(url, request));
+    }
+
+    return fetch(request);
+  },
+};</code></pre>
+
+<h3>簡単な負荷分散とフェイルオーバー</h3>
+
+<p>オリジンが複数あるなら、Worker の中でどこに送るかを決めて、簡単な負荷分散ができます。送った先がエラーを返したら別のオリジンに送り直す、というフェイルオーバーも数行で書けます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">const ORIGINS = ["a.example.com", "b.example.com"];
+
+export default {
+  async fetch(request) {
+    // ランダムに 1 つ選び、失敗したらもう一方に送り直す
+    const first = Math.floor(Math.random() * ORIGINS.length);
+    const order = [ORIGINS[first], ORIGINS[1 - first]];
+
+    for (const host of order) {
+      const url = new URL(request.url);
+      url.hostname = host;
+      try {
+        const res = await fetch(new Request(url, request));
+        if (res.status &lt; 500) return res;
+      } catch (e) {
+        // 接続できなければ次へ
+      }
+    }
+    return new Response("Service Unavailable", { status: 503 });
+  },
+};</code></pre>
+
+<div class="note warn">
+  <p>この書き方では、リクエストの本文（POST の中身など）は 1 回しか読めないので、本文のあるリクエストを送り直すときは注意が必要です。また、オリジンの死活監視やセッションの固定まで必要なら、Cloudflare の Load Balancing のような専用の製品を使う方が確実です。</p>
+</div>
+
+<h2>リダイレクトする</h2>
+
+<p>オリジンに送らずに、Worker がその場で応答を返すこともできます。よくあるのがリダイレクトです。URL の引っ越しや、古いパスから新しいパスへの案内を、オリジンの設定を変えずに書けます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">const MOVED = {
+  "/old-page": "/new-page",
+  "/blog": "/articles",
+};
+
+export default {
+  async fetch(request) {
+    const url = new URL(request.url);
+    const to = MOVED[url.pathname];
+    if (to) {
+      return Response.redirect(new URL(to, url), 301);
+    }
+    return fetch(request);
+  },
+};</code></pre>
+
+<p>決まった URL の付け替えだけなら、Cloudflare の Redirect Rules（ダッシュボードで設定するルール）でもできます。条件が複雑なとき、ほかの処理と一緒にしたいときに Worker を使います。</p>
+
+<h2>ヘッダーを操作する</h2>
+
+<p>レスポンスのヘッダーを足したり消したりするのは、Worker の定番の使い方です。たとえば、すべてのページにセキュリティ関連のヘッダーを付け、オリジンのソフトウェア名がわかるヘッダーを消します。</p>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request) {
+    const res = await fetch(request);
+    const response = new Response(res.body, res);
+
+    response.headers.set("Strict-Transport-Security", "max-age=31536000");
+    response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    response.headers.delete("X-Powered-By");
+
+    return response;
+  },
+};</code></pre>
+
+<p>Workers の <code>Headers</code> は Web 標準とほぼ同じですが、<code>Set-Cookie</code> だけは扱いが違います。複数の <code>Set-Cookie</code> を読むときは <code>headers.getAll("Set-Cookie")</code> を使います。<code>get()</code> だとカンマでつながった 1 つの文字列になり、日付にカンマを含む Cookie を正しく分けられないためです。</p>
+
+<h2>HTMLRewriter で HTML を書き換える</h2>
+
+<p>HTMLRewriter は、HTML を流れてくるそばから解析して書き換える、Workers 独自の API です。CSS セレクターで要素を指定し、属性を変える、要素の前後に HTML を足す、要素を消す、といった操作ができます。</p>
+
+<p>HTML を文字列として全部読み込んでから置換するのと違い、ストリームのまま処理します。そのため、大きなページでもメモリをあまり使わず、利用者には先頭から順に届きます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">class AddBanner {
+  element(element) {
+    // body の先頭にお知らせを差し込む
+    element.prepend('&lt;div class="notice"&gt;メンテナンスのお知らせ&lt;/div&gt;', { html: true });
+  }
+}
+
+class RewriteLink {
+  element(element) {
+    // 古いドメインへのリンクを新しいドメインに付け替える
+    const href = element.getAttribute("href");
+    if (href?.startsWith("https://old.example.com")) {
+      element.setAttribute("href", href.replace("old.example.com", "www.example.com"));
+    }
+  }
+}
+
+export default {
+  async fetch(request) {
+    const res = await fetch(request);
+    const type = res.headers.get("Content-Type") ?? "";
+    if (!type.includes("text/html")) return res;
+
+    return new HTMLRewriter()
+      .on("body", new AddBanner())
+      .on("a[href]", new RewriteLink())
+      .transform(res);
+  },
+};</code></pre>
+
+<p>使いどころは、お知らせの差し込み、リンクの付け替え、A/B テストで表示を変える、解析用のタグを足す、などです。HTML 以外のレスポンス（画像や JSON）には使わないよう、<code>Content-Type</code> を見て分けます。</p>
+
+<h2>前段で認証をチェックする</h2>
+
+<p>オリジンに届く前に、Worker で簡単な認証をかけることもできます。たとえば API キーのヘッダーを確かめ、合わなければその場で 401 を返します。オリジンには正しいリクエストだけが届くので、オリジン側の負荷も減ります。</p>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request, env) {
+    const given = request.headers.get("X-Api-Key") ?? "";
+    const enc = new TextEncoder();
+    const a = enc.encode(given);
+    const b = enc.encode(env.API_KEY); // シークレットとして登録しておく
+
+    // 長さが違えば不一致。同じなら時間差の出ない比較をする
+    const ok = a.byteLength === b.byteLength &amp;&amp; crypto.subtle.timingSafeEqual(a, b);
+    if (!ok) {
+      return new Response("Unauthorized", { status: 401 });
+    }
+    return fetch(request);
+  },
+};</code></pre>
+
+<p><code>crypto.subtle.timingSafeEqual</code> は Workers が独自に足している関数で、比較にかかる時間から正解を推測される攻撃を防ぎます。社員だけが使う画面を守るような、ID 基盤と連携したログインが必要な場合は、自分で書くより Cloudflare Access を前に置く方が安全です。Access については「<a href="../workers-production-ops/">本番運用</a>」で扱います。認証そのものの考え方は「<a href="../authn-authz-overview/">認証と認可の全体像</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>既存サイトの前に立つ Worker は、ルートに割り当てて、行きと帰りの両方で加工する</li>
+  <li><code>request</code> と <code>fetch()</code> のレスポンスはそのままでは書き換えられない。<code>new Request</code> と <code>new Response(body, res)</code> で作り直す</li>
+  <li>パスや <code>request.cf.country</code> でオリジンを振り分けられる。簡単なフェイルオーバーも書ける</li>
+  <li>リダイレクトや 401 は、オリジンに送らずその場で返せる</li>
+  <li>HTML の書き換えは HTMLRewriter で、ストリームのまま行う</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developers.cloudflare.com/workers/runtime-apis/request/">Request（cf プロパティを含む）</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/runtime-apis/headers/">Headers</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/runtime-apis/html-rewriter/">HTMLRewriter</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/runtime-apis/web-crypto/">Web Crypto（timingSafeEqual）</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/configuration/routing/">Routes and domains</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/examples/">Workers の例（Examples）</a></li>
+</ul>

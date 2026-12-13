@@ -1,0 +1,214 @@
+<!--
+title: Cloudflare Workers の V8 isolate：速く起動するしくみと制限
+date: 2026-12-13
+tags: [cloudflare, edge, serverless]
+series: Cloudflare Workers
+order: 2
+cover: high-voltage, stopwatch
+summary: Workers がコンテナではなく V8 の isolate でコードを動かすしくみと、そこから来る制約（CPU 時間、メモリ、サブリクエスト、グローバル変数の扱い）、使える API と言語、料金の考え方をまとめる。
+-->
+<p>Cloudflare Workers の速さも、できないことも、ほとんどは「コードを V8 の isolate で動かす」という 1 つの設計から来ています。この記事では、isolate とは何かを整理したうえで、そこから生まれる制限と、コードを書くときの注意をまとめます。</p>
+
+<p>全体の位置づけは「<a href="../cloudflare-workers-overview/">Cloudflare Workers の全体像</a>」を、実際の作り方は「<a href="../workers-wrangler-basics/">Wrangler で最初の Worker を作る</a>」を参照してください。</p>
+
+<h2>isolate は、1 つの V8 の中に作る小さな実行場所</h2>
+
+<p>V8 は Chrome や Node.js が使っている JavaScript エンジンです。isolate は V8 の機能で、変数やメモリを他から完全に切り離した、軽い実行場所です。ブラウザでタブごとにスクリプトが混ざらないのも、この仕組みによります。</p>
+
+<p>Workers のランタイム（オープンソースの <code>workerd</code>）は、1 つのプロセスの中に数百から数千の isolate を作り、切り替えながら動かします。コンテナ型のサーバーレスが関数ごとに言語ランタイムを 1 つずつ起動するのに対し、Workers は<strong>ランタイムの起動コストを 1 回だけ払い、その中に関数を詰め込む</strong>形です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="コンテナ型では関数ごとにコンテナと言語ランタイムを起動する。isolate 型では 1 つのプロセスと V8 の中に、関数ごとの isolate を並べる" font-family="sans-serif">
+    <text x="10" y="22" font-size="15" font-weight="700" fill="#1a1a1a">コンテナ型のサーバーレス</text>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <rect x="10" y="36" width="120" height="120" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="20" y="46" width="100" height="30" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="70" y="66">関数 A</text>
+      <rect x="20" y="82" width="100" height="30" rx="6" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><text x="70" y="102">言語ランタイム</text>
+      <rect x="20" y="118" width="100" height="30" rx="6" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><text x="70" y="138">コンテナ</text>
+      <rect x="140" y="36" width="120" height="120" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <rect x="150" y="46" width="100" height="30" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="200" y="66">関数 B</text>
+      <rect x="150" y="82" width="100" height="30" rx="6" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><text x="200" y="102">言語ランタイム</text>
+      <rect x="150" y="118" width="100" height="30" rx="6" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><text x="200" y="138">コンテナ</text>
+    </g>
+    <text x="275" y="86" font-size="13" fill="#65717b">関数ごとに</text>
+    <text x="275" y="106" font-size="13" fill="#65717b">全部を起動</text>
+
+    <text x="10" y="200" font-size="15" font-weight="700" fill="#1a1a1a">Workers（isolate 型）</text>
+    <rect x="10" y="214" width="380" height="176" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="238" font-size="13" fill="#65717b">workerd プロセス（V8 は 1 つ）</text>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <rect x="24" y="252" width="80" height="40" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/><text x="64" y="277">関数 A</text>
+      <rect x="114" y="252" width="80" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="154" y="277">関数 B</text>
+      <rect x="204" y="252" width="80" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="244" y="277">関数 C</text>
+      <rect x="294" y="252" width="80" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="334" y="277">関数 D</text>
+      <rect x="24" y="302" width="80" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="64" y="327">関数 E</text>
+      <rect x="114" y="302" width="80" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="154" y="327">関数 F</text>
+      <text x="244" y="327" fill="#65717b">…数千まで</text>
+    </g>
+    <text x="24" y="374" font-size="13" fill="#65717b">1 つの四角が 1 つの isolate。メモリは互いに見えない</text>
+  </svg>
+  <figcaption>コンテナ型と isolate 型の違い。isolate 型では、重い土台を共有し、関数ごとの部分だけを軽く作る。</figcaption>
+</figure>
+
+<h2>コールドスタートがほぼない理由</h2>
+
+<p>コールドスタートは、しばらく呼ばれていない関数を動かすときに、実行環境の準備で待たされる時間のことです。コンテナ型では、コンテナと言語ランタイムの起動がこの待ち時間になります。</p>
+
+<p>isolate は、すでに動いているプロセスの中に作るだけなので、この準備がほとんど要りません。公式ドキュメントでは、isolate はコンテナや VM 上の Node プロセスより約 100 倍速く起動し、起動時のメモリも 1 桁少ないと説明されています。</p>
+
+<p>ただし、自分のコードのトップレベル（ハンドラーの外）の処理は起動のたびに実行されます。ここには<strong>1 秒</strong>の上限があり、大きなスキーマの生成のような重い初期化を置くとデプロイが拒否されます。初期化はハンドラーの中に移すか、ビルド時に済ませます。</p>
+
+<h2>グローバル変数に状態を持たない</h2>
+
+<p>isolate は長生きするとは限りません。マシンの資源が足りないときや、制限を超えたときには追い出されます。また、同じ利用者の 2 回のリクエストが、同じ isolate に届く保証もありません。</p>
+
+<p>そのため、グローバル変数に「書き換わる状態」を置いてはいけません。カウンターやセッションをグローバル変数に持つと、isolate ごとにばらばらの値になり、ときどき消えます。状態は KV や Durable Objects などのストレージに置きます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">// よくない例：isolate ごとに別の値になり、いつ消えるか分からない
+let count = 0;
+
+export default {
+  async fetch(request, env) {
+    count++;
+    return new Response(`count: ${count}`);
+  },
+};</code></pre>
+
+<p>もう 1 つ注意があります。シークレットなどのバインディングだけを変えてデプロイしたとき、すでに動いている isolate が使い回されることがあります。グローバル変数に「シークレットを使って作ったクライアント」を置いていると、古い値のまま残るおそれがあります。こうしたクライアントはリクエストごとに作るのが安全です。</p>
+
+<div class="note">
+  <p>1 つの isolate は、1 本のイベントループで複数のリクエストを同時にさばきます。<code>await</code> で待っている間に、別のリクエストの処理が進むことがあります。これもグローバル変数を書き換えてはいけない理由の 1 つです。</p>
+</div>
+
+<h2>リクエストごとの処理と waitUntil</h2>
+
+<p>Worker のコードは、リクエストが来るたびに <code>fetch(request, env, ctx)</code> が呼ばれる形で動きます。<code>request</code> は届いたリクエスト、<code>env</code> はバインディング（設定とつないだサービス）、<code>ctx</code> は実行に関する操作です。</p>
+
+<p>レスポンスを返したあとに続けたい処理（ログの送信など）は、<code>ctx.waitUntil()</code> に渡します。<code>await</code> も <code>waitUntil</code> もしていない非同期処理は、レスポンスを返した時点で打ち切られることがあります。<code>waitUntil</code> で延ばせるのは、レスポンスの送信後またはクライアントの切断後 30 秒までです。</p>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request, env, ctx) {
+    const response = new Response("ok");
+    // レスポンスを先に返し、ログの送信はそのあとで続ける
+    ctx.waitUntil(
+      fetch("https://logs.example.com/", { method: "POST", body: request.url })
+    );
+    return response;
+  },
+};</code></pre>
+
+<h2>制限：数えるのは CPU 時間</h2>
+
+<p>Workers の制限でいちばん大事なのは、時間の上限が「経過時間」ではなく<strong>CPU 時間</strong>で決まっていることです。<code>fetch()</code> の応答待ちや、KV・データベースの読み込み待ちは CPU 時間に数えません。</p>
+
+<figure>
+  <svg viewBox="0 0 400 200" width="400" role="img" aria-label="1 回のリクエストの時間の内訳。計算している区間だけが CPU 時間に数えられ、fetch や KV の待ち時間は数えられない" font-family="sans-serif">
+    <text x="10" y="22" font-size="15" font-weight="700" fill="#1a1a1a">1 回のリクエストの経過時間</text>
+    <g stroke="#1a1a1a" stroke-width="1.5">
+      <rect x="10" y="40" width="50" height="40" fill="#3ea8ff"/>
+      <rect x="60" y="40" width="120" height="40" fill="#fff" stroke-dasharray="4 3"/>
+      <rect x="180" y="40" width="40" height="40" fill="#3ea8ff"/>
+      <rect x="220" y="40" width="110" height="40" fill="#fff" stroke-dasharray="4 3"/>
+      <rect x="330" y="40" width="60" height="40" fill="#3ea8ff"/>
+    </g>
+    <g font-size="13" fill="#65717b" text-anchor="middle">
+      <text x="120" y="65">fetch 待ち</text>
+      <text x="275" y="65">KV 待ち</text>
+    </g>
+    <rect x="10" y="108" width="24" height="18" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="44" y="122" font-size="13" fill="#1a1a1a">計算している区間 → CPU 時間に数える</text>
+    <rect x="10" y="140" width="24" height="18" fill="#fff" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="44" y="154" font-size="13" fill="#1a1a1a">待っている区間 → 数えない</text>
+    <text x="10" y="188" font-size="13" fill="#65717b">経過時間が長くても、CPU 時間が短ければ制限に当たらない</text>
+  </svg>
+  <figcaption>CPU 時間と経過時間の違い。Workers の制限は青い区間の合計で判定する。</figcaption>
+</figure>
+
+<p>公式ドキュメントによると、平均的な Worker の CPU 時間は 1 リクエストあたり約 2.2 ミリ秒です。認証や SSR のような重めの処理でも 10〜20 ミリ秒程度とされています。主な制限は次のとおりです（2026 年 12 月時点）。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>項目</th><th>Free プラン</th><th>Paid プラン</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>リクエスト数</td><td>1 日 10 万回</td><td>上限なし</td></tr>
+    <tr><td>CPU 時間（1 リクエスト）</td><td>10 ミリ秒</td><td>既定 30 秒、設定で最大 5 分</td></tr>
+    <tr><td>メモリ（1 isolate）</td><td>128 MB</td><td>128 MB</td></tr>
+    <tr><td>サブリクエスト（1 リクエスト）</td><td>50 回</td><td>既定 1 万回</td></tr>
+    <tr><td>同時に応答を待てる接続</td><td>6 本</td><td>6 本</td></tr>
+    <tr><td>起動時間（トップレベルの実行）</td><td>1 秒</td><td>1 秒</td></tr>
+    <tr><td>Worker のサイズ（圧縮前）</td><td>64 MiB</td><td>64 MiB</td></tr>
+    <tr><td>経過時間（HTTP リクエスト）</td><td>上限なし</td><td>上限なし</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>サブリクエストは、Worker の中から出す <code>fetch()</code> や、KV・R2・D1 などへのアクセスのことです。リダイレクトをたどった分もそれぞれ数えます。</p>
+
+<p>メモリの 128 MB は、1 回のリクエストではなく 1 つの isolate あたりの上限です。同じ isolate が同時に複数のリクエストを処理するので、大きなファイルを丸ごとメモリに読み込むと超えやすくなります。大きなデータは、読み込まずにストリームのまま流すのが基本です。</p>
+
+<div class="note warn">
+  <p>CPU 時間やメモリの上限を超えると、利用者には Error 1102（Worker exceeded resource limits）が返ります。Free プランでは、1 日のリクエスト数を超えたあとの動作（Worker を素通りさせるか、エラーにするか）をルートごとに選べます。</p>
+</div>
+
+<h2>使える API：Web 標準と Node.js 互換</h2>
+
+<p>Workers の中は Node.js ではありません。基本は、ブラウザと同じ Web 標準の API です。<code>fetch</code>、<code>Request</code>、<code>Response</code>、<code>URL</code>、Web Crypto、Streams などがそのまま使えます。</p>
+
+<p>npm のパッケージには Node.js の API に依存するものが多いため、Node.js 互換の機能も用意されています。<code>Buffer</code>、<code>crypto</code>、<code>stream</code> などの多くはランタイムに組み込まれ、足りないものは Wrangler がビルド時に代わりの実装を入れます。</p>
+
+<div class="note">
+  <p>互換性の日付（<code>compatibility_date</code>）が 2026-08-04 以降なら、Node.js 互換は既定で有効です。それより前の日付では、設定に <code>"compatibility_flags": ["nodejs_compat"]</code> を足して有効にします（2026 年 12 月時点の公式ドキュメントより）。互換性の日付については次の記事で扱います。</p>
+</div>
+
+<p>使えないものもあります。スレッドは作れず、Web Worker の API もありません。ローカルのファイルシステムに書いた内容は残らない前提で考えます。</p>
+
+<h2>言語と WebAssembly</h2>
+
+<p>公式に正式サポートされている言語は、JavaScript、TypeScript、Python、Rust です。そのほかの言語（C、C++、Go、Kotlin など）は、WebAssembly（Wasm）にコンパイルして動かせます。</p>
+
+<p>Wasm を使うと、画像処理のような計算の重い部分を Rust などで速く書けます。ただし、言語のランタイムを含めるぶん Worker のサイズが大きくなりやすく、サイズが大きいほど起動にも時間がかかります。Wasm でもスレッドは使えません。</p>
+
+<h2>料金の考え方</h2>
+
+<p>料金も CPU 時間で数えます。経過時間には課金されないので、外部 API の応答を長く待っても料金は増えません。2026 年 12 月時点の Paid プランは次のとおりです。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>項目</th><th>内容</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>基本料金</td><td>アカウントごとに月 5 ドルから</td></tr>
+    <tr><td>リクエスト</td><td>月 1,000 万回まで込み、以降 100 万回ごとに 0.30 ドル</td></tr>
+    <tr><td>CPU 時間</td><td>月 3,000 万ミリ秒まで込み、以降 100 万ミリ秒ごとに 0.02 ドル</td></tr>
+    <tr><td>静的ファイルへのリクエスト</td><td>無料・無制限</td></tr>
+    <tr><td>データ転送量（egress）</td><td>追加料金なし</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>KV、D1、R2、Durable Objects などのストレージは、それぞれ別に料金があります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Workers は、1 つの V8 の中に関数ごとの isolate を作って動かす。起動が速く、メモリも少なくて済む</li>
+  <li>isolate はいつ消えるか分からず、リクエストごとに同じものに届く保証もない。グローバル変数に状態を持たない</li>
+  <li>時間の制限と料金は CPU 時間で数える。I/O の待ちは数えない</li>
+  <li>メモリは isolate あたり 128 MB。大きなデータはストリームで流す</li>
+  <li>API は Web 標準が基本で、Node.js 互換が一部ある。ほかの言語は Wasm で動かせる</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developers.cloudflare.com/workers/reference/how-workers-works/">How Workers works</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/platform/limits/">Workers の制限（Limits）</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/platform/pricing/">Workers の料金（Pricing）</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/runtime-apis/nodejs/">Node.js compatibility</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/runtime-apis/webassembly/">WebAssembly (Wasm)</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/runtime-apis/context/">Context（waitUntil）</a></li>
+  <li><a href="https://github.com/cloudflare/workerd">cloudflare/workerd（ランタイムのソースコード）</a></li>
+</ul>

@@ -1,0 +1,240 @@
+<!--
+title: Cloudflare Workers の本番運用：ログとトレース・配置の最適化・段階的デプロイ・Access
+date: 2026-12-13
+tags: [cloudflare, edge, observability, security]
+series: Cloudflare Workers
+order: 10
+cover: bar-chart, shield, locked
+summary: Workers を本番で動かすときに押さえることのまとめ。Workers Logs とトレースによる観測、データの近くで動かす Smart Placement、バージョンを分けた段階的デプロイとロールバック、Cloudflare Access によるアクセス制限と JWT の検証を扱う。
+-->
+<p>Worker を作って公開するだけなら数分で済みます。本番で長く動かすには、その先の運用の仕組みが必要です。何が起きているかを見る、遅いところを直す、壊さずにリリースする、見せてはいけない人に見せない、の 4 つです。</p>
+
+<p>この記事では、この 4 つに対応する Workers の機能を整理します。内容は 2026 年 12 月時点の公式ドキュメントにもとづきます。データの置き場所の選び方は「<a href="../workers-storage-choices/">ストレージの使い分け</a>」にまとめています。</p>
+
+<h2>本番運用で押さえる 4 つ</h2>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>やりたいこと</th><th>使う機能</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>何が起きているかを見る</td><td>Workers Logs、リアルタイムログ、トレース、外部への転送</td></tr>
+    <tr><td>遅いところを直す</td><td>Smart Placement（データの近くで動かす）</td></tr>
+    <tr><td>壊さずにリリースする</td><td>バージョン、段階的デプロイ、ロールバック</td></tr>
+    <tr><td>見せてはいけない人に見せない</td><td>Cloudflare Access、JWT の検証</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>ログを見る</h2>
+
+<p>Workers Logs は、Worker のログを Cloudflare のアカウントに保存し、ダッシュボードで検索・絞り込みできるようにする機能です。記録されるのは、リクエストごとの実行の記録（URL、ステータス、CPU 時間など）、<code>console.log()</code> の出力、エラーと捕まえていない例外です。</p>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  }
+}</code></pre>
+
+<p>新しく作った Worker では既定で有効です。保存期間は 7 日で、<code>head_sampling_rate</code> を 0.01 にすると 100 回に 1 回だけ記録します。アクセスの多い Worker で量と費用を抑えるときに使います。</p>
+
+<p>ログは、あとで検索しやすいように JSON のオブジェクトで出すのがおすすめです。Workers Logs はオブジェクトのフィールドごとに絞り込めます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">console.log({ event: "order_created", orderId: "A-1001", amount: 1200 });</code></pre>
+
+<h3>リアルタイムログと外部への転送</h3>
+
+<p>デプロイ直後の動きをすぐ見たいときは、<code>npx wrangler tail</code> で、いま流れているログを手元の端末に表示できます。アクセスが多いとサンプリングされ、一部のログが落ちることがあります。</p>
+
+<p>ログを外部の監視サービスや保存先に送るには、3 つの方法があります。公式ドキュメントでは、新しく組むなら OpenTelemetry での送り出しがすすめられています。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>方法</th><th>特徴</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>OpenTelemetry での送り出し</td><td>ログとトレースを、OTLP に対応した任意の送り先に送る（推奨）</td></tr>
+    <tr><td>Logpush</td><td>実行の記録を、ストレージやログサービスにまとめて送る（Paid プラン）</td></tr>
+    <tr><td>Tail Workers</td><td>ログを受け取る別の Worker を書き、加工してから送る</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>トレースで遅いところを探す</h2>
+
+<p>トレースは、1 回のリクエストの中で、何にどれだけ時間がかかったかを並べて見る機能です。設定で有効にすると、コードを変えずに、外への <code>fetch()</code>、KV や R2 などのバインディングの呼び出し、Durable Objects への RPC が自動で記録されます（2026 年 12 月時点ではベータ）。</p>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "observability": {
+    "traces": { "enabled": true, "head_sampling_rate": 0.05 }
+  }
+}</code></pre>
+
+<p>「この API はなぜ遅いのか」を調べると、たいていはデータベースや外部 API への往復が並んでいるのが見えます。その場合に効くのが、次の Smart Placement です。</p>
+
+<h2>Smart Placement：データの近くで動かす</h2>
+
+<p>Worker は、ふだんはリクエストを受けた拠点、つまり利用者の近くで動きます。ところが、遠くにある 1 つのデータベースに何度も問い合わせる Worker では、利用者に近いことより、データベースに近いことの方が効きます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="Smart Placement の効果。利用者の近くで動くと、遠いデータベースとの往復が何度も発生する。データベースの近くで動くと、遠い往復は利用者との 1 回だけになる" font-family="sans-serif">
+    <defs>
+      <marker id="op-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+      <marker id="op-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3ea8ff"/></marker>
+    </defs>
+    <text x="10" y="22" font-size="15" font-weight="700" fill="#1a1a1a">ふつう：利用者の近くで動く</text>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <rect x="10" y="36" width="80" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="50" y="63">利用者</text>
+      <rect x="110" y="36" width="80" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="150" y="63">Worker</text>
+      <rect x="310" y="36" width="80" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="350" y="63">DB</text>
+    </g>
+    <line x1="92" y1="58" x2="106" y2="58" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#op-a)"/>
+    <g stroke="#1a1a1a" stroke-width="1.5">
+      <line x1="192" y1="46" x2="306" y2="46" marker-end="url(#op-a)"/>
+      <line x1="192" y1="58" x2="306" y2="58" marker-end="url(#op-a)"/>
+      <line x1="192" y1="70" x2="306" y2="70" marker-end="url(#op-a)"/>
+    </g>
+    <text x="250" y="104" font-size="13" text-anchor="middle" fill="#65717b">遠い往復を 3 回</text>
+    <rect x="10" y="120" width="380" height="1" fill="#65717b"/>
+    <text x="10" y="160" font-size="15" font-weight="700" fill="#1a1a1a">Smart Placement：DB の近くで動く</text>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <rect x="10" y="174" width="80" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="50" y="201">利用者</text>
+      <rect x="210" y="174" width="80" height="44" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/><text x="250" y="201">Worker</text>
+      <rect x="310" y="174" width="80" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="350" y="201">DB</text>
+    </g>
+    <line x1="92" y1="196" x2="206" y2="196" stroke="#3ea8ff" stroke-width="2" marker-end="url(#op-b)"/>
+    <g stroke="#1a1a1a" stroke-width="1.5">
+      <line x1="292" y1="184" x2="306" y2="184" marker-end="url(#op-a)"/>
+      <line x1="292" y1="196" x2="306" y2="196" marker-end="url(#op-a)"/>
+      <line x1="292" y1="208" x2="306" y2="208" marker-end="url(#op-a)"/>
+    </g>
+    <text x="150" y="240" font-size="13" text-anchor="middle" fill="#65717b">遠い往復は 1 回だけ</text>
+    <text x="350" y="240" font-size="13" text-anchor="middle" fill="#65717b">近い往復</text>
+    <text x="200" y="300" font-size="13" text-anchor="middle" fill="#65717b">Cloudflare が実際の所要時間を測り、</text>
+    <text x="200" y="322" font-size="13" text-anchor="middle" fill="#65717b">十分速くなる場所があるときだけ移す</text>
+    <text x="200" y="360" font-size="13" text-anchor="middle" fill="#65717b">（静的ファイルは常に利用者の近くから返る）</text>
+  </svg>
+  <figcaption>Smart Placement の効果。遠い往復の回数が減る。</figcaption>
+</figure>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "placement": { "mode": "smart" }
+}</code></pre>
+
+<p>Smart Placement は、各拠点でのリクエストの所要時間を定期的に測り、転送の時間を足しても<strong>十分速くなる場所</strong>があるときだけ、そこで Worker を動かします。対象になるのは <code>fetch</code> ハンドラーで、RPC のメソッドには効きません。</p>
+
+<p>データベースの場所がはっきりしているなら、<code>"region": "aws:us-east-1"</code> のようにクラウドのリージョンを直接指定したり、<code>"host"</code> でデータベースのホストを指定したりもできます。</p>
+
+<h2>バージョンと段階的デプロイ</h2>
+
+<p>Workers では、コードと設定のひとまとまりを「バージョン」、どのバージョンに何 % のリクエストを送るかを「デプロイ」と呼び分けます。<code>wrangler deploy</code> は、バージョンを作ってすぐ 100% にする操作です。この 2 つを分けると、新しいバージョンを一部の利用者にだけ出せます。</p>
+
+<pre><code class="language-bash"># 1. 新しいバージョンを作る（まだリクエストは流れない）
+npx wrangler versions upload
+
+# 2. 新旧に割合を決めて振り分ける（対話で選ぶ。例：新 10%、旧 90%）
+npx wrangler versions deploy
+
+# 3. ログやエラー率を見て問題がなければ、もう一度実行して新を 100% に
+npx wrangler versions deploy</code></pre>
+
+<p>振り分け中は、ログやトレースをバージョンごとに分けて見られます。特定のバージョンに確実に届けたいときは、リクエストのヘッダーでバージョンを指定する機能（version overrides）を使います。</p>
+
+<h3>ロールバック</h3>
+
+<p>問題が見つかったら、<code>npx wrangler rollback</code> で前のバージョンに戻します。ロールバックは、選んだバージョンを 100% にした新しいデプロイを作る操作で、振り分け中の場合も 1 つのバージョンにまとまります。</p>
+
+<div class="note warn">
+  <p>ロールバックで戻るのはコードと設定だけで、KV や D1 などのデータは戻りません。新しいバージョンでデータの形を変えていると、古いコードがそれを読めずにエラーになることがあります。また、Durable Objects のクラスの追加や削除をはさんでいる場合や、古いバージョンが使っていた KV・R2・Queues が削除されている場合は、ロールバックできません。戻せるのは直近 100 個のバージョンまでです。</p>
+</div>
+
+<p>静的ファイルを持つ Worker では、デプロイ中に新旧のバージョンが混ざります。その注意点は「<a href="../workers-frameworks/">フルスタックアプリを作る</a>」の回にまとめています。</p>
+
+<h2>Cloudflare Access で見せる相手を絞る</h2>
+
+<p>管理画面や社内向けのツールを Worker で作ったとき、ログイン画面を自分で作るのは手間がかかり、間違いも起きやすくなります。Cloudflare Access は、ドメインやパスの前に立ち、ID 基盤（Google、Microsoft Entra ID、GitHub など）でログインした、許可された人だけを通すゼロトラストの仕組みです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="Cloudflare Access の流れ。利用者はまず Access で ID 基盤によるログインとポリシーの確認を受け、通ると署名付きの JWT を付けたリクエストが Worker に届く。Worker は JWT を検証する" font-family="sans-serif">
+    <defs>
+      <marker id="op-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" font-size="15" font-weight="700" text-anchor="middle" fill="#1a1a1a">利用者</text>
+    <line x1="200" y1="56" x2="200" y2="80" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#op-c)"/>
+    <rect x="10" y="84" width="380" height="80" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="108" font-size="15" font-weight="700" fill="#1a1a1a">Cloudflare Access</text>
+    <text x="24" y="130" font-size="13" fill="#1a1a1a">ID 基盤でログイン → ポリシーで許可を確認</text>
+    <text x="24" y="152" font-size="13" fill="#65717b">通らなければ Worker まで届かない</text>
+    <line x1="200" y1="166" x2="200" y2="196" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#op-c)"/>
+    <text x="210" y="186" font-size="13" fill="#65717b">署名付きの JWT を付ける</text>
+    <rect x="10" y="200" width="380" height="88" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="224" font-size="15" font-weight="700" fill="#1a1a1a">Worker</text>
+    <text x="24" y="248" font-size="13" fill="#1a1a1a">JWT の署名・aud・期限を検証する</text>
+    <text x="24" y="270" font-size="13" fill="#65717b">Access を通らない経路からの直接アクセスを防ぐ</text>
+  </svg>
+  <figcaption>Cloudflare Access の流れ。Worker 側でも JWT を検証して二重に守る。</figcaption>
+</figure>
+
+<p>Access を通ったリクエストには、Cloudflare が署名した JWT が <code>Cf-Access-Jwt-Assertion</code> ヘッダーで付きます。公式ドキュメントは、届いた先でこの JWT を検証することをすすめています。Access の設定漏れや、<code>workers.dev</code> のような Access を通らない URL からのアクセスを防ぐためです。</p>
+
+<pre data-file="src/index.js"><code class="language-js">import { jwtVerify, createRemoteJWKSet } from "jose";
+
+export default {
+  async fetch(request, env) {
+    const token = request.headers.get("Cf-Access-Jwt-Assertion");
+    if (!token) return new Response("Forbidden", { status: 403 });
+
+    try {
+      // TEAM_DOMAIN は https://＜チーム名＞.cloudflareaccess.com
+      const JWKS = createRemoteJWKSet(new URL(`${env.TEAM_DOMAIN}/cdn-cgi/access/certs`));
+      const { payload } = await jwtVerify(token, JWKS, {
+        issuer: env.TEAM_DOMAIN,
+        audience: env.POLICY_AUD, // Access のアプリごとの AUD タグ
+      });
+      return new Response(`Hello ${payload.email}`);
+    } catch {
+      return new Response("Forbidden", { status: 403 });
+    }
+  },
+};</code></pre>
+
+<p>署名が正しいだけでは足りず、<code>aud</code>（どのアプリ向けか）、<code>exp</code>（期限）も確かめる必要があります。上のように <code>jose</code> の <code>jwtVerify</code> に <code>audience</code> と <code>issuer</code> を渡すと、まとめて検証されます。JWT の考え方は「<a href="../openid-connect/">OpenID Connect</a>」の記事も参考になります。</p>
+
+<h2>本番前のチェックリスト</h2>
+
+<ul>
+  <li>公開先は <code>workers.dev</code> ではなくカスタムドメインかルートにしたか。不要なら <code>workers.dev</code> を無効にしたか</li>
+  <li>秘密の値はシークレットに入れ、<code>vars</code> や Git に入れていないか</li>
+  <li><code>compatibility_date</code> を意図した日付にしているか</li>
+  <li>Workers Logs を有効にし、アクセス量に合わせてサンプリングを決めたか</li>
+  <li>CPU 時間やサブリクエストの上限に近い処理がないか</li>
+  <li>リリースは段階的デプロイで出し、ロールバックの手順を確かめたか</li>
+  <li>内部向けの画面は Access で守り、Worker でも JWT を検証しているか</li>
+  <li>費用が気になるなら、Workers の利用額の上限（spending limit）を設定したか</li>
+</ul>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>観測は Workers Logs とトレースが基本。外部へは OpenTelemetry での送り出しがすすめられている</li>
+  <li>遠いデータベースと何度も往復する Worker は、Smart Placement でデータの近くに動かす</li>
+  <li>バージョンとデプロイを分け、一部の利用者から段階的に出す。ロールバックではデータは戻らない</li>
+  <li>内部向けの画面は Cloudflare Access で守り、Worker でも JWT の署名と aud・期限を検証する</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developers.cloudflare.com/workers/observability/logs/workers-logs/">Workers Logs</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/observability/logs/real-time-logs/">Real-time logs</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/observability/logs/logpush/">Workers Logpush</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/observability/traces/">Workers のトレース</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/configuration/placement/">Placement（Smart Placement）</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/versions-and-deployments/gradual-deployments/">Gradual deployments</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/">Rollbacks</a></li>
+  <li><a href="https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/">Access の JWT を検証する</a></li>
+</ul>

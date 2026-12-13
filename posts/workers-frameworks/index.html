@@ -1,0 +1,185 @@
+<!--
+title: Cloudflare Workers でフルスタックアプリを作る：Static Assets・Hono・Vite・Next.js
+date: 2026-12-13
+tags: [cloudflare, edge, frontend]
+series: Cloudflare Workers
+order: 8
+cover: puzzle-piece, brick
+summary: 静的ファイルと API を 1 つの Worker にまとめる Static Assets のしくみ、API を書くための Hono、開発環境の Vite プラグイン、Next.js を Workers で動かす方法（vinext と OpenNext）、デプロイ中のバージョンのずれへの注意をまとめる。
+-->
+<p>Workers は、API だけでなく、HTML・CSS・JavaScript の静的ファイルも合わせて配信できます。フロントエンドとバックエンドを 1 つの Worker にまとめて、1 回のデプロイで世界中に公開できるということです。</p>
+
+<p>この記事では、その土台になる Static Assets のしくみと、よく使うフレームワークの位置づけを整理します。内容は 2026 年 12 月時点の公式ドキュメントにもとづきます。フレームワークまわりは特に変化が速いので、使う前に最新の案内を確かめてください。</p>
+
+<h2>Static Assets：静的ファイルと Worker を 1 つに</h2>
+
+<p>設定ファイルの <code>assets.directory</code> にフォルダを指定すると、デプロイのときにその中のファイルが Worker と一緒にアップロードされます。リクエストの URL がファイルに当たれば Cloudflare がそのファイルを返し、当たらなければ Worker のコードが動きます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="Static Assets の振り分け。リクエストの URL が静的ファイルに当たればファイルを返し、Worker は動かない。当たらなければ Worker のコードが動いて API などを処理する" font-family="sans-serif">
+    <defs>
+      <marker id="fw-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" font-size="15" font-weight="700" text-anchor="middle" fill="#1a1a1a">リクエスト</text>
+    <line x1="200" y1="56" x2="200" y2="80" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#fw-a)"/>
+    <rect x="60" y="84" width="280" height="56" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="108" font-size="14" text-anchor="middle" fill="#1a1a1a">URL に当たる静的ファイルが</text>
+    <text x="200" y="128" font-size="14" text-anchor="middle" fill="#1a1a1a">ある？</text>
+    <line x1="120" y1="142" x2="100" y2="186" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#fw-a)"/>
+    <line x1="280" y1="142" x2="300" y2="186" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#fw-a)"/>
+    <text x="88" y="170" font-size="13" fill="#65717b">ある</text>
+    <text x="296" y="170" font-size="13" fill="#65717b">ない</text>
+    <rect x="10" y="190" width="180" height="128" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="100" y="216" font-size="15" font-weight="700" text-anchor="middle" fill="#1a1a1a">ファイルを返す</text>
+    <text x="100" y="242" font-size="13" text-anchor="middle" fill="#1a1a1a">HTML・CSS・JS・画像</text>
+    <text x="100" y="266" font-size="13" text-anchor="middle" fill="#65717b">Worker は動かない</text>
+    <text x="100" y="290" font-size="13" text-anchor="middle" fill="#65717b">リクエストは無料</text>
+    <rect x="210" y="190" width="180" height="128" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="216" font-size="15" font-weight="700" text-anchor="middle" fill="#1a1a1a">Worker が動く</text>
+    <text x="300" y="242" font-size="13" text-anchor="middle" fill="#1a1a1a">API、SSR など</text>
+    <text x="300" y="266" font-size="13" text-anchor="middle" fill="#65717b">env.ASSETS で</text>
+    <text x="300" y="290" font-size="13" text-anchor="middle" fill="#65717b">ファイルも読める</text>
+  </svg>
+  <figcaption>Static Assets の振り分け。ファイルに当たれば Worker は動かず、料金もかからない。</figcaption>
+</figure>
+
+<p>静的ファイルへのリクエストは無料・無制限です。料金がかかるのは Worker のコードが動いたときだけなので、静的なページが多いサイトほど安く済みます。</p>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "name": "my-app",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-13",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  }
+}</code></pre>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>設定</th><th>意味</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>directory</code></td><td>アップロードする静的ファイルのフォルダ</td></tr>
+    <tr><td><code>binding</code></td><td>Worker のコードから <code>env.ASSETS.fetch()</code> でファイルを読むための名前</td></tr>
+    <tr><td><code>not_found_handling</code></td><td>ファイルがないときの動き。<code>single-page-application</code> なら <code>index.html</code> を 200 で返す（SPA 向け）</td></tr>
+    <tr><td><code>run_worker_first</code></td><td>ファイルより先に Worker を動かすパス。<code>true</code> ならすべて</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h3>Pages との関係</h3>
+
+<p>Cloudflare には、静的サイトのホスティングとして以前から Cloudflare Pages があります。現在の公式ドキュメントでは、Workers の Static Assets で Pages と同じことができ、さらに Durable Objects や Cron Triggers などの機能も使えると説明され、Pages から Workers への移行ガイドも用意されています。新しく作るなら Workers を選ぶのが自然です。</p>
+
+<h2>Hono で API を書く</h2>
+
+<p>URL が増えてくると、<code>if</code> で振り分ける書き方はすぐに読みにくくなります。Hono は Web 標準の API の上に作られた軽いフレームワークで、Workers でよく使われます。ルーティング、ミドルウェア、JSON の返し方などがそろっています。</p>
+
+<pre data-file="src/index.js"><code class="language-js">import { Hono } from "hono";
+
+const app = new Hono();
+
+app.get("/api/products/:id", async (c) =&gt; {
+  // バインディングは c.env から読む
+  const product = await c.env.DB
+    .prepare("SELECT id, name, price FROM products WHERE id = ?")
+    .bind(c.req.param("id"))
+    .first();
+  return product ? c.json(product) : c.notFound();
+});
+
+app.post("/api/contact", async (c) =&gt; {
+  const body = await c.req.json();
+  // ...保存やメール送信など
+  return c.json({ ok: true }, 201);
+});
+
+// Hono のアプリは fetch を持つので、そのまま export できる
+export default app;</code></pre>
+
+<p>上の設定のように <code>run_worker_first</code> に <code>/api/*</code> を指定しておけば、<code>/api/</code> は Hono が処理し、それ以外は静的ファイルの SPA が返ります。</p>
+
+<h2>Vite プラグインで開発する</h2>
+
+<p>React などのフロントエンドを Vite でビルドしているなら、Cloudflare の Vite プラグインを使うと、<code>vite dev</code> の中で Worker のコードが本番と同じ <code>workerd</code> で動きます。フロントエンドのホットリロードと、バインディングを使う API の開発を、1 つの開発サーバーで行えます。</p>
+
+<pre><code class="language-bash"># React の SPA と API の Worker を 1 つのプロジェクトで作る
+npm create cloudflare@latest my-app -- --framework=react</code></pre>
+
+<p>Vite プラグインを使う場合は、ビルド結果をプラグインが把握しているので、<code>assets.directory</code> を自分で書く必要はありません。ビルドの仕組みそのものは「<a href="../frontend-bundle/">フロントエンドの bundle とは何か</a>」にまとめています。</p>
+
+<h2>Next.js を Workers で動かす</h2>
+
+<p>Next.js はもともと Node.js で動かす前提のフレームワークなので、Workers で動かすには変換が必要です。方法は 2 つあります。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th></th><th>vinext</th><th>OpenNext</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>やり方</td><td>Next.js の API を Vite のプラグインとして作り直したもの</td><td><code>next build</code> の出力を Workers で動く形に変換する</td></tr>
+    <tr><td>公式の位置づけ（2026 年 12 月時点）</td><td>新しいアプリにすすめられている。ただしベータ</td><td>既存の OpenNext のアプリを保守するための手段</td></tr>
+    <tr><td>対応する機能</td><td>App Router、Pages Router、RSC、Server Actions、ISR など大半</td><td>App Router、Pages Router、RSC、Server Actions、ISR など大半</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>書籍や 2025 年ごろまでの記事では、Next.js を Workers で動かす方法として OpenNext（<code>@opennextjs/cloudflare</code>）がよく紹介されています。2026 年 12 月時点の公式ドキュメントでは、新しいアプリには vinext をすすめ、OpenNext は vinext に移れない既存アプリ向けという位置づけに変わっています。vinext はベータなので、既存の本番アプリに使う前には互換性チェックを実行するよう案内されています。</p>
+
+<div class="note">
+  <p>Next.js にこだわらないなら、Vite プラグインが公式に対応している React Router や TanStack Start も、SSR ができるフルスタックの選択肢になります。</p>
+</div>
+
+<h2>どれを選ぶか</h2>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>作りたいもの</th><th>組み合わせの例</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>API だけ</td><td>Worker ＋ Hono</td></tr>
+    <tr><td>静的なサイト</td><td>Static Assets だけ（Worker のコードなしでもよい）</td></tr>
+    <tr><td>SPA ＋ API</td><td>Vite プラグイン ＋ React など ＋ Hono、<code>not_found_handling</code> を SPA に</td></tr>
+    <tr><td>SSR するフルスタック</td><td>React Router、TanStack Start、Next.js（vinext）など</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>デプロイ中のバージョンのずれに注意する</h2>
+
+<p>静的ファイルは Worker のバージョンごとに管理されます。デプロイした新しいバージョンが全拠点に届くまでの数秒の間は、拠点によって古いバージョンと新しいバージョンが混ざります。</p>
+
+<p>そのため、新しい HTML を受け取ったブラウザが、まだ古いバージョンの拠点に新しい JavaScript を取りに行き、見つからないということが起こりえます。これをバージョンのずれ（version skew）と呼びます。段階的デプロイで 2 つのバージョンに振り分けているときや、古いページを開いたままの利用者がいるときにも起こります。</p>
+
+<p>対策としては、ファイル名にハッシュを付けて新旧を同時に置けるようにする、読み込みに失敗したらページを再読み込みさせる、などがあります。公式ドキュメントにはバージョンのずれへの対策をまとめたページがあります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Static Assets で、静的ファイルと Worker を 1 つにまとめてデプロイできる。ファイルへのリクエストは無料</li>
+  <li><code>not_found_handling</code> と <code>run_worker_first</code> で、SPA と API の振り分けを決める</li>
+  <li>API は Hono、フロントエンドの開発は Vite プラグインが定番</li>
+  <li>Next.js は、2026 年 12 月時点では vinext（ベータ）がすすめられ、OpenNext は既存アプリ向け</li>
+  <li>デプロイ中は新旧のバージョンが混ざるので、静的ファイルのずれに備える</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developers.cloudflare.com/workers/static-assets/">Static Assets</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/static-assets/routing/single-page-application/">Single Page Application の設定</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/static-assets/migration-guides/migrate-from-pages/">Migrate from Pages to Workers</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/framework-guides/web-apps/more-web-frameworks/hono/">Hono</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/vite-plugin/">Cloudflare Vite plugin</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/framework-guides/web-apps/nextjs/">Next.js（vinext）</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/framework-guides/web-apps/opennext/">OpenNext</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/">Version skew</a></li>
+  <li><a href="https://hono.dev/">Hono</a></li>
+</ul>

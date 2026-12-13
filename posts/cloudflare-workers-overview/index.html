@@ -1,0 +1,195 @@
+<!--
+title: Cloudflare Workers の全体像：エッジで動くコードとまわりのサービスの地図
+date: 2026-12-13
+tags: [cloudflare, edge, serverless]
+series: Cloudflare Workers
+order: 1
+cover: globe-with-meridians, high-voltage, cloud
+summary: エッジコンピューティングとは何か、リージョンで動くサーバーレスと何が違うのか、Cloudflare Workers のまわりにどんなサービスがあるのかを 1 枚の地図にまとめた、シリーズの入口の記事。
+-->
+<p>Cloudflare Workers は、Cloudflare が世界中に持つ拠点のすべてで、自分の JavaScript などのコードを動かせるサーバーレスの実行環境です。リクエストは利用者にいちばん近い拠点で受け取られ、その場でコードが実行されます。</p>
+
+<p>この記事では、まず「エッジ」という考え方を整理し、リージョンで動くクラウドのサーバーレスとの違いを比べます。そのうえで、Workers のまわりにあるストレージや AI などのサービスを 1 枚の地図にし、シリーズのほかの記事への入口にします。</p>
+
+<h2>エッジとは、利用者に近い場所のこと</h2>
+
+<p>ふつうの Web アプリは、どこか 1 つのデータセンター（クラウドなら 1 つのリージョン）にサーバーを置きます。遠くの利用者からのリクエストは、毎回そこまで往復します。</p>
+
+<p>エッジは、ネットワークの端、つまり<strong>利用者に近い側</strong>のことです。CDN の事業者は世界中の都市に拠点（PoP）を持ち、もともとは画像などの静的ファイルをそこにキャッシュして配っていました。エッジコンピューティングは、その拠点でキャッシュだけでなくコードも動かす考え方です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="集中型では利用者から遠いリージョンまで毎回往復する。エッジ型では近い拠点で Worker が応答し、必要なときだけオリジンやデータに取りに行く" font-family="sans-serif">
+    <defs>
+      <marker id="cfo-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+      <marker id="cfo-ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3ea8ff"/></marker>
+    </defs>
+    <text x="10" y="22" font-size="15" font-weight="700" fill="#1a1a1a">集中型（1 つのリージョン）</text>
+    <rect x="10" y="36" width="120" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="70" y="63" font-size="14" text-anchor="middle" fill="#1a1a1a">利用者</text>
+    <rect x="270" y="36" width="120" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="330" y="63" font-size="14" text-anchor="middle" fill="#1a1a1a">サーバー</text>
+    <line x1="134" y1="52" x2="264" y2="52" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#cfo-a)"/>
+    <line x1="266" y1="66" x2="136" y2="66" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#cfo-a)"/>
+    <text x="200" y="102" font-size="13" text-anchor="middle" fill="#65717b">遠い場所まで、毎回往復する</text>
+
+    <text x="10" y="150" font-size="15" font-weight="700" fill="#1a1a1a">エッジ型（Workers）</text>
+    <rect x="10" y="164" width="120" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="70" y="191" font-size="14" text-anchor="middle" fill="#1a1a1a">利用者</text>
+    <rect x="10" y="244" width="120" height="56" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="70" y="268" font-size="14" text-anchor="middle" fill="#1a1a1a">近くの拠点</text>
+    <text x="70" y="288" font-size="13" text-anchor="middle" fill="#65717b">Worker が動く</text>
+    <line x1="62" y1="210" x2="62" y2="238" stroke="#3ea8ff" stroke-width="2" marker-end="url(#cfo-ab)"/>
+    <line x1="78" y1="242" x2="78" y2="214" stroke="#3ea8ff" stroke-width="2" marker-end="url(#cfo-ab)"/>
+    <text x="90" y="231" font-size="13" fill="#65717b">短い往復</text>
+    <rect x="270" y="244" width="120" height="56" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="330" y="268" font-size="14" text-anchor="middle" fill="#1a1a1a">オリジン</text>
+    <text x="330" y="288" font-size="13" text-anchor="middle" fill="#65717b">データ・既存 API</text>
+    <line x1="134" y1="272" x2="264" y2="272" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#cfo-a)"/>
+    <text x="200" y="330" font-size="13" text-anchor="middle" fill="#65717b">キャッシュや判定はその場で済ませ、</text>
+    <text x="200" y="350" font-size="13" text-anchor="middle" fill="#65717b">必要なときだけ奥に取りに行く（点線）</text>
+  </svg>
+  <figcaption>集中型とエッジ型の違い。エッジ型では、近くの拠点で済む仕事はそこで終わらせる。</figcaption>
+</figure>
+
+<p>エッジで動かすと、往復の距離が短くなるぶん応答が速くなります。ただし、データベースが 1 か所にあるなら、そこへのアクセスは結局遠いままです。何をエッジで済ませ、何を奥に取りに行くかの切り分けが、エッジで設計するときの中心になります。</p>
+
+<h2>Cloudflare Workers とは</h2>
+
+<p>Workers は 2017 年に発表された、Cloudflare のエッジでコードを動かすサービスです。公式ドキュメントでは、数百の拠点にある数千台のマシンのそれぞれで Workers のランタイムが動き、1 つのランタイムが数千のアプリを実行できると説明されています（2026 年 12 月時点）。</p>
+
+<p>コードは、HTTP リクエストを受け取ってレスポンスを返す関数として書きます。いちばん小さい Worker は次のとおりです。</p>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request, env, ctx) {
+    return new Response("Hello World!");
+  },
+};</code></pre>
+
+<p>デプロイすると、特定のリージョンを選ぶことなく、すべての拠点でこのコードが動くようになります。サーバーの台数やスケールの設定もありません。</p>
+
+<h2>リージョンで動くサーバーレスとの違い</h2>
+
+<p>AWS Lambda のような、クラウドの一般的なサーバーレス関数と比べると違いがはっきりします。いちばん大きいのは、<strong>どこで動くか</strong>と、何を単位に起動するかの 2 点です。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th></th><th>リージョン型のサーバーレス関数</th><th>Cloudflare Workers</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>動く場所</td><td>選んだリージョン</td><td>すべての拠点（利用者に近いところ）</td></tr>
+    <tr><td>起動の単位</td><td>コンテナや軽量 VM</td><td>V8 の isolate</td></tr>
+    <tr><td>コールドスタート</td><td>数百ミリ秒以上かかることがある</td><td>ほぼ気にしなくてよい</td></tr>
+    <tr><td>実行環境</td><td>Node.js・Python などの本物のランタイム</td><td>Web 標準 API ＋ Node.js 互換の一部</td></tr>
+    <tr><td>制限</td><td>メモリ・実行時間を選べる幅が広い</td><td>メモリ 128 MB など小さめで固定</td></tr>
+    <tr><td>得意なこと</td><td>重い処理、リージョン内のデータベースとの連携</td><td>軽い処理を、世界中で速く大量に</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>isolate のしくみと制限の数字は「<a href="../workers-runtime-isolates/">V8 isolate のしくみと制限</a>」で詳しく扱います。</p>
+
+<div class="note">
+  <p>大手クラウドにも、CDN の拠点でコードを動かすサービス（Amazon CloudFront の Lambda@Edge や CloudFront Functions など）があります。これらは CDN の前後にリクエストを加工する用途が中心です。Workers は、それに加えてストレージや AI などのサービスとつないで、アプリ全体をエッジに置けるところまで広がっています。</p>
+</div>
+
+<h2>まわりのサービスの地図</h2>
+
+<p>Workers はコードを動かす場所にすぎません。データを置く、AI を呼ぶ、静的ファイルを配るといった仕事は、まわりのサービスが受け持ちます。Worker からそれらのサービスを使うには、<strong>バインディング</strong>という設定で、コードの <code>env</code> に結び付けます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 530" width="400" role="img" aria-label="Workers のまわりのサービスの地図。入口からリクエストが Worker に届き、Worker はバインディングを通してデータ、AI、配信のサービスを使う。周辺に観測とセキュリティがある" font-family="sans-serif">
+    <defs>
+      <marker id="cfo-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="56" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="15" font-weight="700" fill="#1a1a1a">入口</text>
+    <text x="24" y="55" font-size="13" fill="#65717b">workers.dev、独自ドメイン、ルート、Cron</text>
+    <line x1="200" y1="68" x2="200" y2="90" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#cfo-m)"/>
+    <rect x="10" y="94" width="380" height="56" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="118" font-size="15" font-weight="700" fill="#1a1a1a">Worker（自分のコード）</text>
+    <text x="24" y="139" font-size="13" fill="#65717b">fetch(request, env, ctx) でリクエストを処理</text>
+    <line x1="200" y1="152" x2="200" y2="174" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#cfo-m)"/>
+    <text x="210" y="168" font-size="13" fill="#65717b">env 経由（バインディング）</text>
+    <rect x="10" y="178" width="380" height="96" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="202" font-size="15" font-weight="700" fill="#1a1a1a">データを置く</text>
+    <text x="24" y="224" font-size="13" fill="#1a1a1a">KV（キーと値）、D1（SQL）、R2（ファイル）</text>
+    <text x="24" y="244" font-size="13" fill="#1a1a1a">Durable Objects（状態と調停）、Queues</text>
+    <text x="24" y="264" font-size="13" fill="#1a1a1a">Hyperdrive（既存の Postgres・MySQL へ）</text>
+    <rect x="10" y="284" width="380" height="76" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="308" font-size="15" font-weight="700" fill="#1a1a1a">AI</text>
+    <text x="24" y="330" font-size="13" fill="#1a1a1a">Workers AI（推論）、Vectorize（ベクトル検索）</text>
+    <text x="24" y="350" font-size="13" fill="#1a1a1a">AI Gateway（外部の AI API の中継）</text>
+    <rect x="10" y="370" width="380" height="76" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="394" font-size="15" font-weight="700" fill="#1a1a1a">配信</text>
+    <text x="24" y="416" font-size="13" fill="#1a1a1a">Static Assets（静的ファイル）、Cache API</text>
+    <text x="24" y="436" font-size="13" fill="#1a1a1a">Images（画像の変換）</text>
+    <rect x="10" y="456" width="380" height="64" rx="10" fill="#fff" stroke="#65717b" stroke-width="1.5" stroke-dasharray="5 4"/>
+    <text x="24" y="480" font-size="15" font-weight="700" fill="#1a1a1a">運用（全体にかかわる）</text>
+    <text x="24" y="504" font-size="13" fill="#65717b">Logs・Traces、Access（ゼロトラスト）、WAF</text>
+  </svg>
+  <figcaption>Workers を中心にしたサービスの地図。Worker のコードは、バインディングを通してまわりのサービスを使う。</figcaption>
+</figure>
+
+<p>ストレージが何種類もあるのは、整合性や向いている読み書きのパターンがそれぞれ違うからです。どれを選ぶかは「<a href="../workers-storage-choices/">ストレージの使い分け</a>」で整理します。</p>
+
+<h2>向いていること、向いていないこと</h2>
+
+<p>Workers が得意なのは、1 回あたりの計算が軽く、数が多く、速さが効く処理です。逆に、1 回の計算が重いものや、1 か所にあるデータと密にやりとりするものは、そのままでは向きません。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>向いている</th><th>工夫が要る・向いていない</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>既存サイトの前に立ち、リダイレクトやヘッダーを加工する</td><td>動画の変換のような、CPU を長く使う重い処理</td></tr>
+    <tr><td>キャッシュの制御、画像の最適化</td><td>大きなメモリを使う処理（上限は 128 MB）</td></tr>
+    <tr><td>認証の前段のチェック、A/B テストの振り分け</td><td>1 か所のデータベースに何度も往復する処理</td></tr>
+    <tr><td>軽い API、静的ファイルと SSR を合わせた Web アプリ</td><td>Node.js の全機能やネイティブモジュールに依存するコード</td></tr>
+    <tr><td>WebSocket を使うリアルタイム通信（Durable Objects と組み合わせる）</td><td>ファイルシステムに永続的に書き込む前提のコード</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>「向いていない」側のいくつかは、まわりのサービスで補えます。たとえば、データベースまでの遠さは Hyperdrive や D1 の読み取りレプリカで、重い処理は Queues で後回しにすることで、ある程度は回避できます。</p>
+
+<h2>このシリーズの読み方</h2>
+
+<p>次の順に読むと、しくみ、作り方、使い分け、運用の順に理解が積み上がるようにしています。</p>
+
+<ol>
+  <li>全体像（この記事）</li>
+  <li><a href="../workers-runtime-isolates/">V8 isolate のしくみと制限</a>：なぜ速く起動するのか、何ができないのか</li>
+  <li><a href="../workers-wrangler-basics/">Wrangler で最初の Worker を作る</a>：設定ファイル、バインディング、シークレット、デプロイ</li>
+  <li><a href="../workers-request-response/">リクエストとレスポンスの加工</a>：オリジンの切り替え、ヘッダー、HTML の書き換え</li>
+  <li><a href="../workers-cache-images/">キャッシュと配信の高速化</a>：3 つのキャッシュ、画像の最適化、Early Hints</li>
+  <li><a href="../workers-storage-choices/">ストレージの使い分け</a>：KV・R2・D1・Durable Objects・Hyperdrive</li>
+  <li><a href="../durable-objects-websocket/">Durable Objects と WebSocket</a>：状態を持つ部品とリアルタイム通信</li>
+  <li><a href="../workers-frameworks/">フルスタックアプリを作る</a>：Static Assets、Hono、Vite、Next.js</li>
+  <li><a href="../workers-ai-vectorize/">Workers AI と Vectorize</a>：モデルの呼び出しとベクトル検索</li>
+  <li><a href="../workers-production-ops/">本番運用</a>：ログ、配置の最適化、段階的デプロイ、アクセス制御</li>
+</ol>
+
+<h2>この記事群の前提</h2>
+
+<p>内容は 2026 年 12 月時点の Cloudflare 公式ドキュメント（GitHub で公開されている原稿）にもとづきます。制限値、料金、対応する機能は変わりやすいので、使う前に公式ドキュメントで確かめてください。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>エッジは利用者に近い拠点のこと。エッジコンピューティングは、そこでキャッシュだけでなくコードも動かす考え方</li>
+  <li>Workers は、Cloudflare のすべての拠点で、isolate という軽い単位でコードを動かす</li>
+  <li>リージョン型のサーバーレスより起動が速く、世界中で近いが、メモリや CPU 時間の制限は小さめ</li>
+  <li>データ、AI、配信はまわりのサービスが受け持ち、バインディングで Worker につなぐ</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developers.cloudflare.com/workers/">Cloudflare Workers ドキュメント</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/reference/how-workers-works/">How Workers works</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/platform/storage-options/">Choose a data or storage product</a></li>
+  <li><a href="https://github.com/cloudflare/cloudflare-docs">cloudflare/cloudflare-docs（ドキュメントの原稿）</a></li>
+  <li><a href="https://blog.cloudflare.com/cloud-computing-without-containers/">Cloud Computing without Containers（Cloudflare ブログ）</a></li>
+</ul>

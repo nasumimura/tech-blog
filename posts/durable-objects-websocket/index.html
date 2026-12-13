@@ -1,0 +1,225 @@
+<!--
+title: Durable Objects と WebSocket：エッジで状態を持ち、リアルタイム通信をまとめる
+date: 2026-12-13
+tags: [cloudflare, edge, websocket]
+series: Cloudflare Workers
+order: 7
+cover: speech-balloon, satellite-antenna
+summary: 名前ごとに世界で 1 つだけ存在し、1 つずつ順番に処理する Durable Objects のしくみと、それを WebSocket の集約点に使う理由、Hibernation API でつなぎっぱなしの接続を安く保つ方法をまとめる。
+-->
+<p>Workers は状態を持たないのが基本です。同じ利用者のリクエストでも別の拠点や別の isolate に届くので、「今この部屋に誰がいるか」のような共有の状態を、Worker だけでは正しく持てません。</p>
+
+<p>Durable Objects は、この問題を解くための部品です。この記事では、Durable Objects のしくみと書き方を整理し、チャットのような WebSocket のリアルタイム通信に使う方法をまとめます。WebSocket そのものの仕組みは「<a href="../sse-vs-websocket/">SSE と WebSocket の違いと使い分け</a>」にまとめています。</p>
+
+<h2>Durable Objects は、名前ごとに 1 つだけあるオブジェクト</h2>
+
+<p>Durable Object は、自分で書いた JavaScript のクラスのインスタンスです。特徴は、<strong>同じ名前のオブジェクトは世界で 1 つしか存在しない</strong>ことです。どの拠点の Worker から「room-42」を呼んでも、同じ 1 つのオブジェクトに届きます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="Durable Objects のしくみ。別々の拠点で動く Worker が、同じ名前 room-42 を指定すると、すべて同じ 1 つの Durable Object に届く。オブジェクトは専用のストレージを持ち、リクエストを 1 つずつ処理する" font-family="sans-serif">
+    <defs>
+      <marker id="do-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <rect x="10" y="10" width="115" height="56" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="67" y="34">Worker</text><text x="67" y="54" fill="#65717b">拠点 A</text>
+      <rect x="142" y="10" width="115" height="56" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="34">Worker</text><text x="200" y="54" fill="#65717b">拠点 B</text>
+      <rect x="275" y="10" width="115" height="56" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="332" y="34">Worker</text><text x="332" y="54" fill="#65717b">拠点 C</text>
+    </g>
+    <line x1="67" y1="68" x2="170" y2="138" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#do-a)"/>
+    <line x1="200" y1="68" x2="200" y2="136" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#do-a)"/>
+    <line x1="332" y1="68" x2="230" y2="138" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#do-a)"/>
+    <rect x="122" y="94" width="156" height="20" fill="#fff"/>
+    <text x="200" y="108" font-size="13" text-anchor="middle" fill="#65717b">getByName("room-42")</text>
+    <rect x="60" y="142" width="280" height="176" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="168" font-size="15" font-weight="700" text-anchor="middle" fill="#1a1a1a">Durable Object「room-42」</text>
+    <text x="200" y="190" font-size="13" text-anchor="middle" fill="#65717b">世界で 1 つだけ</text>
+    <rect x="80" y="202" width="240" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="229" font-size="13" text-anchor="middle" fill="#1a1a1a">処理：1 つずつ順番に（1 スレッド）</text>
+    <rect x="80" y="256" width="240" height="44" rx="8" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="283" font-size="13" text-anchor="middle" fill="#1a1a1a">専用ストレージ（SQLite、10 GB）</text>
+  </svg>
+  <figcaption>どこから呼んでも、同じ名前なら同じ 1 つのオブジェクトに届く。</figcaption>
+</figure>
+
+<p>オブジェクトは最初に呼ばれたときに自動で作られ、しばらく使われないとメモリから消えます。作成や削除を自分で管理する必要はありません。オブジェクトの数に上限はないので、「チャットの部屋ごと」「利用者ごと」「ドキュメントごと」のように細かく作るのが基本の使い方です。</p>
+
+<p>1 つのオブジェクトの中では処理が 1 本のスレッドで順番に進むので、同時に来た 2 つの更新がぶつかりません。メッセージを受け取って順に処理する、アクターモデルと同じ考え方です。</p>
+
+<h2>クラスを書いて Worker から呼ぶ</h2>
+
+<p>Durable Object は <code>DurableObject</code> を継承したクラスとして書き、Worker と同じファイルから export します。クラスに書いたメソッドは、Worker から RPC として直接呼べます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">import { DurableObject } from "cloudflare:workers";
+
+export class Counter extends DurableObject {
+  async increment() {
+    // 同じオブジェクトの中では 1 つずつ処理されるので、競合しない
+    let value = (await this.ctx.storage.get("count")) ?? 0;
+    value++;
+    await this.ctx.storage.put("count", value);
+    return value;
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const name = new URL(request.url).searchParams.get("name") ?? "default";
+    const stub = env.COUNTER.getByName(name); // 名前でオブジェクトを選ぶ
+    const value = await stub.increment();      // メソッドを直接呼ぶ（RPC）
+    return Response.json({ name, value });
+  },
+};</code></pre>
+
+<p>設定ファイルには、バインディングと、クラスを登録するマイグレーションを書きます。<code>new_sqlite_classes</code> は SQLite を保存場所にするクラスの宣言で、新しく作るクラスにはこちらがすすめられています。</p>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "name": "counter",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-13",
+  "durable_objects": {
+    "bindings": [{ "name": "COUNTER", "class_name": "Counter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Counter"] }]
+}</code></pre>
+
+<h3>ストレージとメモリの状態</h3>
+
+<p>各オブジェクトは、自分だけが読み書きできるストレージを持ちます。SQL の API とキーと値の API があり、書いた内容はすぐに読めます（強い整合）。データは処理と同じ場所にあるので、読み書きも速くなります。</p>
+
+<p>クラスのフィールドに置いた値（メモリの状態）も使えますが、オブジェクトがメモリから消えるとなくなります。残したいものは必ずストレージに書きます。</p>
+
+<h2>WebSocket の集約点として使う</h2>
+
+<p>チャットを Worker だけで作ろうとすると、困ったことが起きます。利用者ごとの WebSocket は、それぞれ近くの拠点の Worker につながるので、ある人の発言をほかの全員に配る場所がありません。</p>
+
+<p>そこで、部屋ごとに 1 つの Durable Object を作り、その部屋の WebSocket をすべてそこにつなぎます。オブジェクトはつながっている全員の接続を持っているので、受け取った発言をそのまま全員に配れます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="WebSocket を Durable Object に集める。3 人の利用者の WebSocket が、それぞれの拠点の Worker を経由して同じ部屋の Durable Object につながる。オブジェクトは受け取った発言を全員に配る" font-family="sans-serif">
+    <defs>
+      <marker id="do-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+      <marker id="do-c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#3ea8ff"/></marker>
+    </defs>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <rect x="10" y="10" width="115" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="67" y="37">利用者 1</text>
+      <rect x="142" y="10" width="115" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="200" y="37">利用者 2</text>
+      <rect x="275" y="10" width="115" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/><text x="332" y="37">利用者 3</text>
+      <rect x="10" y="100" width="115" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><text x="67" y="127">Worker</text>
+      <rect x="142" y="100" width="115" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><text x="200" y="127">Worker</text>
+      <rect x="275" y="100" width="115" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="1.5"/><text x="332" y="127">Worker</text>
+    </g>
+    <g stroke="#1a1a1a" stroke-width="1.8">
+      <line x1="67" y1="56" x2="67" y2="96" marker-end="url(#do-b)"/>
+      <line x1="200" y1="56" x2="200" y2="96" marker-end="url(#do-b)"/>
+      <line x1="332" y1="56" x2="332" y2="96" marker-end="url(#do-b)"/>
+      <line x1="67" y1="146" x2="160" y2="196" marker-end="url(#do-b)"/>
+      <line x1="200" y1="146" x2="200" y2="194" marker-end="url(#do-b)"/>
+      <line x1="332" y1="146" x2="240" y2="196" marker-end="url(#do-b)"/>
+    </g>
+    <rect x="160" y="66" width="80" height="20" fill="#fff"/>
+    <text x="200" y="80" font-size="13" text-anchor="middle" fill="#65717b">WebSocket</text>
+    <rect x="60" y="200" width="280" height="88" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="226" font-size="15" font-weight="700" text-anchor="middle" fill="#1a1a1a">部屋の Durable Object</text>
+    <text x="200" y="250" font-size="13" text-anchor="middle" fill="#1a1a1a">全員の接続を持っている</text>
+    <text x="200" y="272" font-size="13" text-anchor="middle" fill="#65717b">1 人の発言を、全員に送り返す</text>
+  </svg>
+  <figcaption>WebSocket を部屋ごとの Durable Object に集める。Worker は入口で振り分けるだけ。</figcaption>
+</figure>
+
+<h3>Hibernation API で接続を受ける</h3>
+
+<p>WebSocket を受けるには、公式にすすめられている Hibernation API を使います。<code>this.ctx.acceptWebSocket()</code> で接続を受け付け、メッセージが届くと <code>webSocketMessage()</code> が呼ばれます。</p>
+
+<pre data-file="src/index.js"><code class="language-js">import { DurableObject } from "cloudflare:workers";
+
+export class ChatRoom extends DurableObject {
+  async fetch(request) {
+    // 接続の両端を作り、片方をオブジェクトが持ち、片方を利用者に返す
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  async webSocketMessage(ws, message) {
+    // この部屋につながっている全員に配る
+    for (const peer of this.ctx.getWebSockets()) {
+      peer.send(message);
+    }
+  }
+
+  async webSocketClose(ws, code, reason) {
+    ws.close(); // 閉じるハンドシェイクに応える
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.headers.get("Upgrade") !== "websocket") {
+      return new Response("Expected WebSocket", { status: 426 });
+    }
+    const room = new URL(request.url).searchParams.get("room") ?? "lobby";
+    // 部屋の名前でオブジェクトを選び、接続をそのまま渡す
+    return env.CHAT_ROOM.getByName(room).fetch(request);
+  },
+};</code></pre>
+
+<div class="note">
+  <p>公式の例では、<code>webSocketClose()</code> で受け取った終了コードが送り返せる範囲のときは、同じコードと理由を付けて <code>close()</code> しています。上の例は簡単のため、コードを付けずに閉じています。</p>
+</div>
+
+<h3>Hibernation で何が安くなるか</h3>
+
+<p>チャットでは、接続はつながったままでも、実際にメッセージが流れている時間はわずかです。Hibernation API で受けた接続は、オブジェクトがしばらく何も処理しないと、接続をつないだままオブジェクトだけがメモリから外れます（hibernation）。</p>
+
+<ul>
+  <li>利用者の WebSocket は Cloudflare のネットワークにつながったまま</li>
+  <li>メモリに置いていた状態は消える</li>
+  <li>実行時間（GB 秒）の課金が止まる</li>
+  <li>次のメッセージが届くと、オブジェクトが作り直され（<code>constructor</code> が再実行され）、<code>webSocketMessage()</code> が呼ばれる</li>
+</ul>
+
+<p>接続ごとに覚えておきたい情報（利用者名など）は、<code>ws.serializeAttachment()</code> で接続に保存しておくと、hibernation のあとも <code>ws.deserializeAttachment()</code> で取り出せます。</p>
+
+<h2>設計するときの注意</h2>
+
+<p>1 つのオブジェクトは 1 本のスレッドで動くので、処理できる量に上限があります。全利用者を 1 つのオブジェクトに集めると、そこが詰まります。部屋ごと、ドキュメントごとのように、自然に分かれる単位で細かく作るのが基本です。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>項目</th><th>内容（2026 年 12 月時点）</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>1 オブジェクトのストレージ</td><td>10 GB まで</td></tr>
+    <tr><td>CPU 時間</td><td>既定 30 秒。リクエストや WebSocket のメッセージが届くたびに戻る</td></tr>
+    <tr><td>受け取る WebSocket メッセージ</td><td>1 つ 32 MiB まで</td></tr>
+    <tr><td>置かれる場所</td><td>すべての拠点にあるわけではない。場所のヒントを指定できる</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>オブジェクトには、指定した時刻に自分を起こす Alarms API もあります。一定時間ごとの集計や、期限が来たら予約を取り消す、といった処理を、外部のスケジューラーなしで書けます。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Durable Object は名前ごとに世界で 1 つだけ存在し、1 つずつ順番に処理する。競合を自然に避けられる</li>
+  <li>各オブジェクトは強い整合の専用ストレージを持つ。メモリの状態は消えることがあるので、残すものはストレージに書く</li>
+  <li>WebSocket は部屋ごとのオブジェクトに集めると、全員への配信が書ける</li>
+  <li>Hibernation API なら、接続をつないだまま、何もしていない間の課金を止められる</li>
+  <li>1 つのオブジェクトに処理を集めすぎず、自然な単位で細かく分ける</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developers.cloudflare.com/durable-objects/concepts/what-are-durable-objects/">What are Durable Objects?</a></li>
+  <li><a href="https://developers.cloudflare.com/durable-objects/best-practices/websockets/">Durable Objects と WebSocket</a></li>
+  <li><a href="https://developers.cloudflare.com/durable-objects/api/namespace/">Durable Object Namespace（getByName）</a></li>
+  <li><a href="https://developers.cloudflare.com/durable-objects/platform/limits/">Durable Objects の制限</a></li>
+  <li><a href="https://developers.cloudflare.com/durable-objects/api/alarms/">Alarms API</a></li>
+  <li><a href="https://blog.cloudflare.com/durable-objects-easy-fast-correct-choose-three/">Durable Objects: Easy, Fast, Correct — Choose three（Cloudflare ブログ）</a></li>
+</ul>

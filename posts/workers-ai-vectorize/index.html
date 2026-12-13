@@ -1,0 +1,215 @@
+<!--
+title: Workers AI と Vectorize：エッジで AI モデルを呼び、ベクトル検索する
+date: 2026-12-13
+tags: [cloudflare, edge, llm, vector-search]
+series: Cloudflare Workers
+order: 9
+cover: robot, magnifying-glass-tilted-right
+summary: Cloudflare の AI まわりの部品（モデルを呼ぶ Workers AI、ベクトルデータベースの Vectorize、外部の AI API を中継する AI Gateway、マネージドな検索の AI Search）の役割と、Workers AI と Vectorize を組み合わせた RAG の流れをまとめる。
+-->
+<p>Cloudflare には、Worker から AI を使うための部品がいくつかあります。GPU を自分で用意せずにモデルを呼べる Workers AI と、埋め込みベクトルを保存して似たものを探せる Vectorize が中心です。</p>
+
+<p>この記事では、AI まわりの部品の役割を整理し、Workers AI と Vectorize を組み合わせた RAG（検索してから生成する仕組み）の流れをまとめます。埋め込みとベクトル検索の考え方は「<a href="../embedding-vector-search/">埋め込みとベクトル検索の仕組み</a>」に、RAG 全体は「<a href="../vector-search-and-rag/">RAG の仕組みと全体像</a>」にまとめています。</p>
+
+<h2>AI まわりの 4 つの部品</h2>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>部品</th><th>役割</th><th>使いどころ</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Workers AI</td><td>Cloudflare の GPU でモデルを動かす</td><td>文章の生成、埋め込み、画像の生成、分類など</td></tr>
+    <tr><td>Vectorize</td><td>ベクトルデータベース</td><td>意味の近い文書を探す、RAG の検索</td></tr>
+    <tr><td>AI Gateway</td><td>AI の API の前に立つ中継</td><td>ログ、キャッシュ、レート制限、別のモデルへの切り替え</td></tr>
+    <tr><td>AI Search</td><td>取り込みから検索までをまとめたマネージドな検索</td><td>RAG の部品を自分で組まずに検索を足したいとき</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>自分で組むなら Workers AI と Vectorize、組まずに済ませたいなら AI Search、外部の AI サービス（OpenAI や Anthropic など）を使うときの管理には AI Gateway、という分担です。</p>
+
+<h2>Workers AI でモデルを呼ぶ</h2>
+
+<p>Workers AI は、Cloudflare が用意したモデルを、バインディング経由で呼べるサービスです。モデルは <code>@cf/提供元/モデル名</code> の形の名前で指定します。サーバーや GPU の準備は要りません。</p>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "name": "ai-app",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-13",
+  "ai": { "binding": "AI" }
+}</code></pre>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request, env) {
+    const answer = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
+      messages: [
+        { role: "system", content: "あなたは簡潔に答えるアシスタントです。" },
+        { role: "user", content: "エッジコンピューティングを一言で説明して。" },
+      ],
+    });
+    return Response.json(answer);
+  },
+};</code></pre>
+
+<p>使えるモデルは、文章の生成、埋め込み、画像の生成（テキストから画像）、音声の文字起こし、翻訳、分類などに分かれています。どのモデルがあるかは公式のモデル一覧で確かめます（上の例のモデル名は 2026 年 12 月時点の公式ドキュメントにあるものです）。</p>
+
+<div class="note warn">
+  <p>Workers AI には手元で動く模擬がありません。<code>wrangler dev</code> で開発しているときも、推論は Cloudflare のネットワークで実行され、通常どおり料金がかかります。</p>
+</div>
+
+<h3>料金の考え方</h3>
+
+<p>Workers AI の使用量は Neuron という単位で数えます。Neuron は、推論に使った GPU の計算量を表す Cloudflare 独自の単位です。2026 年 12 月時点では、1 日 10,000 Neuron までは Free プランでも無料で、それを超える分は Paid プランで 1,000 Neuron あたり 0.011 ドルです。料金表には、モデルごとに入力・出力のトークンあたりの価格も示されています。</p>
+
+<h2>Vectorize でベクトル検索する</h2>
+
+<p>Vectorize は、埋め込みベクトルを保存し、与えたベクトルに近いものを探すデータベースです。インデックスを作るときに、ベクトルの次元数と距離の測り方（コサイン類似度など）を決めます。<strong>この 2 つはあとから変えられない</strong>ので、使う埋め込みモデルに合わせて決めます。</p>
+
+<pre><code class="language-bash"># bge-base-en-v1.5 は 768 次元のベクトルを出す
+npx wrangler vectorize create docs-index --dimensions=768 --metric=cosine</code></pre>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "ai": { "binding": "AI" },
+  "vectorize": [{ "binding": "VECTORIZE", "index_name": "docs-index" }]
+}</code></pre>
+
+<p>主な制限は次のとおりです（2026 年 12 月時点）。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>項目</th><th>上限</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>ベクトルの次元数</td><td>1,536 次元まで</td></tr>
+    <tr><td>1 ベクトルのメタデータ</td><td>10 KiB まで</td></tr>
+    <tr><td>1 回の検索で返す件数（topK）</td><td>値やメタデータを含めると 50、含めなければ 100</td></tr>
+    <tr><td>Worker から 1 回に upsert できる数</td><td>1,000 件</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>RAG の流れ</h2>
+
+<p>Workers AI と Vectorize を組み合わせると、RAG を Cloudflare の中だけで組めます。流れは、あらかじめ文書を登録しておく「取り込み」と、質問のたびに動く「検索と生成」の 2 つに分かれます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 470" width="400" role="img" aria-label="Workers AI と Vectorize による RAG の流れ。取り込みでは文書を埋め込みに変えて Vectorize に保存する。質問のときは質問を埋め込みに変え、近い文書を探し、本文と一緒に生成モデルに渡して答えを作る" font-family="sans-serif">
+    <defs>
+      <marker id="ai-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <text x="10" y="22" font-size="15" font-weight="700" fill="#1a1a1a">取り込み（先に 1 回）</text>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <rect x="10" y="34" width="115" height="50" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="67" y="56">文書</text><text x="67" y="74" fill="#65717b">D1・R2 に本文</text>
+      <rect x="142" y="34" width="115" height="50" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="56">Workers AI</text><text x="200" y="74" fill="#65717b">埋め込み</text>
+      <rect x="275" y="34" width="115" height="50" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="332" y="56">Vectorize</text><text x="332" y="74" fill="#65717b">upsert</text>
+    </g>
+    <line x1="127" y1="59" x2="138" y2="59" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#ai-a)"/>
+    <line x1="259" y1="59" x2="271" y2="59" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#ai-a)"/>
+
+    <text x="10" y="132" font-size="15" font-weight="700" fill="#1a1a1a">検索と生成（質問のたび）</text>
+    <g font-size="13" fill="#1a1a1a">
+      <rect x="10" y="144" width="380" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="24" y="171">① 質問を Workers AI で埋め込みに変える</text>
+      <rect x="10" y="208" width="380" height="44" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="24" y="235">② Vectorize で近いベクトルを topK 件探す</text>
+      <rect x="10" y="272" width="380" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="24" y="299">③ 見つかった ID から本文を D1・R2 で読む</text>
+      <rect x="10" y="336" width="380" height="64" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="24" y="362">④ 質問と本文を生成モデルに渡す</text>
+      <text x="24" y="384" fill="#65717b">「次の資料をもとに答えて」</text>
+      <rect x="10" y="420" width="380" height="44" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="24" y="447">⑤ 答えを返す</text>
+    </g>
+    <g stroke="#1a1a1a" stroke-width="1.8">
+      <line x1="200" y1="190" x2="200" y2="204" marker-end="url(#ai-a)"/>
+      <line x1="200" y1="254" x2="200" y2="268" marker-end="url(#ai-a)"/>
+      <line x1="200" y1="318" x2="200" y2="332" marker-end="url(#ai-a)"/>
+      <line x1="200" y1="402" x2="200" y2="416" marker-end="url(#ai-a)"/>
+    </g>
+  </svg>
+  <figcaption>Workers AI と Vectorize による RAG の流れ。Vectorize にはベクトルと ID を置き、本文は別のストレージに置く。</figcaption>
+</figure>
+
+<p>コードにすると次のようになります。公式チュートリアルと同じ英語用の埋め込みモデルを使った例です。</p>
+
+<pre data-file="src/index.js"><code class="language-js">const EMBED = "@cf/baai/bge-base-en-v1.5"; // 768 次元
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+
+    // 取り込み：文書を埋め込みに変えて保存する
+    if (url.pathname === "/insert") {
+      const docs = [
+        { id: "doc-1", text: "Workers run on V8 isolates." },
+        { id: "doc-2", text: "KV is eventually consistent." },
+      ];
+      const { data } = await env.AI.run(EMBED, { text: docs.map((d) =&gt; d.text) });
+      await env.VECTORIZE.upsert(
+        docs.map((d, i) =&gt; ({ id: d.id, values: data[i], metadata: { text: d.text } }))
+      );
+      return Response.json({ inserted: docs.length });
+    }
+
+    // 検索と生成：質問に近い文書を探し、それをもとに答えさせる
+    const question = url.searchParams.get("q") ?? "";
+    const { data } = await env.AI.run(EMBED, { text: [question] });
+    const { matches } = await env.VECTORIZE.query(data[0], { topK: 3, returnMetadata: "all" });
+    const context = matches.map((m) =&gt; m.metadata.text).join("\n");
+
+    const answer = await env.AI.run("@cf/google/gemma-4-26b-a4b-it", {
+      messages: [
+        { role: "system", content: "次の資料だけをもとに答えてください。\n" + context },
+        { role: "user", content: question },
+      ],
+    });
+    return Response.json({ answer, sources: matches.map((m) =&gt; m.id) });
+  },
+};</code></pre>
+
+<p>この例では短い本文をメタデータに入れていますが、メタデータは 1 件 10 KiB までです。長い文書は D1 や R2 に本文を置き、Vectorize には ID とベクトルだけを置くのが基本です。日本語の文書を扱うなら、多言語に対応した埋め込みモデル（<code>@cf/baai/bge-m3</code> など）を選びます。モデルによって入力の形や次元数が違うので、モデル一覧のページで確かめてからインデックスを作ります。</p>
+
+<h2>AI Search：組まずに検索を足す</h2>
+
+<p>上の RAG では、文書の分割、埋め込み、保存、検索をすべて自分で書きました。AI Search は、これをまとめて引き受けるマネージドなサービスです。インスタンスを作ってデータを渡すと、取り込みと索引づけが行われ、Worker のバインディングや REST API から自然文で検索できます。</p>
+
+<p>まず手早く検索を足したいなら AI Search、分割のしかたや検索の調整を自分で決めたいなら Workers AI と Vectorize で組む、という使い分けになります。</p>
+
+<h2>AI Gateway：外部の AI API を中継する</h2>
+
+<p>AI Gateway は、Worker やアプリから AI のサービスを呼ぶときの中継点です。呼び出し先の URL を AI Gateway のものに変えるだけで、次の機能が使えます。</p>
+
+<ul>
+  <li>リクエスト数、トークン数、費用の集計とログ</li>
+  <li>同じリクエストへの応答のキャッシュ</li>
+  <li>レート制限と、使いすぎを防ぐ上限</li>
+  <li>失敗したときのリトライや、別のモデルへの切り替え</li>
+</ul>
+
+<p>Workers AI だけでなく、OpenAI、Anthropic、Google などの外部のサービスにも使えます。複数の AI サービスを使い分けるアプリで、利用状況と費用を 1 か所で見たいときに便利です。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Workers AI はバインディング経由でモデルを呼ぶ。手元での開発中も推論は本番のネットワークで動き、料金がかかる</li>
+  <li>Vectorize はベクトルデータベース。次元数と距離の測り方はインデックスを作るときに決め、あとから変えられない</li>
+  <li>RAG は、取り込み（埋め込み → 保存）と、質問のたびの検索と生成に分かれる。本文は D1 や R2 に置く</li>
+  <li>部品を組まずに済ませたいなら AI Search、外部の AI サービスの管理には AI Gateway を使う</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developers.cloudflare.com/workers-ai/">Workers AI</a></li>
+  <li><a href="https://developers.cloudflare.com/workers-ai/models/">Workers AI のモデル一覧</a></li>
+  <li><a href="https://developers.cloudflare.com/workers-ai/platform/pricing/">Workers AI の料金</a></li>
+  <li><a href="https://developers.cloudflare.com/vectorize/get-started/embeddings/">Vectorize と Workers AI で埋め込みを扱う</a></li>
+  <li><a href="https://developers.cloudflare.com/vectorize/platform/limits/">Vectorize の制限</a></li>
+  <li><a href="https://developers.cloudflare.com/ai-search/">AI Search</a></li>
+  <li><a href="https://developers.cloudflare.com/ai-gateway/">AI Gateway</a></li>
+</ul>

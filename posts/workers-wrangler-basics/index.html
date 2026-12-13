@@ -1,0 +1,261 @@
+<!--
+title: Wrangler で最初の Cloudflare Worker を作る：設定・バインディング・デプロイ
+date: 2026-12-13
+tags: [cloudflare, edge, wrangler]
+series: Cloudflare Workers
+order: 3
+cover: hammer-and-wrench, rocket
+summary: Cloudflare の CLI である Wrangler を使って、Worker のプロジェクトを作り、ローカルで動かし、デプロイするまでの流れ。wrangler.jsonc の主な項目、互換性の日付、バインディング、環境変数とシークレット、公開先の選び方をまとめる。
+-->
+<p>Cloudflare Workers の開発は、Wrangler という公式の CLI を中心に進めます。プロジェクトを作る、手元で動かす、デプロイする、シークレットを登録する、といった操作はすべて Wrangler のコマンドです。</p>
+
+<p>この記事では、最初の Worker を公開するまでの流れと、そこで出てくる設定の意味を整理します。Workers の実行環境のしくみは「<a href="../workers-runtime-isolates/">V8 isolate のしくみと制限</a>」にまとめています。</p>
+
+<div class="note">
+  <p>2026 年 12 月時点では、Cloudflare の API 全体を扱う新しい CLI の <code>cf</code> も公式ドキュメントに載っています。設定を TypeScript の <code>cloudflare.config.ts</code> に書くなどの違いはありますが、Worker、バインディング、互換性の日付、バージョンとデプロイの考え方は Wrangler と同じだと説明されています。この記事は、情報の多い Wrangler で説明します。</p>
+</div>
+
+<h2>全体の流れ</h2>
+
+<p>流れは 3 段階です。プロジェクトを作り、手元で動かして確かめ、デプロイします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="Worker を公開するまでの 3 段階。npm create cloudflare でプロジェクトを作り、wrangler dev で手元で動かし、wrangler deploy で Cloudflare の拠点に公開する" font-family="sans-serif">
+    <defs>
+      <marker id="wb-a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="80" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="36" font-size="15" font-weight="700" fill="#1a1a1a">① プロジェクトを作る</text>
+    <text x="24" y="58" font-size="13" fill="#1a1a1a" font-family="monospace">npm create cloudflare@latest</text>
+    <text x="24" y="78" font-size="13" fill="#65717b">設定ファイル・ソース・package.json ができる</text>
+    <line x1="200" y1="92" x2="200" y2="116" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#wb-a)"/>
+    <rect x="10" y="120" width="380" height="80" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="146" font-size="15" font-weight="700" fill="#1a1a1a">② 手元で動かす</text>
+    <text x="24" y="168" font-size="13" fill="#1a1a1a" font-family="monospace">npx wrangler dev</text>
+    <text x="24" y="188" font-size="13" fill="#65717b">localhost:8787 で、本番と同じ workerd が動く</text>
+    <line x1="200" y1="202" x2="200" y2="226" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#wb-a)"/>
+    <rect x="10" y="230" width="380" height="90" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="256" font-size="15" font-weight="700" fill="#1a1a1a">③ デプロイする</text>
+    <text x="24" y="278" font-size="13" fill="#1a1a1a" font-family="monospace">npx wrangler deploy</text>
+    <text x="24" y="298" font-size="13" fill="#65717b">すべての拠点に配られ、</text>
+    <text x="24" y="314" font-size="13" fill="#65717b">workers.dev や独自ドメインで公開される</text>
+  </svg>
+  <figcaption>最初の Worker を公開するまでの 3 段階。</figcaption>
+</figure>
+
+<h2>プロジェクトを作る</h2>
+
+<p>プロジェクトは C3（create-cloudflare）というツールで作ります。対話形式で、テンプレート（Hello World の Worker、フレームワーク入りのアプリなど）と言語を選びます。</p>
+
+<pre><code class="language-bash">npm create cloudflare@latest my-first-worker
+cd my-first-worker</code></pre>
+
+<p>できあがる主なファイルは次のとおりです。Wrangler もこのとき開発用の依存パッケージとして入るので、別にインストールする必要はありません。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>ファイル</th><th>役割</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>wrangler.jsonc</code></td><td>Worker の設定ファイル。名前、入口のファイル、バインディングなど</td></tr>
+    <tr><td><code>src/index.js</code>（または <code>.ts</code>）</td><td>Worker のコード</td></tr>
+    <tr><td><code>package.json</code></td><td>npm の設定。Wrangler が開発用の依存に入る</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>最小の Worker のコード</h2>
+
+<p>Worker のコードは、<code>fetch</code> というメソッドを持つオブジェクトを <code>export default</code> する形で書きます。リクエストが来るたびに <code>fetch</code> が呼ばれ、返した <code>Response</code> がそのまま利用者に返ります。</p>
+
+<pre data-file="src/index.js"><code class="language-js">export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    if (url.pathname === "/hello") {
+      return Response.json({ message: "Hello!" });
+    }
+    return new Response("Not Found", { status: 404 });
+  },
+};</code></pre>
+
+<p>URL による振り分けは、このように自分で書けます。ルートが増えてきたら Hono などのフレームワークを使うのが一般的です。</p>
+
+<p>HTTP 以外のきっかけで動かすハンドラーもあります。たとえば <code>scheduled</code> は Cron Triggers による定期実行で、<code>queue</code> は Queues のメッセージを受け取ったときに呼ばれます。</p>
+
+<h2>設定ファイル wrangler.jsonc</h2>
+
+<p>設定ファイルは、JSON にコメントを書ける <code>wrangler.jsonc</code> が推奨です。以前からある <code>wrangler.toml</code> も使えますが、新しい機能の一部は JSON 形式でしか使えないとされています。</p>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "my-first-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-13",
+  "observability": { "enabled": true }
+}</code></pre>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>キー</th><th>意味</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>name</code></td><td>Worker の名前。<code>workers.dev</code> の URL にも使われる</td></tr>
+    <tr><td><code>main</code></td><td>入口になるファイル</td></tr>
+    <tr><td><code>compatibility_date</code></td><td>どの時点のランタイムの動作に合わせるか（後述）</td></tr>
+    <tr><td><code>observability</code></td><td>ログを Cloudflare のダッシュボードに保存するか</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>公式ドキュメントは、この設定ファイルを Worker の設定の「正」として扱うことをすすめています。ダッシュボードで変えた設定は、次のデプロイで設定ファイルの内容に上書きされることがあるためです。</p>
+
+<h3>互換性の日付</h3>
+
+<p>Workers のランタイムは Cloudflare が常に更新しています。ただし、過去の動作に依存しているコードが壊れないよう、互換性のない変更は<strong>互換性の日付</strong>で切り替わります。<code>compatibility_date</code> に書いた日付までに入った変更だけが、その Worker に適用されます。</p>
+
+<p>新しく作るときは今日の日付にします。古い日付のままでも動き続けますが、新しい機能は新しい日付でしか使えないことがあります。日付を上げるときは、公式の互換性フラグの一覧で何が変わるかを確かめ、テストしてからデプロイします。</p>
+
+<h2>バインディング：権限と API をひとつにしたもの</h2>
+
+<p>Worker から KV や R2 などのサービスを使うには、設定ファイルにバインディングを書きます。するとコードの <code>env</code> に、そのサービスを操作するオブジェクトが入ってきます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="バインディングのしくみ。設定ファイルに書いたバインディングが env.MY_BUCKET としてコードに渡され、コードは鍵を持たずに R2 のバケットを操作できる" font-family="sans-serif">
+    <defs>
+      <marker id="wb-b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="64" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="15" font-weight="700" fill="#1a1a1a">Worker のコード</text>
+    <text x="24" y="58" font-size="13" fill="#1a1a1a" font-family="monospace">env.MY_BUCKET.put(key, body)</text>
+    <line x1="200" y1="76" x2="200" y2="102" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#wb-b)"/>
+    <rect x="10" y="106" width="380" height="84" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="130" font-size="15" font-weight="700" fill="#1a1a1a">バインディング MY_BUCKET</text>
+    <text x="24" y="154" font-size="13" fill="#1a1a1a">このバケットを読み書きしてよい、という権限と</text>
+    <text x="24" y="174" font-size="13" fill="#1a1a1a">操作するための API がひとつになったもの</text>
+    <line x1="200" y1="192" x2="200" y2="218" stroke="#1a1a1a" stroke-width="1.8" marker-end="url(#wb-b)"/>
+    <rect x="10" y="222" width="380" height="64" rx="10" fill="#fff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="246" font-size="15" font-weight="700" fill="#1a1a1a">R2 のバケット</text>
+    <text x="24" y="270" font-size="13" fill="#65717b">API キーはコードにも設定にも出てこない</text>
+  </svg>
+  <figcaption>バインディングのしくみ。コードは鍵を持たず、設定で許されたリソースだけを操作できる。</figcaption>
+</figure>
+
+<p>バインディングは「権限と API がひとつになったもの」と説明されています。コードに API キーを書かなくてよいので、鍵が漏れる心配がありません。REST API で操作するより速く、制約も少ないとされています。</p>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "name": "my-first-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-13",
+  "kv_namespaces": [
+    { "binding": "MY_KV" }
+  ],
+  "r2_buckets": [
+    { "binding": "MY_BUCKET", "bucket_name": "my-bucket" }
+  ]
+}</code></pre>
+
+<p>KV・R2・D1・Queues などは、ID を書かずにバインディングだけ書いておくと、デプロイ時に Wrangler が自動でリソースを作ります。作られた ID は設定ファイルに書き戻されます（2026 年 12 月時点）。</p>
+
+<h2>環境変数とシークレット</h2>
+
+<p>設定値は 2 種類に分けて扱います。人に見られてよい値は環境変数、API キーなど秘密の値はシークレットです。どちらもコードからは <code>env.名前</code> で読めます。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th></th><th>環境変数（vars）</th><th>シークレット</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>置く場所</td><td>設定ファイルの <code>vars</code></td><td>Cloudflare 側に暗号化して保存</td></tr>
+    <tr><td>登録のしかた</td><td>設定ファイルに書いてデプロイ</td><td><code>npx wrangler secret put 名前</code></td></tr>
+    <tr><td>ローカル開発での値</td><td>設定ファイルの値</td><td><code>.dev.vars</code> または <code>.env</code></td></tr>
+    <tr><td>Git に入れてよいか</td><td>よい</td><td>入れない</td></tr>
+  </tbody>
+</table>
+</div>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "vars": { "API_HOST": "api.example.com" }
+}</code></pre>
+
+<pre><code class="language-bash"># 本番のシークレットを登録する（値は対話で入力する）
+npx wrangler secret put API_TOKEN</code></pre>
+
+<pre data-file=".dev.vars"><code class="language-bash">API_TOKEN="local-dummy-token"</code></pre>
+
+<div class="note warn">
+  <p><code>.dev.vars</code> と <code>.env</code> は Git に入れません。<code>.gitignore</code> に <code>.dev.vars*</code> と <code>.env*</code> を足しておきます。また、シークレットを <code>vars</code> に書いてはいけません。<code>vars</code> は暗号化されず、設定ファイルごと見えてしまいます。</p>
+</div>
+
+<h2>手元で動かす</h2>
+
+<p><code>npx wrangler dev</code> を実行すると、<code>http://localhost:8787</code> で Worker が動きます。手元で動くのは Miniflare というシミュレーターで、その中身は本番と同じランタイムの <code>workerd</code> です。</p>
+
+<p>開発中のバインディングは、既定では手元に作られた模擬のリソースにつながります。KV や D1 にデータを入れても、本番のデータには影響しません。本番のリソースにつなぎたいバインディングだけ、設定に <code>"remote": true</code> を足します。</p>
+
+<p>TypeScript で書くときは、<code>npx wrangler types</code> で型定義を作ります。設定ファイルのバインディングから <code>Env</code> の型が作られ、<code>worker-configuration.d.ts</code> に保存されます。設定を変えたら作り直します。</p>
+
+<h2>デプロイと公開先</h2>
+
+<p><code>npx wrangler deploy</code> を実行すると、コードがビルドされて Cloudflare に送られ、すべての拠点で動くようになります。公開先は次の 3 種類から選びます。</p>
+
+<div class="table-wrap">
+<table>
+  <thead>
+    <tr><th>公開先</th><th>どういうものか</th><th>向いている場面</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>workers.dev</code></td><td>Worker ごとに自動でできる URL</td><td>試作・個人の用途</td></tr>
+    <tr><td>カスタムドメイン</td><td>Worker そのものをドメインのオリジンにする</td><td>Worker がアプリ本体のとき</td></tr>
+    <tr><td>ルート</td><td>既存サイトの URL パターンに Worker を差し込む</td><td>既存のオリジンの前に立つとき</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>公式ドキュメントでは、本番の Worker は <code>workers.dev</code> ではなく、カスタムドメインかルートで動かすことをすすめています。カスタムドメインとルートは、Cloudflare に登録したドメイン（ゾーン）が必要です。</p>
+
+<h3>環境を分ける</h3>
+
+<p>本番と検証用で設定を変えたいときは、設定ファイルの <code>env</code> に環境ごとの設定を書き、<code>--env</code> を付けてデプロイします。<code>vars</code> やバインディングは環境に引き継がれないので、環境ごとに書き直す必要があります。</p>
+
+<pre data-file="wrangler.jsonc"><code class="language-json">{
+  "name": "my-worker",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-13",
+  "vars": { "API_HOST": "api.example.com" },
+  "env": {
+    "staging": {
+      "name": "my-worker-staging",
+      "vars": { "API_HOST": "staging-api.example.com" }
+    }
+  }
+}</code></pre>
+
+<pre><code class="language-bash">npx wrangler deploy --env staging</code></pre>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Worker は C3 で作り、<code>wrangler dev</code> で手元で動かし、<code>wrangler deploy</code> で公開する</li>
+  <li>設定は <code>wrangler.jsonc</code> に集め、これを設定の正とする</li>
+  <li><code>compatibility_date</code> は作った日の日付にし、上げるときは変更点を確かめる</li>
+  <li>サービスはバインディングでつなぐ。コードに鍵を書かずに済む</li>
+  <li>秘密の値は <code>wrangler secret put</code> と <code>.dev.vars</code> で扱い、<code>vars</code> や Git には入れない</li>
+  <li>本番はカスタムドメインかルートで公開する</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://developers.cloudflare.com/workers/get-started/guide/">Get started - CLI</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/wrangler/configuration/">Wrangler の設定（Configuration）</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/configuration/compatibility-dates/">Compatibility dates</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/runtime-apis/bindings/">Bindings (env)</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/configuration/secrets/">Secrets</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/local-development/">Local development</a></li>
+  <li><a href="https://developers.cloudflare.com/workers/configuration/routing/">Routes and domains</a></li>
+  <li><a href="https://github.com/cloudflare/workers-sdk">cloudflare/workers-sdk（Wrangler と C3 のソースコード）</a></li>
+</ul>
