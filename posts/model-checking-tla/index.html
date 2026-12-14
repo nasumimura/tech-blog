@@ -1,0 +1,426 @@
+<!--
+title: モデル検査と TLA+：設計のバグを状態の総当たりで見つける
+date: 2026-12-14
+tags: [formal-verification, testing]
+series: 形式検証
+order: 2
+cover: world-map, magnifying-glass-tilted-right
+summary: 設計を「状態と遷移」のモデルとして書き、到達しうる全状態を機械に調べさせるモデル検査を、TLA+ と TLC の動く例で整理したメモ。安全性と活性、反例トレースの読み方、デッドロックと公平性の扱い、状態爆発への対策、ツールの選び方まで。
+-->
+<p>並行処理や分散システムのバグは、特定の順番で処理が割り込んだときにだけ起きるので、テストで再現するのが難しいものです。モデル検査は、設計を「状態」と「状態の移り変わり」として書き、起こりうる順番をすべて機械に試させることで、こうしたバグを見つけます。この記事では、モデル検査の考え方と、代表的な言語 TLA+ とモデル検査器 TLC の使い方を、実際に動かした例で整理します。</p>
+
+<p>この記事は、形式検証を学び直すシリーズ（全 5 本）の 2 本目です。全体の道筋は「<a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a>」にあります。</p>
+
+<h2>モデル検査とは：到達しうる状態を全部調べる</h2>
+
+<p>モデル検査（model checking）は、システムを有限の状態遷移系として表し、初期状態から到達できるすべての状態を探索して、決めた性質が成り立つかを確かめる手法です。性質が破れる状態が見つかれば、そこに至るまでの手順を<strong>反例トレース</strong>として出力します。見つからなければ、そのモデルの範囲では性質がつねに成り立つと言えます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="モデルと性質をモデル検査器に入れると、すべての状態で成り立つか、反例トレースが出るかのどちらかになる流れ" font-family="sans-serif">
+    <defs>
+      <marker id="mctla-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="170" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="105" y="36" text-anchor="middle" font-size="14" fill="#1a1a1a">モデル</text>
+    <text x="105" y="56" text-anchor="middle" font-size="13" fill="#65717b">初期状態と遷移</text>
+    <rect x="210" y="10" width="170" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="295" y="36" text-anchor="middle" font-size="14" fill="#1a1a1a">性質</text>
+    <text x="295" y="56" text-anchor="middle" font-size="13" fill="#65717b">不変条件・活性</text>
+    <line x1="105" y1="70" x2="170" y2="110" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow)"/>
+    <line x1="295" y1="70" x2="230" y2="110" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow)"/>
+    <rect x="80" y="114" width="240" height="60" rx="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="140" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">モデル検査器（TLC など）</text>
+    <text x="200" y="160" text-anchor="middle" font-size="13" fill="#1a1a1a">到達できる状態を全部たどる</text>
+    <line x1="150" y1="174" x2="105" y2="220" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow)"/>
+    <line x1="250" y1="174" x2="295" y2="220" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow)"/>
+    <rect x="20" y="224" width="170" height="60" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="105" y="250" text-anchor="middle" font-size="14" fill="#1a1a1a">エラーなし</text>
+    <text x="105" y="270" text-anchor="middle" font-size="13" fill="#65717b">全状態で成り立つ</text>
+    <rect x="210" y="224" width="170" height="60" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="295" y="250" text-anchor="middle" font-size="14" fill="#1a1a1a">反例トレース</text>
+    <text x="295" y="270" text-anchor="middle" font-size="13" fill="#65717b">破れるまでの手順</text>
+    <text x="200" y="316" text-anchor="middle" font-size="13" fill="#65717b">「エラーなし」はモデルの範囲内での保証</text>
+  </svg>
+  <figcaption>モデル検査の入力と出力。結果は「全状態で成り立つ」か「反例」のどちらか。</figcaption>
+</figure>
+
+<p>テストとの違いは、入力や実行順を人が選ばない点です。テストは選んだ数ケースしか試しませんが、モデル検査は「プロセス A が読んだ直後に B が割り込む」のような順番を、漏れなく全部試します。その代わり、対象は本物のコードではなく、設計を抽象化したモデルになります。</p>
+
+<h2>確かめる性質は 2 種類：安全性と活性</h2>
+
+<p>モデル検査で確かめる性質は、大きく安全性（safety）と活性（liveness）に分かれます。どちらを書くかで、反例の形も、必要な設定も変わります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="安全性は悪い状態に一度も入らないこと、活性はいつか良い状態に到達すること、を時間軸で比べた図" font-family="sans-serif">
+    <text x="20" y="28" font-size="14" font-weight="700" fill="#1a1a1a">安全性：悪いことは決して起きない</text>
+    <line x1="30" y1="70" x2="370" y2="70" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="60" cy="70" r="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="140" cy="70" r="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="220" cy="70" r="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="300" cy="70" r="12" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="104" text-anchor="middle" font-size="13" fill="#1a1a1a">ここで破れる</text>
+    <text x="20" y="130" font-size="13" fill="#65717b">反例：破れた状態までの有限の手順</text>
+    <text x="20" y="178" font-size="14" font-weight="700" fill="#1a1a1a">活性：良いことはいつか必ず起きる</text>
+    <line x1="30" y1="220" x2="300" y2="220" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="60" cy="220" r="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="140" cy="220" r="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <circle cx="220" cy="220" r="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M232 214 C 290 170, 330 270, 232 226" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="340" y="225" font-size="13" fill="#1a1a1a">永遠に</text>
+    <text x="340" y="243" font-size="13" fill="#1a1a1a">回る</text>
+    <text x="20" y="280" font-size="13" fill="#65717b">反例：良い状態に届かないまま続く無限の振る舞い</text>
+  </svg>
+  <figcaption>安全性の反例は有限の手順、活性の反例は「ずっと届かない」無限の振る舞い（ループや停止）になる。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>種類</th><th>意味</th><th>例</th></tr></thead>
+    <tbody>
+      <tr><td>安全性（不変条件）</td><td>悪い状態に一度も入らない</td><td>同時に 2 つのプロセスがロックを持たない。残高が負にならない</td></tr>
+      <tr><td>活性</td><td>いつか良い状態に到達する</td><td>依頼したジョブはいつか完了する。ロックを待つプロセスはいつか取得できる</td></tr>
+      <tr><td>デッドロックがない</td><td>どの状態からも次に進める</td><td>互いに相手のロックを待って止まらない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>実務で最初に書くのは、ほとんどが安全性です。「この状態は絶対にあってはならない」を式にするだけなので書きやすく、検査も速いからです。活性は「止まらずに進むか」を確かめたいときに足します。</p>
+
+<h3>時相論理の記号の読み方</h3>
+
+<p>性質は時相論理で書きます。代表的な LTL（線形時相論理）の記号は、「いつも」を表す □（TLA+ では <code>[]</code>）と、「いつか」を表す ◇（TLA+ では <code>&lt;&gt;</code>）の 2 つを覚えれば読めます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>書き方</th><th>読み方</th><th>性質の種類</th></tr></thead>
+    <tbody>
+      <tr><td><code>[]P</code></td><td>いつも P</td><td>安全性</td></tr>
+      <tr><td><code>&lt;&gt;P</code></td><td>いつか P</td><td>活性</td></tr>
+      <tr><td><code>[]&lt;&gt;P</code></td><td>何度でも P になる</td><td>活性</td></tr>
+      <tr><td><code>P ~&gt; Q</code></td><td>P になったら、いつか Q になる</td><td>活性（「依頼したら、いつか応答する」）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>TLA+ の基本：状態と遷移を数学の式で書く</h2>
+
+<p>TLA+ は、Leslie Lamport が考案した仕様記述言語です。プログラミング言語ではなく、集合と論理の式で「どんな状態があり、どう移り変わるか」を書きます。モデル検査器 TLC が付属し、公式のツール群（VS Code 拡張や TLA+ Toolbox）から使えます。</p>
+
+<p>仕様の骨格は 4 つです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>要素</th><th>役割</th></tr></thead>
+    <tbody>
+      <tr><td><code>VARIABLES</code></td><td>状態を作る変数。全変数の値の組が 1 つの「状態」</td></tr>
+      <tr><td><code>Init</code></td><td>初期状態の条件</td></tr>
+      <tr><td><code>Next</code></td><td>1 ステップで起こりうる遷移。変数名に <code>'</code> を付けると「次の状態での値」</td></tr>
+      <tr><td>性質</td><td>不変条件（各状態で成り立つ式）や、時相論理の式</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>式でよく使う記号は次のとおりです。<code>/\</code> は「かつ」、<code>\/</code> は「または」、<code>\A</code> は「すべての」、<code>\E</code> は「ある」を表します。<code>UNCHANGED x</code> は「x はこのステップで変わらない」という意味で、変わらない変数も必ず書く必要があります。</p>
+
+<h2>例：非アトミックなカウンターのレースを見つける</h2>
+
+<p>2 つのプロセス A と B が、共有の変数 <code>x</code> を 1 ずつ増やす場面を考えます。どちらも「x を読んで一時変数に入れる」「一時変数 + 1 を x に書く」の 2 段階で処理します。両方が終われば <code>x = 2</code> になってほしいところですが、読みと書きの間に相手が割り込むと、増分が 1 つ消えます。</p>
+
+<h3>仕様を書く</h3>
+
+<p>各プロセスの進み具合を <code>pc</code>（プログラムカウンター）という変数で表し、「read → write → done」と進むモデルにします。</p>
+
+<pre data-file="Counter.tla"><code class="language-text">---------------------------- MODULE Counter ----------------------------
+EXTENDS Naturals
+
+Procs == {"A", "B"}
+
+VARIABLES x, tmp, pc
+vars == &lt;&lt;x, tmp, pc&gt;&gt;
+
+Init == /\ x = 0
+        /\ tmp = [p \in Procs |-&gt; 0]
+        /\ pc  = [p \in Procs |-&gt; "read"]
+
+Read(p) == /\ pc[p] = "read"
+           /\ tmp' = [tmp EXCEPT ![p] = x]
+           /\ pc'  = [pc  EXCEPT ![p] = "write"]
+           /\ UNCHANGED x
+
+Write(p) == /\ pc[p] = "write"
+            /\ x'  = tmp[p] + 1
+            /\ pc' = [pc EXCEPT ![p] = "done"]
+            /\ UNCHANGED tmp
+
+Finished == /\ \A p \in Procs : pc[p] = "done"
+            /\ UNCHANGED vars
+
+Next == (\E p \in Procs : Read(p) \/ Write(p)) \/ Finished
+
+Spec == Init /\ [][Next]_vars
+
+Correct == (\A p \in Procs : pc[p] = "done") =&gt; x = 2
+=============================================================================</code></pre>
+
+<p>ポイントは 3 つです。<code>Next</code> は「どちらかのプロセスが、読むか書くかのどちらかを 1 ステップ進める」ことを <code>\E</code> と <code>\/</code> で表しているので、割り込みの順番は TLC がすべて試します。<code>Correct</code> は「全員が終わったら x = 2」という不変条件です。<code>Finished</code> については次の節で説明します。</p>
+
+<h3>終了とデッドロックの扱い</h3>
+
+<p>TLC は既定で、次に進めるステップが 1 つもない状態を「デッドロック」として報告します。両方のプロセスが done になった状態も、そのままでは次のステップがないので、デッドロック扱いになります。実際に <code>Finished</code> を外して動かすと、<code>Error: Deadlock reached.</code> で止まりました。</p>
+
+<p>正常な終了をデッドロックと区別するために、全員が終わった状態では何も変えずに足踏みする <code>Finished</code> を足しています。TLC の <code>-deadlock</code> オプションでデッドロック検査自体を切る方法もありますが、本物のデッドロックも見逃すので、終了状態を明示するほうが安全です。</p>
+
+<h3>設定ファイルと実行</h3>
+
+<p>TLC には、どの仕様を使い、どの性質を調べるかを設定ファイル（<code>.cfg</code>）で渡します。</p>
+
+<pre data-file="Counter.cfg"><code class="language-text">SPECIFICATION Spec
+INVARIANT Correct</code></pre>
+
+<pre><code class="language-bash">java -cp tla2tools.jar tlc2.TLC Counter</code></pre>
+
+<h3>反例トレースを読む</h3>
+
+<p>実行すると、TLC は 12 個の状態を調べた時点で不変条件の違反を見つけ、次の反例トレースを出しました（2026 年 12 月時点の tla2tools.jar で実行した出力の抜粋）。</p>
+
+<pre><code class="language-text">Error: Invariant Correct is violated.
+Error: The behavior up to this point is:
+State 1: &lt;Initial predicate&gt;
+/\ x = 0
+/\ pc = [A |-&gt; "read", B |-&gt; "read"]
+/\ tmp = [A |-&gt; 0, B |-&gt; 0]
+
+State 2: &lt;Read line 13, col 12 to line 16, col 25 of module Counter&gt;
+/\ x = 0
+/\ pc = [A |-&gt; "write", B |-&gt; "read"]
+/\ tmp = [A |-&gt; 0, B |-&gt; 0]
+
+State 3: &lt;Read line 13, col 12 to line 16, col 25 of module Counter&gt;
+/\ x = 0
+/\ pc = [A |-&gt; "write", B |-&gt; "write"]
+/\ tmp = [A |-&gt; 0, B |-&gt; 0]
+
+State 4: &lt;Write line 18, col 13 to line 21, col 28 of module Counter&gt;
+/\ x = 1
+/\ pc = [A |-&gt; "done", B |-&gt; "write"]
+/\ tmp = [A |-&gt; 0, B |-&gt; 0]
+
+State 5: &lt;Write line 18, col 13 to line 21, col 28 of module Counter&gt;
+/\ x = 1
+/\ pc = [A |-&gt; "done", B |-&gt; "done"]
+/\ tmp = [A |-&gt; 0, B |-&gt; 0]
+
+13 states generated, 12 distinct states found, 3 states left on queue.</code></pre>
+
+<p>読み方は、State 1 から順に「どの遷移で（<code>&lt;Read ...&gt;</code>）、変数がどうなったか」を追うだけです。A が x = 0 を読み（State 2）、続けて B も x = 0 を読み（State 3）、A が 1 を書き（State 4）、B も 0 + 1 = 1 を書く（State 5）。両方 done なのに x = 1 なので、<code>Correct</code> が破れています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="反例トレースの 5 つの状態を縦に並べた図。最後の状態で x が 1 のまま両方 done になる" font-family="sans-serif">
+    <defs>
+      <marker id="mctla-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="60" y="10" width="280" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="32" text-anchor="middle" font-size="14" fill="#1a1a1a">1. x = 0</text>
+    <text x="200" y="50" text-anchor="middle" font-size="13" fill="#65717b">A: read　B: read</text>
+    <rect x="60" y="88" width="280" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="110" text-anchor="middle" font-size="14" fill="#1a1a1a">2. A が x(=0) を読む</text>
+    <text x="200" y="128" text-anchor="middle" font-size="13" fill="#65717b">A: write　B: read</text>
+    <rect x="60" y="166" width="280" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="188" text-anchor="middle" font-size="14" fill="#1a1a1a">3. B も x(=0) を読む</text>
+    <text x="200" y="206" text-anchor="middle" font-size="13" fill="#65717b">A: write　B: write</text>
+    <rect x="60" y="244" width="280" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="266" text-anchor="middle" font-size="14" fill="#1a1a1a">4. A が 0 + 1 を書く → x = 1</text>
+    <text x="200" y="284" text-anchor="middle" font-size="13" fill="#65717b">A: done　B: write</text>
+    <rect x="60" y="322" width="280" height="50" rx="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="344" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">5. B も 0 + 1 を書く → x = 1</text>
+    <text x="200" y="362" text-anchor="middle" font-size="13" fill="#1a1a1a">両方 done なのに x ≠ 2</text>
+    <line x1="200" y1="60" x2="200" y2="84" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow2)"/>
+    <line x1="200" y1="138" x2="200" y2="162" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow2)"/>
+    <line x1="200" y1="216" x2="200" y2="240" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow2)"/>
+    <line x1="200" y1="294" x2="200" y2="318" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow2)"/>
+    <text x="200" y="394" text-anchor="middle" font-size="13" fill="#65717b">TLC が出した反例トレースを図にしたもの</text>
+  </svg>
+  <figcaption>反例は「どの順番で割り込むと壊れるか」をそのまま示す。テストでこの順番を狙って起こすのは難しい。</figcaption>
+</figure>
+
+<p>TLC は幅優先で探索するので、出てくる反例は最短の手順になります。そのため反例はたいてい短く、原因の特定に直接使えます。</p>
+
+<h3>直した版が通ることを確かめる</h3>
+
+<p>読みから書きまでをロックで守るように直します。変数 <code>lock</code> を足し、読むときにロックが空いていることを条件に取り、書いたら解放します（<code>Init</code> に <code>lock = "free"</code>、<code>vars</code> に <code>lock</code> を足します）。</p>
+
+<pre data-file="CounterLock.tla（抜粋）"><code class="language-text">Read(p) == /\ pc[p] = "read"
+           /\ lock = "free"
+           /\ lock' = p
+           /\ tmp' = [tmp EXCEPT ![p] = x]
+           /\ pc'  = [pc  EXCEPT ![p] = "write"]
+           /\ UNCHANGED x
+
+Write(p) == /\ pc[p] = "write"
+            /\ x'    = tmp[p] + 1
+            /\ lock' = "free"
+            /\ pc'   = [pc EXCEPT ![p] = "done"]
+            /\ UNCHANGED tmp</code></pre>
+
+<p>あわせて、「いつか全員が終わる」という活性も確かめます。</p>
+
+<pre data-file="CounterLock.tla（抜粋）"><code class="language-text">Spec == Init /\ [][Next]_vars /\ WF_vars(Next)
+AllDone == &lt;&gt;(\A p \in Procs : pc[p] = "done")</code></pre>
+
+<pre data-file="CounterLock.cfg"><code class="language-text">SPECIFICATION Spec
+INVARIANT Correct
+PROPERTY AllDone</code></pre>
+
+<p>実行すると、9 個の状態を調べて <code>Model checking completed. No error has been found.</code> と出ました。この 2 プロセスのモデルでは、どの順番で動いても x = 2 で終わり、必ず終わることが確かめられたことになります。</p>
+
+<h3>公平性：活性を調べるときに必要な仮定</h3>
+
+<p>上の <code>Spec</code> の末尾にある <code>WF_vars(Next)</code> は、弱公平性（weak fairness）の仮定です。「進めるステップがずっとあるなら、いつかは進む」という意味です。これを外して同じ検査をすると、TLC は活性の違反を報告し、反例の最後に <code>Stuttering</code>（足踏み）と出しました。</p>
+
+<p>TLA+ の仕様は、何も変わらない足踏みのステップを常に許します。公平性がないと「途中で永遠に足踏みする」振る舞いも仕様に含まれるので、「いつか終わる」は成り立ちません。活性を調べるときは、実際のシステムが保証している公平性（スケジューラーがいつかは各プロセスを動かす、など）をモデルに書き足す必要があります。</p>
+
+<h2>PlusCal：手続き型の書き方から TLA+ を作る</h2>
+
+<p>数式で遷移を書くのに慣れないうちは、PlusCal が便利です。PlusCal は疑似コードに近い書き方のアルゴリズム言語で、翻訳器が TLA+ に変換します。上と同じカウンターは次のように書けます。</p>
+
+<pre data-file="Pc2.tla"><code class="language-text">---- MODULE Pc2 ----
+EXTENDS Naturals
+(* --algorithm Counter
+variables x = 0;
+define
+  Correct == (\A p \in {"A", "B"} : pc[p] = "Done") =&gt; x = 2
+end define;
+process proc \in {"A", "B"}
+variables tmp = 0;
+begin
+  Read:  tmp := x;
+  Write: x := tmp + 1;
+end process;
+end algorithm; *)
+====</code></pre>
+
+<p><code>Read:</code> や <code>Write:</code> のラベルが、割り込みが起こりうる区切り（1 ステップの単位）になります。<code>java -cp tla2tools.jar pcal.trans Pc2.tla</code> で翻訳すると、ファイルの下に TLA+ の定義が書き足されます。翻訳結果は終了時の足踏みも自動で入るので、TLC にかけると上と同じく <code>Correct</code> の違反が見つかりました。</p>
+
+<div class="note">
+  <p>ラベルの付け方がモデルの細かさを決めます。1 つのラベルの中の処理は割り込まれない（アトミック）とみなされるので、実際の実装でアトミックでない処理を 1 つのラベルにまとめると、本当はあるレースを見逃します。</p>
+</div>
+
+<h2>状態爆発と、その抑え方</h2>
+
+<p>モデル検査のいちばんの弱点は状態爆発です。プロセスの数、変数の取りうる値、キューの長さなどが増えると、状態の数は掛け算で増え、すぐに調べきれなくなります。実務では、次のような工夫で「小さくても意味のあるモデル」にします。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>方法</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td>定数を小さくする</td><td>プロセス 2〜3 個、値 0〜3 など。多くの並行バグは小さな構成でも起きる（小さなスコープでも見つかるという経験則）</td></tr>
+      <tr><td>上限を付ける</td><td>メッセージ数やリトライ回数に上限を設け、無限に増える状態を有限にする。TLC の <code>CONSTRAINT</code> で探索範囲を絞る</td></tr>
+      <tr><td>対称性を使う</td><td>入れ替えても同じ意味になるプロセスは、<code>SYMMETRY</code> 指定で同一視して状態を減らす</td></tr>
+      <tr><td>抽象化する</td><td>データの中身ではなく「空か・あるか」だけを持つなど、性質に関係ない情報を落とす</td></tr>
+      <tr><td>別の検査器を使う</td><td>Apalache のような SMT ソルバーを使う記号的なモデル検査器や、TLC のランダム探索（シミュレーションモード）に切り替える</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>小さなモデルで「エラーなし」になっても、大きな構成での正しさを保証したことにはなりません。この限界を分かったうえで、「設計の考え落としを早く見つける道具」として使うのが現実的です。</p>
+
+<h2>何をモデルにするか：コードではなく設計</h2>
+
+<p>モデル検査の対象は、ふつうはソースコードそのものではなく、設計やプロトコルです。実装の細部を入れると状態が爆発し、書くのにも時間がかかります。代わりに、性質に関係する部分だけを抜き出して書きます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 320" width="400" role="img" aria-label="設計から性質に関係する部分を抜き出してモデルにし、モデル検査で直したうえで実装する流れ" font-family="sans-serif">
+    <defs>
+      <marker id="mctla-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="80" y="10" width="240" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="41" text-anchor="middle" font-size="14" fill="#1a1a1a">設計（文章・図・シーケンス）</text>
+    <rect x="80" y="90" width="240" height="60" rx="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="116" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">モデル（TLA+ など）</text>
+    <text x="200" y="136" text-anchor="middle" font-size="13" fill="#1a1a1a">状態・遷移・性質だけ</text>
+    <rect x="80" y="180" width="240" height="50" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="211" text-anchor="middle" font-size="14" fill="#1a1a1a">モデル検査 → 設計を直す</text>
+    <rect x="80" y="260" width="240" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="291" text-anchor="middle" font-size="14" fill="#1a1a1a">実装・テスト</text>
+    <line x1="200" y1="60" x2="200" y2="86" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow3)"/>
+    <line x1="200" y1="150" x2="200" y2="176" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow3)"/>
+    <path d="M320 205 C 370 205, 370 120, 324 120" fill="none" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow3)"/>
+    <text x="372" y="166" font-size="13" fill="#65717b">反復</text>
+    <line x1="200" y1="230" x2="200" y2="256" stroke="#1a1a1a" stroke-width="2" marker-end="url(#mctla-arrow3)"/>
+  </svg>
+  <figcaption>設計段階でモデル検査を回し、直った設計を実装する。モデルと実装のずれはテストで補う。</figcaption>
+</figure>
+
+<p>実装とモデルが一致している保証はないので、モデル検査はテストの代わりにはなりません。設計の欠陥はモデル検査で、実装の誤りはテストや静的解析で、という分担になります。最近は、モデルから生成した実行トレースを実装に流して一致を確かめる「モデルベースのテスト」で、このずれを埋める取り組みもあります。</p>
+
+<h2>実務で効く場面</h2>
+
+<p>モデル検査がとくに役に立つのは、「順番の組み合わせ」が多く、人の頭では追い切れない設計です。</p>
+
+<ul>
+  <li>分散システムのプロトコル：レプリケーション、リーダー選出、分散トランザクション、キャッシュの無効化</li>
+  <li>排他制御：ロック、楽観的ロック、セマフォ、複数のワーカーが同じジョブを取り合う処理</li>
+  <li>リトライと冪等性：タイムアウト後の再送で処理が二重に走らないか、メッセージの重複や順序入れ替えに耐えるか</li>
+  <li>状態機械：注文や申請のワークフロー、通信の接続状態、組込み機器のモード遷移で、ありえない状態に入らないか</li>
+</ul>
+
+<p>公開されている事例として、AWS は 2015 年の論文で、DynamoDB や S3 などの設計に TLA+ を使い、テストやレビューでは見つからなかった、数十ステップの手順で初めて起きるバグを見つけたと報告しています。こうした「まれな順番でだけ起きる設計のバグ」が、モデル検査のいちばんの得意分野です。</p>
+
+<h2>ツールの選び方</h2>
+
+<p>モデル検査のツールは多く、言語と得意分野が違います。2026 年 12 月時点で、よく名前が挙がるものを整理します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>ツール</th><th>言語・方式</th><th>向いている対象</th></tr></thead>
+    <tbody>
+      <tr><td>TLC</td><td>TLA+ / PlusCal。状態を 1 つずつ列挙する明示的モデル検査</td><td>分散・並行システムの設計。最初の 1 本に向く</td></tr>
+      <tr><td>Apalache</td><td>TLA+。SMT ソルバーを使う記号的モデル検査</td><td>TLC では状態が多すぎる仕様、整数の範囲が広い仕様</td></tr>
+      <tr><td>SPIN</td><td>Promela。LTL の検査</td><td>通信プロトコル、並行アルゴリズム</td></tr>
+      <tr><td>NuSMV / nuXmv</td><td>SMV 言語。BDD や SAT を使う記号的モデル検査</td><td>ハードウェア、制御ロジック、有限状態機械</td></tr>
+      <tr><td>Alloy</td><td>関係論理。範囲を区切って SAT で探索</td><td>データ構造やアクセス権など、構造の制約の矛盾探し</td></tr>
+      <tr><td>P</td><td>状態機械とメッセージで書く言語（Microsoft 発、オープンソース）</td><td>非同期のイベント駆動システム。プログラマーに馴染みやすい書き方</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>迷ったら TLA+ と TLC から始めるのが無難です。資料が多く、書いた仕様はそのまま設計書としても読めます。コードそのものを有限の範囲で検査したいときは、次の記事で扱う境界モデル検査（CBMC など）が候補になります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>モデル検査は、設計を状態遷移のモデルにして、到達しうる状態を全部調べる。性質が破れれば最短の反例トレースが出る</li>
+  <li>性質は安全性（悪いことが起きない）と活性（良いことがいつか起きる）。まず不変条件から書く。活性には公平性の仮定が要る</li>
+  <li>TLA+ は <code>Init</code>・<code>Next</code>・性質で書き、TLC で検査する。正常終了はデッドロックと区別して書く。PlusCal から始めてもよい</li>
+  <li>状態爆発は、定数を小さく・上限・対称性・抽象化で抑える。「エラーなし」はモデルの範囲内の保証にとどまる</li>
+  <li>対象はコードではなく設計。並行・分散・リトライ・状態機械など、順番の組み合わせが多い場面で効く</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a></li>
+  <li>モデル検査と TLA+：設計のバグを状態の総当たりで見つける（この記事）</li>
+  <li><a href="../smt-symbolic-execution/">SMT ソルバーと記号実行：条件を式にして解く</a></li>
+  <li><a href="../program-proof-dafny/">プログラムの証明：ホーア論理・ループ不変条件・Dafny</a></li>
+  <li><a href="../formal-methods-in-practice/">形式検証を現場に入れる：どこに使い、どう始めるか</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://lamport.azurewebsites.net/tla/tla.html">The TLA+ Home Page（Leslie Lamport）</a></li>
+  <li><a href="https://github.com/tlaplus/tlaplus">tlaplus/tlaplus：TLC と PlusCal 翻訳器（GitHub）</a></li>
+  <li><a href="https://learntla.com/">Learn TLA+（Hillel Wayne）</a></li>
+  <li><a href="https://cacm.acm.org/research/how-amazon-web-services-uses-formal-methods/">How Amazon Web Services Uses Formal Methods（Communications of the ACM, 2015）</a></li>
+  <li><a href="https://apalache-mc.org/">Apalache：TLA+ の記号的モデル検査器</a></li>
+  <li><a href="https://spinroot.com/">SPIN</a></li>
+  <li><a href="https://alloytools.org/">Alloy</a></li>
+  <li><a href="https://github.com/p-org/P">P 言語（GitHub）</a></li>
+</ul>

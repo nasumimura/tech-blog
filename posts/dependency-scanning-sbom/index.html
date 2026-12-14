@@ -1,0 +1,439 @@
+<!--
+title: 依存関係の脆弱性と SBOM：SCA の使い方
+date: 2026-12-14
+tags: [security, vulnerability-management, supply-chain]
+series: セキュリティテスト
+order: 4
+cover: package, chains, magnifying-glass-tilted-right
+summary: 自分のコードより多い「依存しているライブラリ」の脆弱性をどう見つけ、どう更新を回すか。SCA のしくみとツール、到達可能性、自動更新の運用、SBOM と VEX、サプライチェーン攻撃への備えを整理したメモ。
+-->
+<p>いまのアプリケーションは、自分で書いたコードより、パッケージマネージャーで入れたライブラリのコードのほうがずっと多くなっています。そのライブラリに脆弱性が見つかれば、自分のコードに問題がなくてもアプリケーションは攻撃を受けえます。この記事では、依存関係の脆弱性を見つける SCA（ソフトウェア構成分析）のしくみと使い方、更新の回し方、SBOM、そして依存関係そのものを狙うサプライチェーン攻撃への備えを整理します。</p>
+
+<p>この記事は、セキュリティテストを体系的に学び直すシリーズ（全 8 本）の 4 本目です。全体の道筋は「<a href="../security-testing-overview/">セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト</a>」にあります。</p>
+
+<h2>依存関係が問題になる理由</h2>
+
+<p>依存関係の脆弱性が厄介なのは、量が多く、しかも見えにくいからです。<code>package.json</code> に書いたライブラリが 10 個でも、それぞれが別のライブラリに依存しているので、実際に入るパッケージは数百になることも珍しくありません。</p>
+
+<h3>直接依存と推移的依存</h3>
+
+<p>自分で指定したライブラリを直接依存、直接依存がさらに依存しているライブラリを推移的依存（間接依存）と呼びます。<strong>脆弱性の多くは、自分では名前も知らない推移的依存の中で見つかります。</strong>マニフェストファイルを読むだけでは、この層は見えません。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="アプリが直接依存 2 つを使い、その先に推移的依存が 4 つぶら下がり、そのうち 1 つに脆弱性がある図" font-family="sans-serif">
+    <defs>
+      <marker id="dss-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="120" y="10" width="160" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="37" text-anchor="middle" font-size="14" fill="#1a1a1a">自分のアプリ</text>
+    <text x="20" y="100" font-size="13" fill="#65717b">直接依存</text>
+    <rect x="30" y="110" width="150" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="105" y="135" text-anchor="middle" font-size="14" fill="#1a1a1a">web-framework</text>
+    <rect x="220" y="110" width="150" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="295" y="135" text-anchor="middle" font-size="14" fill="#1a1a1a">http-client</text>
+    <text x="20" y="196" font-size="13" fill="#65717b">推移的依存</text>
+    <rect x="20" y="206" width="80" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="60" y="229" text-anchor="middle" font-size="13" fill="#1a1a1a">router</text>
+    <rect x="110" y="206" width="80" height="36" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="3"/>
+    <text x="150" y="229" text-anchor="middle" font-size="13" fill="#1a1a1a">parser</text>
+    <rect x="210" y="206" width="80" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="250" y="229" text-anchor="middle" font-size="13" fill="#1a1a1a">url-lib</text>
+    <rect x="300" y="206" width="80" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="340" y="229" text-anchor="middle" font-size="13" fill="#1a1a1a">tls-util</text>
+    <line x1="170" y1="54" x2="110" y2="106" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dss-arrow)"/>
+    <line x1="230" y1="54" x2="290" y2="106" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dss-arrow)"/>
+    <line x1="80" y1="150" x2="62" y2="202" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dss-arrow)"/>
+    <line x1="120" y1="150" x2="146" y2="202" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dss-arrow)"/>
+    <line x1="270" y1="150" x2="170" y2="202" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dss-arrow)"/>
+    <line x1="290" y1="150" x2="254" y2="202" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dss-arrow)"/>
+    <line x1="320" y1="150" x2="338" y2="202" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#dss-arrow)"/>
+    <text x="150" y="272" text-anchor="middle" font-size="13" fill="#1a1a1a">脆弱性あり</text>
+    <text x="200" y="302" text-anchor="middle" font-size="13" fill="#65717b">2 つの直接依存の両方から使われている。</text>
+    <text x="200" y="320" text-anchor="middle" font-size="13" fill="#65717b">マニフェストには名前が出てこない</text>
+  </svg>
+  <figcaption>直接依存と推移的依存。脆弱な parser は、自分では一度も指定していない。</figcaption>
+</figure>
+
+<h3>自分では直せない</h3>
+
+<p>自分のコードの脆弱性なら、その場で直せます。依存関係の脆弱性は、提供元が修正版を出すのを待ち、それに更新するのが基本です。推移的依存の場合は、間にある直接依存が修正版に対応するまで更新できないこともあります。そのため、「見つける」だけでなく「更新を日常的に回せる状態にしておく」ことが対策の中心になります。</p>
+
+<h2>SCA のしくみ</h2>
+
+<p>SCA（Software Composition Analysis、ソフトウェア構成分析）は、プロジェクトが使っているパッケージとバージョンの一覧を作り、既知の脆弱性のデータベースと突き合わせる手法です。自分のコードの書き方を調べる静的解析（<a href="../sast-how-it-works/">静的解析のしくみ</a>）とは対象が違い、「何を使っているか」だけを見ます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="ロックファイルからパッケージとバージョンの一覧を作り、脆弱性データベースと照合して、該当する脆弱性と修正版を報告する流れ" font-family="sans-serif">
+    <defs>
+      <marker id="dss-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="70" y="10" width="260" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="34" text-anchor="middle" font-size="14" fill="#1a1a1a">ロックファイル・イメージ</text>
+    <text x="200" y="54" text-anchor="middle" font-size="13" fill="#65717b">package-lock.json など</text>
+    <rect x="70" y="100" width="260" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="124" text-anchor="middle" font-size="14" fill="#1a1a1a">パッケージ名とバージョンの一覧</text>
+    <text x="200" y="144" text-anchor="middle" font-size="13" fill="#65717b">推移的依存まで全部</text>
+    <rect x="70" y="190" width="260" height="76" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="214" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">脆弱性データベースと照合</text>
+    <text x="200" y="236" text-anchor="middle" font-size="13" fill="#65717b">OSV・GitHub Advisory・NVD など</text>
+    <text x="200" y="256" text-anchor="middle" font-size="13" fill="#65717b">「影響を受けるバージョン範囲」と比べる</text>
+    <rect x="70" y="300" width="260" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="324" text-anchor="middle" font-size="14" fill="#1a1a1a">報告</text>
+    <text x="200" y="344" text-anchor="middle" font-size="13" fill="#65717b">脆弱性の ID・深刻度・</text>
+    <text x="200" y="362" text-anchor="middle" font-size="13" fill="#65717b">修正されたバージョン</text>
+    <line x1="200" y1="66" x2="200" y2="96" stroke="#1a1a1a" stroke-width="2" marker-end="url(#dss-arrow2)"/>
+    <line x1="200" y1="156" x2="200" y2="186" stroke="#1a1a1a" stroke-width="2" marker-end="url(#dss-arrow2)"/>
+    <line x1="200" y1="266" x2="200" y2="296" stroke="#1a1a1a" stroke-width="2" marker-end="url(#dss-arrow2)"/>
+  </svg>
+  <figcaption>SCA の流れ。やっていることは「一覧」と「既知の脆弱性リスト」の突き合わせ。</figcaption>
+</figure>
+
+<h3>ロックファイルを入力にする</h3>
+
+<p>マニフェスト（<code>package.json</code> や <code>requirements.txt</code>）には「1.2 以上」のような範囲しか書かれていないことがあり、実際に入るバージョンが決まりません。ロックファイル（<code>package-lock.json</code>、<code>poetry.lock</code>、<code>go.sum</code> など）には推移的依存まで含めた確定バージョンが記録されているので、SCA の入力として正確です。ロックファイルをリポジトリに入れておくことは、再現性だけでなく脆弱性管理のためにも必要です。</p>
+
+<h3>脆弱性データベース</h3>
+
+<p>照合先のデータベースはいくつかあり、ツールによって使うものが違います。同じ依存関係でもツールごとに結果が少しずつ違うのは、このためです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>データベース</th><th>特徴</th></tr></thead>
+    <tbody>
+      <tr><td>OSV（osv.dev）</td><td>Google が始めたオープンソース向けの集約データベース。エコシステムごとのパッケージ名と影響バージョン範囲を機械可読な共通形式で持つ</td></tr>
+      <tr><td>GitHub Advisory Database</td><td>GitHub が運営。Dependabot や <code>npm audit</code> の照合先。ID は <code>GHSA-</code> で始まる</td></tr>
+      <tr><td>NVD</td><td>米国 NIST が運営する CVE の詳細データベース。製品の特定に CPE という識別子を使うため、パッケージとの対応づけがずれることがある</td></tr>
+      <tr><td>各エコシステム・OS 配布元</td><td>PyPI の勧告（<code>PYSEC-</code>）、Go の脆弱性データベース、Linux ディストリビューションのセキュリティ情報など</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>CVE・CVSS といった ID や深刻度の読み方は、次の記事「<a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け</a>」で扱います。</p>
+
+<h3>SCA にできないこと</h3>
+
+<p>SCA が見つけられるのは「すでに公表され、データベースに載った脆弱性」だけです。まだ誰も気づいていない脆弱性や、自分のコードの使い方の誤り（ライブラリの危険な API を危険な使い方で呼んでいる、など）は見つけられません。また、ベンダーが同梱したライブラリ（コピーして取り込んだソースなど）は、パッケージマネージャーの記録に残らないので見落としやすくなります。</p>
+
+<h2>主なツールとコマンド</h2>
+
+<p>2026 年 12 月時点で広く使われているツールを、用途別に並べます。機能や対応言語は更新が速いので、導入前に公式ドキュメントで確かめます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>ツール</th><th>対象</th><th>位置づけ</th></tr></thead>
+    <tbody>
+      <tr><td><code>npm audit</code></td><td>npm</td><td>npm に組み込み。追加インストール不要</td></tr>
+      <tr><td>pip-audit</td><td>Python</td><td>PyPA が管理。<code>requirements.txt</code> や環境を調べる</td></tr>
+      <tr><td>OSV-Scanner</td><td>多言語</td><td>Google 製。OSV と照合。ロックファイルやコンテナイメージを調べる</td></tr>
+      <tr><td>Dependabot</td><td>多言語</td><td>GitHub 組み込み。アラートと更新 PR の自動作成</td></tr>
+      <tr><td>Renovate</td><td>多言語</td><td>更新 PR の自動作成。設定の自由度が高く、GitHub 以外でも使える</td></tr>
+      <tr><td>Trivy</td><td>多言語・コンテナ・IaC</td><td>Aqua Security 製。ファイルシステム、イメージ、SBOM 生成まで 1 つで</td></tr>
+      <tr><td>Syft と Grype</td><td>多言語・コンテナ</td><td>Anchore 製。Syft が SBOM を作り、Grype がそれを脆弱性と照合する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>パッケージマネージャー付属のもの</h3>
+
+<p>最初の一歩は、パッケージマネージャーに付属するコマンドで十分です。<code>npm audit</code> は脆弱性が見つかると終了コードが 0 以外になるので、そのまま CI の関門にできます。</p>
+
+<pre><code class="language-bash"># 本番で使う依存だけを、high 以上で失敗にする
+npm audit --omit=dev --audit-level=high
+
+# 修正版がある範囲（semver 上の互換範囲）で自動更新する
+npm audit fix
+
+# Python：requirements.txt を調べる
+pip-audit -r requirements.txt</code></pre>
+
+<p><code>pip-audit</code> で <code>requests</code> の古いバージョンを 1 行だけ書いて調べると、報告に出てくるのは <code>requests</code> 本体ではなく、それが依存する <code>urllib3</code> や <code>idna</code> の脆弱性だったりします。推移的依存の問題が、そのまま見える例です。</p>
+
+<pre><code class="language-bash">$ pip-audit -r requirements.txt
+Name    Version ID             Fix Versions
+------- ------- -------------- ------------
+idna    2.10    PYSEC-XXXX-XX  3.7
+urllib3 1.26.x  PYSEC-XXXX-XXX 2.x.x
+...</code></pre>
+
+<div class="note">
+  <p>上の出力は形を示すための例で、ID とバージョンは伏せてあります。同じ入力でも、データベースの更新により結果は日々変わります。</p>
+</div>
+
+<h3>多言語・コンテナ向けのもの</h3>
+
+<p>複数の言語が混ざったリポジトリや、コンテナイメージを調べるときは、言語をまたいで使えるツールが便利です。</p>
+
+<pre><code class="language-bash"># OSV-Scanner（v2 系のコマンド体系）：リポジトリを再帰的に調べる
+osv-scanner scan source -r .
+
+# Trivy：ファイルシステムとコンテナイメージ
+trivy fs --severity HIGH,CRITICAL .
+trivy image --ignore-unfixed registry.example.com/app:1.4.0
+
+# Syft で SBOM を作り、Grype で照合する
+syft dir:. -o cyclonedx-json=sbom.cdx.json
+grype sbom:./sbom.cdx.json --fail-on high</code></pre>
+
+<p>Trivy の <code>--ignore-unfixed</code> は、修正版がまだない脆弱性を表示から外すオプションです。すぐに打てる手がない項目で一覧が埋まるのを避けられますが、「修正版がないから安全」という意味ではない点に注意します。</p>
+
+<h3>コンテナイメージは OS パッケージも見る</h3>
+
+<p>コンテナイメージには、アプリの依存関係に加えて、ベースイメージの OS パッケージ（libc、OpenSSL など）が入っています。アプリのロックファイルだけを調べても、この層は見えません。イメージに対しては、Trivy や Grype のように OS パッケージも読めるツールで調べ、ベースイメージは小さいもの（distroless や slim 系）を選んで、そもそも入っているパッケージを減らすのが効果的です。</p>
+
+<h2>到達可能性：本当に影響を受けるか</h2>
+
+<p>SCA の報告をそのまま全部直そうとすると、量に圧倒されます。報告の多くは「脆弱なバージョンが入っている」だけで、「脆弱な関数を自分のアプリが実際に呼んでいる」とは限らないからです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="ライブラリが入っている、脆弱な関数が呼ばれうる、攻撃者の入力が届く、の 3 段階で、下に行くほど件数が絞られる図" font-family="sans-serif">
+    <rect x="20" y="10" width="360" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="38" text-anchor="middle" font-size="14" fill="#1a1a1a">脆弱なバージョンが入っている</text>
+    <text x="200" y="62" text-anchor="middle" font-size="13" fill="#65717b">SCA が報告するのはここ。件数が多い</text>
+    <rect x="60" y="100" width="280" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="128" text-anchor="middle" font-size="14" fill="#1a1a1a">脆弱な関数が呼ばれうる</text>
+    <text x="200" y="152" text-anchor="middle" font-size="13" fill="#65717b">呼び出しグラフで調べる</text>
+    <rect x="100" y="190" width="200" height="70" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="218" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">攻撃者の入力が届く</text>
+    <text x="200" y="242" text-anchor="middle" font-size="13" fill="#65717b">人の判断が要る</text>
+    <text x="200" y="290" text-anchor="middle" font-size="13" fill="#65717b">下に行くほど件数は減り、確度は上がる</text>
+  </svg>
+  <figcaption>到達可能性の 3 段階。優先順位付けの手がかりになる。</figcaption>
+</figure>
+
+<p>到達可能性解析（reachability analysis）は、自分のコードから脆弱な関数まで、呼び出しの経路があるかを調べる手法です。Go の公式ツール <code>govulncheck</code> はこの考え方で作られていて、実際に呼んでいる脆弱な関数だけを報告します。商用の SCA 製品にも同様の機能を持つものがあります。</p>
+
+<p>ただし、到達可能性の判定は言語やツールによって精度が違い、リフレクションや動的な呼び出しは追い切れません。「到達しない」と判定されたものは「後回しにしてよい候補」であって、「直さなくてよい」ではありません。更新が簡単なものは、到達性にかかわらず上げてしまうのがいちばん手間が少ない対応です。</p>
+
+<h2>更新を日常的に回す運用</h2>
+
+<p>依存関係の脆弱性対策は、結局のところ「こまめに更新できるか」で決まります。半年放置した依存関係は、いざ緊急の修正が必要になったとき、メジャーバージョンをいくつも飛ばす大きな更新になってしまいます。</p>
+
+<h3>自動更新 PR を受け入れる</h3>
+
+<p>Dependabot や Renovate は、新しいバージョンが出ると更新の PR を自動で作ります。人がやるのは、CI の結果を見てマージするかを決めることだけになります。PR が多すぎると誰も見なくなるので、まとめ方を設定します。</p>
+
+<pre data-file=".github/dependabot.yml"><code class="language-yaml">version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 10
+    groups:
+      # 開発用依存のマイナー・パッチ更新は 1 本の PR にまとめる
+      dev-dependencies:
+        dependency-type: "development"
+        update-types: ["minor", "patch"]</code></pre>
+
+<p>セキュリティ修正の PR（Dependabot のセキュリティアップデート）は、定期の更新とは別に、脆弱性が公表された時点で作られます。こちらは週次の束を待たずに見る、と運用で決めておきます。</p>
+
+<h3>テストが更新を支える</h3>
+
+<p>自動更新 PR を安心してマージできるかは、テストがどれだけ挙動を守っているかにかかっています。テストが薄いと、更新のたびに手で動作確認することになり、更新が滞ります。依存関係の脆弱性対策は、遠回りに見えて、自動テストを整えることでもあります（<a href="../unit-testing-and-tdd/">自動テストの基本</a>）。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>更新の種類</th><th>おすすめの扱い</th></tr></thead>
+    <tbody>
+      <tr><td>パッチ・マイナー</td><td>CI が通れば早めにマージ。グループにまとめて手間を減らす</td></tr>
+      <tr><td>メジャー</td><td>変更履歴（CHANGELOG）と移行ガイドを読み、個別の PR で扱う。放置しないよう期限を決める</td></tr>
+      <tr><td>セキュリティ修正</td><td>定期更新と分けて、優先して見る。直接依存が追随していなければ、上書き指定（npm の <code>overrides</code> など）で推移的依存だけ上げることも検討する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>使っていない依存関係を減らす</h3>
+
+<p>いちばん確実な対策は、依存関係を減らすことです。使っていないパッケージは脆弱性の報告だけを生みます。数行で書ける機能のために大きなライブラリを入れていないか、ときどき見直します。</p>
+
+<h2>SBOM：使っている部品の一覧表</h2>
+
+<p>SBOM（Software Bill of Materials、ソフトウェア部品表）は、ソフトウェアに含まれるコンポーネントとバージョン、ライセンス、依存関係を、機械可読な形式で書き出した一覧です。SCA が内部で作っている「一覧」を、ほかの人やツールに渡せる形にしたもの、と考えると分かりやすいです。</p>
+
+<h3>何に使うか</h3>
+
+<p>SBOM が役に立つのは、「新しい脆弱性が公表されたとき、自分たちのどの製品・どのバージョンが影響を受けるか」をすぐ答えたい場面です。リリースごとに SBOM を保存しておけば、ソースやビルド環境を掘り返さなくても、一覧を検索するだけで影響範囲が分かります。ソフトウェアを納品・調達するときに、提供側に SBOM の提出を求める動きも広がっています。</p>
+
+<h3>2 つの主な形式</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>形式</th><th>特徴</th></tr></thead>
+    <tbody>
+      <tr><td>SPDX</td><td>Linux Foundation が中心。ライセンス情報の表現に強い。ISO/IEC 5962:2021 として国際標準になっている</td></tr>
+      <tr><td>CycloneDX</td><td>OWASP が中心。セキュリティ用途を意識した設計で、脆弱性情報や VEX も表現できる。Ecma International の ECMA-424 として標準化されている</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>どちらを選んでも、主要なツールは両方を読み書きできることが多いです。取引先や規制から指定があればそれに合わせ、なければ使っているツールの得意なほうを選べば十分です。</p>
+
+<h3>SBOM の作り方</h3>
+
+<p>SBOM はビルドの成果物から自動で作り、リリースと一緒に保存します。手で書くものではありません。</p>
+
+<pre><code class="language-bash"># Syft：コンテナイメージから SPDX 形式で
+syft registry.example.com/app:1.4.0 -o spdx-json=sbom.spdx.json
+
+# Trivy：ソースから CycloneDX 形式で
+trivy fs --format cyclonedx --output sbom.cdx.json .
+
+# 保存しておいた SBOM を、あとから最新の脆弱性情報で再照合する
+grype sbom:./sbom.spdx.json</code></pre>
+
+<p>ソースから作る SBOM と、ビルドしたイメージから作る SBOM は内容が違います。イメージから作れば、OS パッケージやビルド時に入ったものまで含まれます。実際に配るもの・動かすものから作るのが基本です。</p>
+
+<h3>VEX：「入っているが影響しない」を伝える</h3>
+
+<p>SBOM を受け取った側がスキャナにかけると、到達しない脆弱性まで大量に検出されます。VEX（Vulnerability Exploitability eXchange）は、提供側が「この脆弱性は、この製品では影響を受けない。理由は〜」と機械可読な形で表明するための文書です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>状態</th><th>意味</th></tr></thead>
+    <tbody>
+      <tr><td>not_affected</td><td>影響を受けない（脆弱なコードが実行経路にない、など理由を添える）</td></tr>
+      <tr><td>affected</td><td>影響を受ける。対応策を添える</td></tr>
+      <tr><td>fixed</td><td>このバージョンで修正済み</td></tr>
+      <tr><td>under_investigation</td><td>調査中</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>VEX には OpenVEX、CSAF、CycloneDX の中に書く形式などがあり、Trivy のように VEX を読んで検出結果から除外できるスキャナもあります。自分たちの中でも「この検出は影響なしと判断した、その理由」を VEX の形で残しておくと、毎回同じ調査を繰り返さずに済みます。</p>
+
+<h2>サプライチェーン攻撃</h2>
+
+<p>ここまでは「うっかり混入した脆弱性」の話でした。依存関係には、攻撃者が<strong>わざと</strong>悪意あるコードを紛れ込ませる、サプライチェーン攻撃という別の脅威があります。こちらは脆弱性データベースに載る前に被害が出ることが多く、SCA だけでは防げません。</p>
+
+<figure>
+  <svg viewBox="0 0 400 360" width="400" role="img" aria-label="開発者、ソースコード、ビルド、パッケージレジストリ、利用者の順に並び、それぞれの段階に攻撃の入口があることを示す図" font-family="sans-serif">
+    <defs>
+      <marker id="dss-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="150" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="95" y="37" text-anchor="middle" font-size="14" fill="#1a1a1a">メンテナー</text>
+    <text x="190" y="37" font-size="13" fill="#65717b">アカウント乗っ取り</text>
+    <rect x="20" y="84" width="150" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="95" y="111" text-anchor="middle" font-size="14" fill="#1a1a1a">ソースコード</text>
+    <text x="190" y="111" font-size="13" fill="#65717b">悪意あるコミット</text>
+    <rect x="20" y="158" width="150" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="95" y="185" text-anchor="middle" font-size="14" fill="#1a1a1a">ビルド</text>
+    <text x="190" y="185" font-size="13" fill="#65717b">ビルド環境の改ざん</text>
+    <rect x="20" y="232" width="150" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="95" y="259" text-anchor="middle" font-size="14" fill="#1a1a1a">レジストリ</text>
+    <text x="190" y="252" font-size="13" fill="#65717b">似た名前のパッケージ</text>
+    <text x="190" y="270" font-size="13" fill="#65717b">（タイポスクワッティング）</text>
+    <rect x="20" y="306" width="150" height="44" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="95" y="333" text-anchor="middle" font-size="14" fill="#1a1a1a">自分のアプリ</text>
+    <text x="190" y="333" font-size="13" fill="#65717b">インストール時に実行</text>
+    <line x1="95" y1="54" x2="95" y2="80" stroke="#1a1a1a" stroke-width="2" marker-end="url(#dss-arrow3)"/>
+    <line x1="95" y1="128" x2="95" y2="154" stroke="#1a1a1a" stroke-width="2" marker-end="url(#dss-arrow3)"/>
+    <line x1="95" y1="202" x2="95" y2="228" stroke="#1a1a1a" stroke-width="2" marker-end="url(#dss-arrow3)"/>
+    <line x1="95" y1="276" x2="95" y2="302" stroke="#1a1a1a" stroke-width="2" marker-end="url(#dss-arrow3)"/>
+  </svg>
+  <figcaption>パッケージが届くまでの各段階に、攻撃の入口がある。</figcaption>
+</figure>
+
+<h3>よく知られた手口</h3>
+
+<ul>
+  <li><strong>タイポスクワッティング</strong>：有名なパッケージとよく似た名前（1 文字違いなど）で悪意あるパッケージを公開し、打ち間違いを待つ</li>
+  <li>依存関係の取り違え（dependency confusion）：社内向けの非公開パッケージと同じ名前を公開レジストリに出し、設定の不備で公開側を取得させる</li>
+  <li>メンテナーアカウントの乗っ取り：正規のパッケージに、悪意あるバージョンを正規の手順で公開する。npm では 2025 年にも、広く使われるパッケージがこの方法で汚染された事例が公表されている</li>
+  <li>長期にわたる潜入：信頼を得たコントリビューターがメンテナーになり、目立たない形でバックドアを仕込む</li>
+</ul>
+
+<h3>xz utils の事例</h3>
+
+<p>2024 年 3 月に見つかった xz utils のバックドア（CVE-2024-3094）は、最後の手口の代表例です。圧縮ライブラリ xz/liblzma のバージョン 5.6.0 と 5.6.1 に、数年かけてメンテナーの立場を得た人物がバックドアを仕込みました。悪意あるコードはリポジトリのソースではなく、配布用のアーカイブとテスト用のバイナリファイルに隠され、一部の Linux ディストリビューションの SSH サーバーに影響しうるものでした。</p>
+
+<p>この件は、ある開発者が SSH ログインのわずかな遅さを不審に思って調べたことで、広く配布される前に発見されました。「ソースを読めば安全」「有名なプロジェクトなら安全」とは言い切れないこと、ソースと配布物の一致を確かめる仕組みが大切なことを示した事例です。</p>
+
+<h3>備え方</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>対策</th><th>何を防ぐか</th></tr></thead>
+    <tbody>
+      <tr><td>ロックファイルとハッシュの固定（<code>npm ci</code> など）</td><td>知らないうちに別のバージョンや改ざん版が入ること</td></tr>
+      <tr><td>公開直後のバージョンをすぐ入れない（Renovate の <code>minimumReleaseAge</code> など）</td><td>乗っ取りで出た悪意あるバージョン。多くは数日以内に発見・削除される</td></tr>
+      <tr><td>インストールスクリプトを止める（<code>--ignore-scripts</code> など）</td><td>インストールしただけでコードが実行されること</td></tr>
+      <tr><td>CI の権限を最小にする（トークンの範囲を絞る）</td><td>悪意あるコードがビルド中に秘密情報を盗むこと</td></tr>
+      <tr><td>レジストリの参照先を明示する（スコープ付きパッケージなど）</td><td>依存関係の取り違え</td></tr>
+      <tr><td>新しい依存関係を入れる前に確かめる</td><td>タイポスクワッティング。名前・公開者・ダウンロード数・リポジトリを見る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>SLSA と Sigstore の位置づけ</h3>
+
+<p>配布物が「どのソースから、どのビルド環境で作られたか」を検証可能にする取り組みもあります。SLSA（Supply-chain Levels for Software Artifacts）は、ビルドの来歴（provenance）の記録と、ビルド環境の改ざん耐性を段階的なレベルで定めた枠組みです。Sigstore は、署名鍵を長期管理せずに成果物へ署名・検証できるようにする仕組みで、コンテナ署名の cosign などが含まれます。</p>
+
+<p>npm の <code>npm publish --provenance</code> や PyPI の Trusted Publishing のように、パッケージレジストリ側もこうした仕組みに対応し始めています。使う側にとっては、「来歴が付いているパッケージかどうか」が、新しい依存関係を選ぶときの判断材料の 1 つになります。ただし、来歴は「正規のパイプラインで作られた」ことを示すもので、「中身が安全」であることまでは保証しません。</p>
+
+<h2>CI への組み込み方</h2>
+
+<p>最後に、ここまでの道具を CI にどう配置するかをまとめます。ポイントは、「新しく増やさない関門」と「既存のものを追いかける定期実行」を分けることです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>タイミング</th><th>やること</th></tr></thead>
+    <tbody>
+      <tr><td>PR ごと</td><td>依存関係の変更があれば、新たに入る脆弱性を検出して止める（high 以上など、基準を決める）</td></tr>
+      <tr><td>毎日・毎週</td><td>main ブランチや本番のイメージを再スキャンする。コードが変わらなくても、新しい脆弱性は毎日公表される</td></tr>
+      <tr><td>リリースごと</td><td>SBOM を作って成果物と一緒に保存する</td></tr>
+      <tr><td>常時</td><td>Dependabot や Renovate で更新 PR を受け取る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>PR の関門を厳しくしすぎると、自分の変更と関係ない脆弱性（昨日公表された既存依存の脆弱性）で PR が止まり、開発が進まなくなります。PR では「この PR で増えたもの」だけを見て、既存のものは定期実行で拾って別に管理する、と分けると回りやすくなります。この考え方は、静的解析を現場で回すとき（<a href="../sast-in-practice/">静的解析を現場で回す</a>）と同じです。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>アプリのコードの大半は依存関係で、脆弱性の多くは自分では指定していない推移的依存で見つかる</li>
+  <li>SCA はロックファイルなどから部品の一覧を作り、OSV・GitHub Advisory・NVD などの既知の脆弱性と照合する。未知の脆弱性や使い方の誤りは見つけられない</li>
+  <li>到達可能性で優先順位を付けるが、「到達しない」は後回しの候補であって、直さなくてよいという意味ではない</li>
+  <li>対策の中心は、自動更新 PR とテストで「こまめに更新できる状態」を保つこと</li>
+  <li>SBOM はリリースごとに自動生成して保存し、新しい脆弱性が出たときの影響調査に使う。VEX で「影響しない」判断を残す</li>
+  <li>サプライチェーン攻撃は SCA では防げない。ロックファイル、公開直後のバージョンを避ける、最小権限、来歴の確認を組み合わせる</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../security-testing-overview/">セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト</a></li>
+  <li><a href="../sast-how-it-works/">静的解析のしくみ：構文木・データフロー・テイント解析</a></li>
+  <li><a href="../sast-in-practice/">静的解析を現場で回す：ツール選び・CI 組み込み・トリアージ</a></li>
+  <li>依存関係の脆弱性と SBOM：SCA の使い方（この記事）</li>
+  <li><a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け：CVE・CWE・CVSS・EPSS・KEV</a></li>
+  <li><a href="../vulnerability-assessment-dast/">Web アプリの脆弱性診断と DAST</a></li>
+  <li><a href="../fuzzing-basics/">ファジング：壊れる入力を自動で探す</a></li>
+  <li><a href="../penetration-testing/">ペネトレーションテスト：計画・実施・報告と発注のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://osv.dev/">OSV：Open Source Vulnerabilities</a></li>
+  <li><a href="https://github.com/advisories">GitHub Advisory Database</a></li>
+  <li><a href="https://docs.npmjs.com/cli/commands/npm-audit">npm Docs：npm audit</a></li>
+  <li><a href="https://github.com/pypa/pip-audit">pypa/pip-audit</a></li>
+  <li><a href="https://google.github.io/osv-scanner/">OSV-Scanner ドキュメント</a></li>
+  <li><a href="https://docs.github.com/en/code-security/dependabot">GitHub Docs：Dependabot</a></li>
+  <li><a href="https://docs.renovatebot.com/">Renovate Docs</a></li>
+  <li><a href="https://trivy.dev/">Trivy</a></li>
+  <li><a href="https://github.com/anchore/syft">anchore/syft</a> ・ <a href="https://github.com/anchore/grype">anchore/grype</a></li>
+  <li><a href="https://go.dev/doc/security/vuln/">Go Vulnerability Management（govulncheck）</a></li>
+  <li><a href="https://spdx.dev/">SPDX</a> ・ <a href="https://cyclonedx.org/">CycloneDX</a></li>
+  <li><a href="https://openssf.org/">OpenSSF</a>（OpenVEX、SLSA、Sigstore などのプロジェクト）</li>
+  <li><a href="https://slsa.dev/">SLSA</a> ・ <a href="https://www.sigstore.dev/">Sigstore</a></li>
+  <li><a href="https://nvd.nist.gov/vuln/detail/CVE-2024-3094">NVD：CVE-2024-3094（xz utils）</a></li>
+</ul>

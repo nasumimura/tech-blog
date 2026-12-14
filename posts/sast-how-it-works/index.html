@@ -1,0 +1,360 @@
+<!--
+title: 静的解析のしくみ：構文木・データフロー・テイント解析
+date: 2026-12-14
+tags: [security, static-analysis, testing]
+series: セキュリティテスト
+order: 2
+cover: magnifying-glass-tilted-left, bug
+summary: コードを実行せずに脆弱性やバグを探す静的解析について、リンター・型チェック・SAST の違い、構文木・制御フロー・データフロー、テイント解析（ソース・シンク・サニタイザー）、エンジンの型、偽陽性と偽陰性が避けられない理由、得意・不得意を整理したメモ。
+-->
+<p>静的解析は、プログラムを動かさずにソースコードを読んで、バグや脆弱性の候補を見つける技術です。ツールを入れれば指摘は出ますが、なぜその指摘が出たのか、なぜ見逃すのかを知らないと、結果を正しく扱えません。この記事では、静的解析ツールが中でコードをどう見ているかと、その限界を整理します。</p>
+
+<p>この記事は、セキュリティテストを体系的に学び直すシリーズ（全 8 本）の 2 本目です。全体の道筋は「<a href="../security-testing-overview/">セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト</a>」にあります。実際の導入と運用は次の「<a href="../sast-in-practice/">静的解析を現場で回す：ツール選び・CI 組み込み・トリアージ</a>」で扱います。</p>
+
+<h2>静的解析とは：実行せずにコードを調べる</h2>
+
+<p>テストや DAST（動的アプリケーションセキュリティテスト）は、プログラムを実際に動かし、入力を与えて振る舞いを見ます。静的解析は、動かす前のソースコード（またはバイトコード）そのものを調べます。<strong>実行しないので、テストで通らない道も含めて、コード全体を一度に見られる</strong>のが最大の利点です。</p>
+
+<p>その代わり、静的解析は「実行したらどうなるか」を推測で判断します。実行時にしか決まらない値（設定ファイルの中身、データベースの内容、外部 API の返す値）は分かりません。この「推測」の精度が、ツールの賢さと誤検知の多さを決めます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="ソースコードに対して静的解析、ビルドして動かしたアプリに対して単体テストと DAST が当たる位置関係の図" font-family="sans-serif">
+    <defs>
+      <marker id="saw-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="20" width="160" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="50" text-anchor="middle" font-size="14" fill="#1a1a1a">ソースコード</text>
+    <rect x="220" y="20" width="160" height="50" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="300" y="42" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">静的解析</text>
+    <text x="300" y="60" text-anchor="middle" font-size="13" fill="#65717b">動かさずに読む</text>
+    <line x1="218" y1="45" x2="184" y2="45" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow)"/>
+    <line x1="100" y1="70" x2="100" y2="116" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow)"/>
+    <text x="110" y="98" font-size="13" fill="#65717b">ビルド</text>
+    <rect x="20" y="120" width="160" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="150" text-anchor="middle" font-size="14" fill="#1a1a1a">実行ファイル</text>
+    <rect x="220" y="120" width="160" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="142" text-anchor="middle" font-size="14" fill="#1a1a1a">単体テスト</text>
+    <text x="300" y="160" text-anchor="middle" font-size="13" fill="#65717b">部品を動かす</text>
+    <line x1="218" y1="145" x2="184" y2="145" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow)"/>
+    <line x1="100" y1="170" x2="100" y2="216" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow)"/>
+    <text x="110" y="198" font-size="13" fill="#65717b">デプロイ</text>
+    <rect x="20" y="220" width="160" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="250" text-anchor="middle" font-size="14" fill="#1a1a1a">動いているアプリ</text>
+    <rect x="220" y="220" width="160" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="242" text-anchor="middle" font-size="14" fill="#1a1a1a">DAST・診断</text>
+    <text x="300" y="260" text-anchor="middle" font-size="13" fill="#65717b">外から攻撃を試す</text>
+    <line x1="218" y1="245" x2="184" y2="245" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow)"/>
+  </svg>
+  <figcaption>静的解析はもっとも早い段階、コードそのものに当てる。動かす検査とは見える範囲が違う。</figcaption>
+</figure>
+
+<h2>リンター・型チェック・SAST の違い</h2>
+
+<p>「静的解析」という言葉は広く、リンターも型チェックも静的解析の一種です。セキュリティの文脈で SAST（Static Application Security Testing）と呼ぶときは、脆弱性につながるコードを探すことに特化したものを指します。3 つは目的と深さが違います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>種類</th><th>主な目的</th><th>見る範囲</th><th>例</th></tr></thead>
+    <tbody>
+      <tr><td>リンター</td><td>書き方の誤り・悪い習慣を指摘</td><td>1 ファイル・1 行の形が中心</td><td>ESLint、Ruff、Pylint</td></tr>
+      <tr><td>型チェック</td><td>型の食い違いをなくす</td><td>プログラム全体の型</td><td>TypeScript の tsc、mypy</td></tr>
+      <tr><td>SAST</td><td>脆弱性につながる値の流れや API の使い方を探す</td><td>関数・ファイルをまたぐ値の流れ</td><td>CodeQL、Semgrep、SonarQube</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>境界ははっきりしていません。リンターにセキュリティ用のルールを足したもの（ESLint のセキュリティ系プラグインなど）もあれば、SAST ツールが品質の指摘も出すこともあります。大事なのは名前より、そのツールが「形を見ているのか、値の流れを見ているのか」です。</p>
+
+<h2>解析器はコードをどう見ているか</h2>
+
+<p>静的解析ツールは、ソースコードを文字列のまま扱うのではなく、いくつかの構造に変換してから調べます。代表的なのが構文木・制御フローグラフ・データフローの 3 つです。</p>
+
+<h3>構文木（AST）：コードの形</h3>
+
+<p>構文木（AST、抽象構文木）は、コードを文法の単位に分解した木構造です。空白やコメント、書き方の揺れ（<code>'a'</code> と <code>"a"</code>）が消え、「何を何に適用しているか」だけが残ります。次の 1 行を例にします。</p>
+
+<pre data-file="app.py"><code class="language-python">cur.execute("SELECT * FROM items WHERE id = " + item_id)</code></pre>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="関数呼び出しの下に、呼び出し先 cur.execute と、引数の文字列連結があり、連結の下に文字列リテラルと変数 item_id がある構文木" font-family="sans-serif">
+    <rect x="130" y="10" width="140" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="37" text-anchor="middle" font-size="14" fill="#1a1a1a">関数呼び出し</text>
+    <rect x="10" y="100" width="170" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="95" y="122" text-anchor="middle" font-size="13" fill="#65717b">呼び出し先</text>
+    <text x="95" y="138" text-anchor="middle" font-size="14" fill="#1a1a1a">cur.execute</text>
+    <rect x="220" y="100" width="170" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="305" y="122" text-anchor="middle" font-size="13" fill="#65717b">引数</text>
+    <text x="305" y="138" text-anchor="middle" font-size="14" fill="#1a1a1a">二項演算 +</text>
+    <rect x="130" y="200" width="160" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="224" text-anchor="middle" font-size="13" fill="#65717b">文字列リテラル</text>
+    <text x="210" y="244" text-anchor="middle" font-size="13" fill="#1a1a1a">"SELECT … id = "</text>
+    <rect x="300" y="200" width="90" height="60" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="345" y="224" text-anchor="middle" font-size="13" fill="#65717b">変数</text>
+    <text x="345" y="244" text-anchor="middle" font-size="14" fill="#1a1a1a">item_id</text>
+    <line x1="170" y1="54" x2="110" y2="100" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="230" y1="54" x2="290" y2="100" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="290" y1="144" x2="220" y2="200" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="320" y1="144" x2="345" y2="200" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="290" text-anchor="middle" font-size="13" fill="#65717b">「execute の引数が、連結で作られている」と分かる</text>
+  </svg>
+  <figcaption>構文木で見ると、文字列の見た目ではなく「どの関数に、どう組み立てた値を渡しているか」が分かる。</figcaption>
+</figure>
+
+<p>構文木だけで分かるのは形です。この例なら「execute に連結した文字列を渡している」ことは分かりますが、<code>item_id</code> が利用者の入力なのか、プログラム内の定数なのかは分かりません。</p>
+
+<h3>制御フローグラフ：実行の順番と分岐</h3>
+
+<p>制御フローグラフは、文を節点、実行が移りうる道を辺にしたグラフです。「この行の前に必ずあのチェックを通るか」「例外が出たらどこへ飛ぶか」を調べるのに使います。考え方は「<a href="../white-box-testing-coverage/">ホワイトボックステスト：制御フロー・データフローとカバレッジ</a>」で扱った制御フローテストと同じです。</p>
+
+<h3>データフロー：値がどこから来てどこへ行くか</h3>
+
+<p>データフロー解析は、制御フローグラフの上で「変数の値がどこで作られ（定義）、どこへ流れて使われるか」をたどります。代入、関数の引数と戻り値、文字列の連結などを通って、値が受け渡されていく様子を追います。脆弱性を探す SAST の中心は、このデータフロー解析です。</p>
+
+<h2>テイント解析：信頼できない値の流れを追う</h2>
+
+<p>テイント解析（汚染解析）は、データフロー解析を脆弱性探しに使う代表的な方法です。外から入ってきた信頼できない値に「汚れ（taint）」の印を付け、その印が危険な処理まで届くかを調べます。用語は次の 3 つです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>用語</th><th>意味</th><th>例</th></tr></thead>
+    <tbody>
+      <tr><td>ソース（source）</td><td>信頼できない値が入ってくる場所</td><td>HTTP のパラメーター、ヘッダー、アップロードされたファイル、環境変数</td></tr>
+      <tr><td>シンク（sink）</td><td>汚れた値が届くと危険な場所</td><td>SQL の実行、OS コマンドの実行、HTML への出力、ファイルパスの指定</td></tr>
+      <tr><td>サニタイザー（sanitizer）</td><td>通ると汚れが消える処理</td><td>プレースホルダーへの束縛、数値への変換、エスケープ、許可リストとの照合</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="ソースから入った値が代入や連結を通って伝わり、サニタイザーを通らずにシンクへ届くと指摘、サニタイザーを通れば指摘しない流れの図" font-family="sans-serif">
+    <defs>
+      <marker id="saw-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="80" y="10" width="240" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="32" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ソース</text>
+    <text x="200" y="50" text-anchor="middle" font-size="13" fill="#65717b">request.args.get("name")</text>
+    <line x1="200" y1="60" x2="200" y2="96" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow2)"/>
+    <rect x="80" y="100" width="240" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="122" text-anchor="middle" font-size="14" fill="#1a1a1a">伝播</text>
+    <text x="200" y="140" text-anchor="middle" font-size="13" fill="#65717b">代入・連結・関数の引数と戻り値</text>
+    <line x1="150" y1="150" x2="100" y2="196" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow2)"/>
+    <line x1="250" y1="150" x2="300" y2="196" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow2)"/>
+    <rect x="10" y="200" width="180" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="100" y="222" text-anchor="middle" font-size="14" fill="#1a1a1a">そのまま</text>
+    <text x="100" y="240" text-anchor="middle" font-size="13" fill="#65717b">汚れたまま</text>
+    <rect x="210" y="200" width="180" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="222" text-anchor="middle" font-size="14" fill="#1a1a1a">サニタイザー</text>
+    <text x="300" y="240" text-anchor="middle" font-size="13" fill="#65717b">int() で数値に変換</text>
+    <line x1="100" y1="250" x2="100" y2="286" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow2)"/>
+    <line x1="300" y1="250" x2="300" y2="286" stroke="#1a1a1a" stroke-width="2" marker-end="url(#saw-arrow2)"/>
+    <rect x="10" y="290" width="180" height="76" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="100" y="314" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">シンク</text>
+    <text x="100" y="334" text-anchor="middle" font-size="13" fill="#1a1a1a">cur.execute(sql)</text>
+    <text x="100" y="354" text-anchor="middle" font-size="13" fill="#1a1a1a">→ 指摘する</text>
+    <rect x="210" y="290" width="180" height="76" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="300" y="314" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">シンク</text>
+    <text x="300" y="334" text-anchor="middle" font-size="13" fill="#1a1a1a">cur.execute(sql)</text>
+    <text x="300" y="354" text-anchor="middle" font-size="13" fill="#65717b">→ 指摘しない</text>
+  </svg>
+  <figcaption>ソースからシンクまで、サニタイザーを通らない道が 1 本でもあれば指摘になる。</figcaption>
+</figure>
+
+<p>具体的なコードで見ると、次のようになります。<code>search</code> はソースの値が連結で SQL に入り、そのまま実行されるので指摘されます。<code>by_id</code> は <code>int()</code> で数値に変換しているので、数値以外の文字は入らず、汚れが消えたとみなされます。</p>
+
+<pre data-file="app.py"><code class="language-python">from flask import request
+
+def search(cur):
+    name = request.args.get("name")              # ソース
+    sql = "SELECT * FROM items WHERE name = '" + name + "'"
+    cur.execute(sql)                             # シンク：指摘される
+
+def by_id(cur):
+    item_id = int(request.args.get("id"))        # サニタイザーを通す
+    cur.execute(f"SELECT * FROM items WHERE id = {item_id}")  # 指摘されない
+
+def search_safe(cur):
+    name = request.args.get("name")
+    cur.execute("SELECT * FROM items WHERE name = %s", (name,))  # プレースホルダー：安全</code></pre>
+
+<p>最後の <code>search_safe</code> のように、値を SQL 文字列に入れずプレースホルダーで渡すのが根本的な対策です。この場合、汚れた値はシンク（SQL 文字列の位置）ではなく、パラメーターの位置に渡るので指摘されません。</p>
+
+<h3>サニタイザーは「文脈に合っているか」が肝心</h3>
+
+<p>テイント解析でつまずきやすいのは、サニタイザーの定義です。HTML のエスケープは HTML への出力には有効ですが、SQL インジェクションやコマンドインジェクションには効きません。<strong>サニタイザーは、どのシンクに対して有効なのかを組で考える</strong>必要があります。</p>
+
+<p>ツールは、よく知られたライブラリについてはソース・シンク・サニタイザーの組を内蔵しています。一方、自社で作ったラッパー関数や独自のバリデーション関数は知りません。そのため、独自の入力チェック関数を通していても指摘が出る（偽陽性）、独自の DB ラッパーを通すと追跡が切れて見逃す（偽陰性）ということが起きます。これを埋めるのが、次の記事で扱うカスタムルールです。</p>
+
+<h2>解析エンジンの 3 つの型</h2>
+
+<p>SAST ツールは、どこまで深くコードの意味を理解するかで、大きく 3 つの型に分けられます。実際の製品は複数の型を組み合わせていることが多く、境界は厳密ではありません。</p>
+
+<h3>パターンマッチ型：コードの形を探す</h3>
+
+<p>構文木の上で、決まった形のコードを探す方式です。Semgrep の基本機能がこの型で、検索したいコードとほぼ同じ見た目でルールを書けるのが特徴です。速く、ルールを書くのが簡単な反面、形が少し違うだけで見逃します。</p>
+
+<pre data-file="pattern.yaml"><code class="language-yaml">rules:
+  - id: sql-string-concat
+    languages: [python]
+    severity: WARNING
+    message: SQL を文字列連結で組み立てています
+    pattern: $CUR.execute("..." + $X)</code></pre>
+
+<p>このルールを次のコードに当てると、形だけを見ていることの弱さがはっきり出ます（Semgrep 1.189 で確認）。</p>
+
+<pre data-file="app.py"><code class="language-python">TABLE = "items"
+
+def a(cur):
+    item_id = request.args.get("id")
+    cur.execute("SELECT * FROM items WHERE id = " + item_id)   # 検出（正しい指摘）
+
+def b(cur):
+    item_id = request.args.get("id")
+    sql = "SELECT * FROM items WHERE id = " + item_id
+    cur.execute(sql)                                           # 見逃す（偽陰性）
+
+def c(cur):
+    cur.execute("SELECT * FROM " + TABLE)                      # 検出（偽陽性）</code></pre>
+
+<p><code>b</code> は連結を一度変数に入れただけで形が変わり、見逃します。<code>c</code> は定数を連結しているだけで危険はありませんが、形が同じなので指摘されます。形を見るだけのルールは、値の出どころを知らないからです。</p>
+
+<h3>データフロー型：値の流れを追う</h3>
+
+<p>パターンマッチに、前の節のデータフロー・テイント解析を組み合わせた方式です。Semgrep の taint mode や、多くの商用 SAST の中心機能がこれに当たります。上の <code>b</code> も、ソースからシンクまでの流れとして捕まえられ、<code>c</code> は定数なので指摘しません。</p>
+
+<p>ただし、追跡できる範囲はツールと設定で違います。1 つの関数の中だけを追うもの（関数内解析）、関数呼び出しをまたいで追うもの（関数間解析）、ファイルをまたいで追うものがあり、広く追うほど見逃しは減りますが、解析は重くなります。Semgrep の無償版（Community Edition）のテイント解析は、2026 年 12 月時点では基本的に関数内が中心で、関数やファイルをまたぐ解析は有償のエンジンの機能とされています。</p>
+
+<h3>クエリ型：コードをデータベースとして問い合わせる</h3>
+
+<p>CodeQL は、コードをビルドしながら解析して、構文木・制御フロー・データフロー・型の情報をデータベースに格納し、それに対して専用のクエリ言語（QL）で問い合わせる方式です。「このソースからこのシンクへ届く道はあるか」を、データベースへの問い合わせとして書きます。</p>
+
+<p>関数やファイルをまたぐデータフローを深く追えるのが強みで、公式のクエリ集もよく整備されています。その代わり、コンパイルが必要な言語ではビルドが通る状態でないと解析できず、クエリを自分で書くには QL の学習が必要です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>型</th><th>速さ</th><th>見逃しにくさ</th><th>ルールの書きやすさ</th><th>代表例</th></tr></thead>
+    <tbody>
+      <tr><td>パターンマッチ型</td><td>速い</td><td>低い</td><td>簡単（コードの見た目で書く）</td><td>Semgrep（pattern）、リンターのルール</td></tr>
+      <tr><td>データフロー型</td><td>中</td><td>中〜高（追跡範囲による）</td><td>中</td><td>Semgrep（taint mode）、多くの商用 SAST</td></tr>
+      <tr><td>クエリ型</td><td>遅め（DB 作成が必要）</td><td>高い</td><td>難しい（専用言語）</td><td>CodeQL</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>偽陽性と偽陰性は避けられない</h2>
+
+<p>静的解析の結果には、必ず 2 種類の誤りが混ざります。問題がないのに指摘する偽陽性（false positive）と、問題があるのに指摘しない偽陰性（false negative）です。これはツールの出来が悪いからではなく、原理的に避けられません。</p>
+
+<h3>ライスの定理：完璧な解析は作れない</h3>
+
+<p>計算理論には、ライスの定理と呼ばれる結果があります。ざっくり言うと「プログラムの実行時の振る舞いについての、自明でない性質を、どんなプログラムに対しても正しく判定するアルゴリズムは存在しない」というものです。「この値が SQL の実行に届くか」も実行時の振る舞いなので、すべてのプログラムで正確に判定することはできません。</p>
+
+<p>そのため、静的解析ツールは「分からないとき、どちらに倒すか」を選ぶしかありません。危ないかもしれないなら報告する方に倒せば偽陽性が増え、確かなものだけ報告する方に倒せば偽陰性が増えます。</p>
+
+<h3>健全性と完全性のトレードオフ</h3>
+
+<p>この倒し方を表す言葉が、健全性（soundness）と完全性（completeness）です。用語の向きは分野によって揺れがありますが、バグ検出の文脈ではふつう次の意味で使います。</p>
+
+<ul>
+  <li><strong>健全（sound）な解析</strong>：本当にあるバグは必ず報告する（偽陰性がない）。その代わり、偽陽性が多くなりがち</li>
+  <li>完全（complete）な解析：報告したものは必ず本当のバグ（偽陽性がない）。その代わり、見逃しがある</li>
+</ul>
+
+<figure>
+  <svg viewBox="0 0 400 360" width="400" role="img" aria-label="健全な解析では報告の範囲が本当のバグを完全に含み、実用的なバグ探しツールでは報告の範囲と本当のバグが一部だけ重なる図" font-family="sans-serif">
+    <text x="200" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">健全な解析</text>
+    <rect x="70" y="34" width="260" height="120" rx="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="56" text-anchor="middle" font-size="13" fill="#1a1a1a">報告</text>
+    <ellipse cx="200" cy="108" rx="80" ry="34" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="113" text-anchor="middle" font-size="13" fill="#1a1a1a">本当のバグ</text>
+    <text x="200" y="176" text-anchor="middle" font-size="13" fill="#65717b">見逃しはないが、余分な報告（偽陽性）がある</text>
+    <text x="200" y="216" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">実用的なバグ探しツール</text>
+    <ellipse cx="160" cy="276" rx="100" ry="44" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <ellipse cx="250" cy="276" rx="100" ry="44" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="110" y="281" text-anchor="middle" font-size="13" fill="#1a1a1a">本当のバグ</text>
+    <text x="300" y="281" text-anchor="middle" font-size="13" fill="#1a1a1a">報告</text>
+    <text x="200" y="346" text-anchor="middle" font-size="13" fill="#65717b">偽陽性も偽陰性もある。重なりを大きくするのが腕の見せどころ</text>
+  </svg>
+  <figcaption>健全性と完全性は両立できない。多くの SAST は、どちらでもない「実用的な中間」をねらっている。</figcaption>
+</figure>
+
+<p>Web アプリ向けの SAST の多くは、健全性を目指していません。動的な言語機能（リフレクション、<code>eval</code>、フレームワークの魔法のような仕組み）まで全部安全側に倒すと、指摘が多すぎて誰も読まなくなるからです。実用的なツールは、偽陽性を減らすために一部の見逃しを受け入れています。<strong>「SAST で何も出なかった」は「脆弱性がない」ことを意味しない</strong>、と覚えておきます。</p>
+
+<h2>健全な静的解析：抽象解釈</h2>
+
+<p>一方で、見逃しが許されない分野では、健全性を保証する静的解析が使われます。その代表が抽象解釈（abstract interpretation）です。変数が取りうる値を「0 以上 100 以下」のような抽象的な範囲で表し、プログラム全体をその範囲で計算することで、「ゼロ除算が起こりえない」「配列の範囲外アクセスが起こりえない」ことを証明します。</p>
+
+<p>航空機の制御ソフトウェアのような C 言語のコードに使われる Astrée や、オープンソースの Frama-C（の値解析プラグイン）などが知られています。これらは「何も出なければ、その種類の実行時エラーは起きない」と言える代わりに、対象の言語やコードの書き方に制約があり、偽陽性の確認にも手間がかかります。抽象解釈は形式検証の手法の 1 つでもあり、詳しくは「<a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a>」で扱います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th></th><th>一般的な SAST</th><th>健全な静的解析（抽象解釈など）</th></tr></thead>
+    <tbody>
+      <tr><td>目的</td><td>脆弱性の候補を効率よく見つける</td><td>特定の種類のエラーがないことを保証する</td></tr>
+      <tr><td>見逃し</td><td>ある</td><td>対象の性質については、ない</td></tr>
+      <tr><td>主な対象</td><td>Web アプリ、業務アプリ（Java、Python、JS など）</td><td>組込み・安全重要なソフトウェア（C など）</td></tr>
+      <tr><td>主な指摘</td><td>インジェクション、危険な API の使い方</td><td>ゼロ除算、オーバーフロー、範囲外アクセス、未初期化</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>安全関連のソフトウェアの規格では、こうした静的解析の活用が求められることがあります。規格の位置づけは「<a href="../functional-safety/">機能安全：IEC 61508・IEC 61511 と安全計装システム</a>」も参照してください。</p>
+
+<h2>得意なこと・苦手なこと</h2>
+
+<p>静的解析が見つけやすいのは、「危険な処理」と「危険な値の出どころ」をコードの上で特定できる種類の脆弱性です。逆に、何が正しいかが仕様や業務の文脈でしか決まらない問題は苦手です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>得意</th><th>苦手</th></tr></thead>
+    <tbody>
+      <tr><td>SQL インジェクション、OS コマンドインジェクション</td><td>認可の漏れ（ほかの人のデータを見られる、など）</td></tr>
+      <tr><td>XSS（出力先が特定できるもの）</td><td>ビジネスロジックの誤り（割引の二重適用、手順の飛ばし）</td></tr>
+      <tr><td>パストラバーサル、SSRF の一部</td><td>設定やインフラ側の問題（公開範囲、TLS の設定）</td></tr>
+      <tr><td>危険な関数・弱い暗号アルゴリズムの使用</td><td>実行時の値や外部サービスに依存する問題</td></tr>
+      <tr><td>ハードコードされた秘密情報（専用ツールが得意）</td><td>競合状態・タイミングに依存する問題</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>認可の漏れが苦手なのは、「この画面ではこの利用者が見てよいデータはどれか」がコードのどこにも書かれていないからです。チェックが<em>書かれていないこと</em>を見つけるには、何が書かれているべきかを知る必要があります。こうした問題は、設計レビューや、動かして試す脆弱性診断・ペネトレーションテストで見つけます。認可の考え方は「<a href="../authn-authz-overview/">認証と認可の全体像：IdP・SSO・トークンと各技術の地図</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>静的解析はコードを実行せずに調べる。テストで通らない道も含めて全体を見られるが、実行時の値は推測になる</li>
+  <li>リンターは形、型チェックは型、SAST は脆弱性につながる値の流れを見る</li>
+  <li>解析器はコードを構文木・制御フローグラフ・データフローに変換して調べる</li>
+  <li>テイント解析は、ソースからシンクまでサニタイザーを通らない流れを探す。サニタイザーはシンクの文脈と組で考える</li>
+  <li>エンジンにはパターンマッチ型・データフロー型・クエリ型があり、速さ・見逃しにくさ・ルールの書きやすさが違う</li>
+  <li>ライスの定理により偽陽性と偽陰性は避けられない。多くの SAST は健全ではなく、「何も出ない」は「脆弱性がない」ではない</li>
+  <li>見逃しが許されない分野では、抽象解釈のような健全な静的解析を使う</li>
+  <li>インジェクション系は得意、認可の漏れやビジネスロジックは苦手</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../security-testing-overview/">セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト</a></li>
+  <li>静的解析のしくみ：構文木・データフロー・テイント解析（この記事）</li>
+  <li><a href="../sast-in-practice/">静的解析を現場で回す：ツール選び・CI 組み込み・トリアージ</a></li>
+  <li><a href="../dependency-scanning-sbom/">依存関係の脆弱性と SBOM：SCA の使い方</a></li>
+  <li><a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け：CVE・CWE・CVSS・EPSS・KEV</a></li>
+  <li><a href="../vulnerability-assessment-dast/">Web アプリの脆弱性診断と DAST</a></li>
+  <li><a href="../fuzzing-basics/">ファジング：壊れる入力を自動で探す</a></li>
+  <li><a href="../penetration-testing/">ペネトレーションテスト：計画・実施・報告と発注のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://owasp.org/www-community/Source_Code_Analysis_Tools">OWASP：Source Code Analysis Tools</a></li>
+  <li><a href="https://semgrep.dev/docs/writing-rules/data-flow/taint-mode/overview">Semgrep Docs：Taint analysis</a></li>
+  <li><a href="https://codeql.github.com/docs/writing-codeql-queries/about-data-flow-analysis/">CodeQL Docs：About data flow analysis</a></li>
+  <li><a href="https://cwe.mitre.org/data/definitions/89.html">CWE-89：SQL Injection</a></li>
+  <li><a href="https://www.absint.com/astree/index.htm">Astrée（AbsInt）</a></li>
+  <li><a href="https://frama-c.com/">Frama-C</a></li>
+</ul>

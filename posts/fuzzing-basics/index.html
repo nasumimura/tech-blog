@@ -1,0 +1,401 @@
+<!--
+title: ファジング：壊れる入力を自動で探す
+date: 2026-12-14
+tags: [fuzzing, security, testing]
+series: セキュリティテスト
+order: 7
+cover: bug, test-tube, magnifying-glass-tilted-left
+summary: 大量の入力を自動で作って与え、クラッシュや異常を探すファジングについて、種類、カバレッジガイドのしくみ、サニタイザーとの組み合わせ、libFuzzer と Go のハーネスの書き方、コーパスとクラッシュの扱い、CI での回し方と言語別ツールを、動かした例つきで整理したメモ。
+-->
+<p>ファジングは、プログラムに大量の入力を自動で作って与え、クラッシュやメモリ破壊などの異常が起きる入力を探す手法です。人が思いつかない変な入力を機械が試してくれるので、パーサーやファイル形式の処理、通信プロトコルのように、外から来たデータを読む部分の脆弱性探しに特に強い手法です。この記事では、ファジングのしくみと、実際にハーネスを書いて回すところまでを整理します。</p>
+
+<p>この記事は、セキュリティテストを体系的に学び直すシリーズ（全 8 本）の 7 本目です。全体の道筋は「<a href="../security-testing-overview/">セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト</a>」にあります。</p>
+
+<h2>ファジングとは何か</h2>
+
+<p>ふつうのテストは「この入力ならこの結果」を人が決めて書きます。ファジングは入力を機械に作らせ、そのかわり期待する結果は「落ちない」「メモリを壊さない」「決めた性質を守る」といった、どの入力にも共通する条件だけにします。入力を作る道具をファザー（fuzzer）、ファザーから入力を受け取って対象を呼ぶ小さなプログラムをハーネス（fuzz target）と呼びます。</p>
+
+<p>ファジングが見つけるのは、境界の扱いの誤り、長さの確認漏れ、想定外の形式での例外、無限ループ、メモリの使いすぎなどです。C や C++ ではバッファオーバーフローや解放後の使用（use-after-free）のような、そのまま攻撃に使われうる脆弱性が多く見つかります。メモリ安全な言語でも、パニック、例外の取りこぼし、往復変換の不一致などが見つかります。</p>
+
+<h2>ファジングの種類</h2>
+
+<h3>入力の作り方による分類</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>種類</th><th>入力の作り方</th><th>向いている場面</th></tr></thead>
+    <tbody>
+      <tr><td>ランダム</td><td>でたらめなバイト列を作る</td><td>ごく単純な入力。形式の決まった入力では、すぐに入口で弾かれて奥まで届かない</td></tr>
+      <tr><td>ミューテーションベース</td><td>正しい入力の例（シード）を少しずつ変える。ビット反転、挿入、削除、つなぎ合わせなど</td><td>実際のファイルや通信の例が手に入るもの。いまの主流</td></tr>
+      <tr><td>生成ベース</td><td>文法や仕様から、形式に沿った入力を組み立てる</td><td>構文の厳しい入力（プログラミング言語、プロトコル）。文法を書く手間がかかる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>対象の中をどこまで見るかによる分類</h3>
+
+<p>対象の中を見ずに入力を投げるだけのものをブラックボックスファジング、実行したコードの範囲（カバレッジ）を見て次の入力を選ぶものをグレーボックスファジングと呼びます。グレーボックスの代表がカバレッジガイドファジングで、AFL（American Fuzzy Lop）の登場以降、実用のファジングの中心になっています。プログラムの条件を式にして解くホワイトボックスの方法（記号実行）もあり、こちらは「<a href="../smt-symbolic-execution/">SMT ソルバーと記号実行</a>」で扱います。</p>
+
+<h2>カバレッジガイドファジングのしくみ</h2>
+
+<p>カバレッジガイドファジングは、「新しいコードの道を通った入力は、とっておいて次の変異の元にする」という単純な規則で動きます。こうすると、入口のチェックを 1 つ通った入力を足場に、その奥のチェックへと少しずつ進めます。でたらめな入力では何億回試しても届かない深い分岐にも、現実的な時間で届くようになります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 470" width="400" role="img" aria-label="コーパスから入力を選び、変異させて実行し、新しいカバレッジがあればコーパスに加え、クラッシュなら保存する、というループ" font-family="sans-serif">
+    <defs>
+      <marker id="fzb-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="80" y="10" width="240" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="32" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">コーパス</text>
+    <text x="200" y="50" text-anchor="middle" font-size="13" fill="#65717b">とっておいた入力の集まり</text>
+    <rect x="80" y="90" width="240" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="117" text-anchor="middle" font-size="14" fill="#1a1a1a">1 つ選んで変異させる</text>
+    <rect x="80" y="164" width="240" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="191" text-anchor="middle" font-size="14" fill="#1a1a1a">ハーネス経由で実行</text>
+    <polygon points="200,238 330,282 200,326 70,282" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="278" text-anchor="middle" font-size="13" fill="#1a1a1a">結果は？</text>
+    <text x="200" y="296" text-anchor="middle" font-size="13" fill="#65717b">カバレッジと異常を観測</text>
+    <rect x="10" y="370" width="170" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="95" y="396" text-anchor="middle" font-size="13" fill="#1a1a1a">新しい道を通った</text>
+    <text x="95" y="418" text-anchor="middle" font-size="13" fill="#1a1a1a">→ コーパスに追加</text>
+    <rect x="220" y="370" width="170" height="64" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="305" y="396" text-anchor="middle" font-size="13" fill="#1a1a1a">クラッシュした</text>
+    <text x="305" y="418" text-anchor="middle" font-size="13" fill="#1a1a1a">→ 入力を保存</text>
+    <line x1="200" y1="60" x2="200" y2="86" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow)"/>
+    <line x1="200" y1="134" x2="200" y2="160" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow)"/>
+    <line x1="200" y1="208" x2="200" y2="234" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow)"/>
+    <line x1="130" y1="310" x2="100" y2="366" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow)"/>
+    <line x1="270" y1="310" x2="300" y2="366" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow)"/>
+    <path d="M10 402 L4 402 L4 35 L76 35" fill="none" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow)"/>
+    <text x="200" y="460" text-anchor="middle" font-size="13" fill="#65717b">どちらでもなければ捨てて、次の入力へ</text>
+  </svg>
+  <figcaption>カバレッジガイドファジングのループ。1 秒に数千〜数万回まわる。</figcaption>
+</figure>
+
+<p>カバレッジを測るために、対象はコンパイル時に計測用のコードを埋め込んで（インストルメントして）ビルドします。clang の <code>-fsanitize=fuzzer</code> や、Go の <code>go test -fuzz</code> は、この計測を自動で入れてくれます。</p>
+
+<h2>サニタイザーと組み合わせる</h2>
+
+<p>ファジングは「異常が起きたこと」に気づけなければ意味がありません。C や C++ では、配列の外への書き込みがあっても、たまたまクラッシュせずに進んでしまうことがよくあります。そこで、<strong>メモリの誤った使い方をその場で検出して止めるサニタイザーを一緒に有効にします</strong>。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>サニタイザー</th><th>見つけるもの</th></tr></thead>
+    <tbody>
+      <tr><td>AddressSanitizer（ASan）</td><td>バッファオーバーフロー、解放後の使用、二重解放</td></tr>
+      <tr><td>UndefinedBehaviorSanitizer（UBSan）</td><td>符号付き整数のオーバーフロー、不正なシフト、ヌルポインターの参照などの未定義動作</td></tr>
+      <tr><td>MemorySanitizer（MSan）</td><td>初期化していないメモリの読み出し</td></tr>
+      <tr><td>ThreadSanitizer（TSan）</td><td>データ競合</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ASan と MSan は同時に使えないなど組み合わせに制約があるので、ビルドを分けて回すこともあります。サニタイザーを入れると実行は遅くなりますが（ASan で 2 倍前後と言われる）、見つかる問題の数がそれ以上に増えます。</p>
+
+<h2>libFuzzer でハーネスを書く（C の例）</h2>
+
+<p>先頭 1 バイトが本体の長さを表す、簡単なデータ形式を読む関数を例にします。入力の長さは確かめていますが、書き込み先の大きさを確かめ忘れています。</p>
+
+<pre data-file="parse.c"><code class="language-c">#include &lt;stddef.h&gt;
+#include &lt;stdint.h&gt;
+#include &lt;string.h&gt;
+
+/* 先頭 1 バイトが長さ、そのあとに本体が続く簡単な形式を読む */
+int parse_record(const uint8_t *data, size_t size, char *out, size_t out_size) {
+  if (size &lt; 1) return -1;
+  size_t len = data[0];
+  if (len &gt; size - 1) return -1;      /* 入力の長さは確かめている */
+  memcpy(out, data + 1, len);         /* しかし out の大きさを確かめていない */
+  out[len] = '\0';
+  return (int)len;
+}</code></pre>
+
+<p>libFuzzer のハーネスは、<code>LLVMFuzzerTestOneInput</code> という決まった名前の関数を 1 つ書くだけです。ファザーが作ったバイト列が引数で渡されるので、それを対象の関数に渡します。</p>
+
+<pre data-file="fuzz_parse.c"><code class="language-c">#include &lt;stddef.h&gt;
+#include &lt;stdint.h&gt;
+
+int parse_record(const uint8_t *data, size_t size, char *out, size_t out_size);
+
+int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
+  char out[16];
+  parse_record(data, size, out, sizeof(out));
+  return 0;  /* 戻り値は 0 を返す決まり */
+}</code></pre>
+
+<p>ファザーとサニタイザーを有効にしてビルドし、コーパス用の空のフォルダを渡して実行します。</p>
+
+<pre><code class="language-bash">clang -g -O1 -fsanitize=fuzzer,address,undefined fuzz_parse.c parse.c -o fuzz_parse
+mkdir -p corpus
+./fuzz_parse corpus -max_total_time=60</code></pre>
+
+<p>手元（clang 18）で試すと、1 秒もかからずに次のような報告が出て止まりました。長さのバイトに 16 以上の値が入った入力で、16 バイトの <code>out</code> の外に書き込んだことを ASan が検出しています。原因の行（<code>parse.c:10</code>）まで示されます。</p>
+
+<pre><code class="language-bash">#231	NEW    cov: 9 ft: 10 corp: 2/2b ...
+==2684==ERROR: AddressSanitizer: stack-buffer-overflow on address 0x7efe3af36930 ...
+WRITE of size 20 at 0x7efe3af36930 thread T0
+    #0 ... in __asan_memcpy
+    #1 ... in parse_record parse.c:10:3
+    #2 ... in LLVMFuzzerTestOneInput fuzz_parse.c:8:3
+...
+artifact_prefix='./'; Test unit written to ./crash-b96a257ce5294d10d95225a5b862ea598d9b09f1</code></pre>
+
+<p>途中の <code>NEW</code> の行は、新しいカバレッジを得た入力をコーパスに加えたことを表します（<code>cov</code> は通ったコードの区画の数）。クラッシュを起こした入力は <code>crash-</code> で始まるファイルに保存されるので、あとで何度でも再現できます。</p>
+
+<h3>ハーネスを書くときのコツ</h3>
+
+<ul>
+  <li><strong>速く、決定的にする</strong>：1 回の実行は数ミリ秒以内が目安。乱数や時刻、ネットワーク、ファイル書き込みを使うと、再現できないクラッシュや遅さの原因になる</li>
+  <li>入力を 1 か所から受け取る：設定値なども入力のバイト列から作る。外の状態に依存させない</li>
+  <li>状態を持ち越さない：グローバル変数に前回の結果が残ると、再現しない</li>
+  <li>想定どおりのエラーは異常にしない：不正な入力を「エラーとして返す」のは正しい動き。落ちたときだけ異常になるようにする</li>
+  <li>外から入力が入る口ごとに 1 つ書く：デコーダー、パーサー、プロトコルのメッセージ処理などを別々のハーネスにする</li>
+</ul>
+
+<h2>Go のネイティブファジング</h2>
+
+<p>Go は 1.18 から、標準の <code>go test</code> にファジングが入っています。テストファイルに <code>Fuzz</code> で始まる関数を書くと、文字列や整数などの型付きの引数を作ってくれます。メモリ安全な言語なので、ここでは「エンコードしてデコードしたら元に戻る」という性質を確かめます。</p>
+
+<pre data-file="kv.go"><code class="language-go">package kv
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Encode は map を "key=value;key=value" の形にする
+func Encode(m map[string]string) string {
+	parts := make([]string, 0, len(m))
+	for k, v := range m {
+		parts = append(parts, k+"="+v)
+	}
+	return strings.Join(parts, ";")
+}
+
+// Decode は Encode の逆。不正な形ならエラーを返す
+func Decode(s string) (map[string]string, error) {
+	m := map[string]string{}
+	if s == "" {
+		return m, nil
+	}
+	for _, p := range strings.Split(s, ";") {
+		k, v, ok := strings.Cut(p, "=")
+		if !ok {
+			return nil, fmt.Errorf("bad pair: %q", p)
+		}
+		m[k] = v
+	}
+	return m, nil
+}</code></pre>
+
+<pre data-file="kv_test.go"><code class="language-go">package kv
+
+import (
+	"maps"
+	"testing"
+)
+
+func FuzzRoundTrip(f *testing.F) {
+	f.Add("name", "kojiro") // シードコーパス
+	f.Add("", "")
+	f.Fuzz(func(t *testing.T, k, v string) {
+		in := map[string]string{k: v}
+		out, err := Decode(Encode(in))
+		if err != nil {
+			t.Fatalf("Decode(Encode(%q)) でエラー: %v", in, err)
+		}
+		if !maps.Equal(in, out) {
+			t.Fatalf("往復で値が変わった: %q -&gt; %q", in, out)
+		}
+	})
+}</code></pre>
+
+<pre><code class="language-bash">go test -fuzz=FuzzRoundTrip -fuzztime=60s</code></pre>
+
+<p>手元（Go 1.24）で試すと、すぐに失敗し、入力を最小化したうえで保存しました。キーに <code>=</code> が入ると、デコードのときに区切りと区別できなくなる、というエスケープ漏れです。</p>
+
+<pre><code class="language-bash">--- FAIL: FuzzRoundTrip (0.01s)
+    --- FAIL: FuzzRoundTrip (0.00s)
+        kv_test.go:18: 往復で値が変わった: map["=":"0"] -&gt; map["":"=0"]
+
+    Failing input written to testdata/fuzz/FuzzRoundTrip/a083cc4c609c5cbd
+    To re-run:
+    go test -run=FuzzRoundTrip/a083cc4c609c5cbd</code></pre>
+
+<p>保存された <code>testdata/fuzz/FuzzRoundTrip/</code> の中のファイルは、次からはふつうの <code>go test</code>（<code>-fuzz</code> なし）でも毎回実行されます。見つけた入力がそのまま回帰テストになるので、このフォルダはリポジトリにコミットします。</p>
+
+<div class="note">
+  <p>この例のように、メモリ安全な言語では「落ちない」だけでなく、性質（往復で戻る、2 つの実装の結果が一致する、ソートした結果は並んでいる、など）を確かめると、ファジングの効果が大きく上がります。考え方はプロパティベーステストと同じです。</p>
+</div>
+
+<h2>コーパス・辞書・クラッシュの扱い</h2>
+
+<h3>シードコーパスを用意する</h3>
+
+<p>シードコーパスは、ファジングの出発点にする正しい入力の例です。画像のデコーダーなら小さな画像ファイルを何種類か、JSON パーサーなら代表的な JSON をいくつか置きます。空から始めるより、はるかに早く奥まで届きます。大きなファイルより、小さくて機能の違う例をたくさん集める方が効きます。</p>
+
+<h3>辞書で決まった語を教える</h3>
+
+<p>入力の形式に決まったキーワードやマジックナンバー（ファイルの先頭の識別子など）があるとき、それを 1 バイトずつの変異で当てるのは大変です。libFuzzer や AFL++ には、こうした語を並べた辞書ファイルを渡せます。</p>
+
+<pre data-file="json.dict"><code class="language-bash"># libFuzzer / AFL++ 共通の辞書の書き方
+kw_true="true"
+kw_false="false"
+kw_null="null"
+open_obj="{"
+quote="\""</code></pre>
+
+<pre><code class="language-bash">./fuzz_json corpus -dict=json.dict</code></pre>
+
+<h3>コーパスを育てて、小さく保つ</h3>
+
+<p>長く回すとコーパスは増え続けます。libFuzzer の <code>-merge=1</code> を使うと、カバレッジを変えずに入力の数を減らせます。整理したコーパスは保存しておき、次の実行の出発点にします。毎回ゼロから始めるのは、それまでの計算を捨てることになります。</p>
+
+<pre><code class="language-bash"># corpus_new に、カバレッジを保ったまま最小限の入力だけを残す
+mkdir corpus_new
+./fuzz_parse -merge=1 corpus_new corpus</code></pre>
+
+<h3>クラッシュを再現し、最小化し、テストにする</h3>
+
+<p>クラッシュを見つけたあとの流れは決まっています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="クラッシュ入力を再現し、最小化し、原因を直し、回帰テストに加える流れ" font-family="sans-serif">
+    <defs>
+      <marker id="fzb-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="40" y="10" width="320" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1. 再現する</text>
+    <text x="200" y="56" text-anchor="middle" font-size="13" fill="#65717b">./fuzz_parse crash-xxxx</text>
+    <rect x="40" y="100" width="320" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="125" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">2. 最小化する</text>
+    <text x="200" y="146" text-anchor="middle" font-size="13" fill="#65717b">-minimize_crash=1 で入力を縮める</text>
+    <rect x="40" y="190" width="320" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="215" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">3. 原因を直す</text>
+    <text x="200" y="236" text-anchor="middle" font-size="13" fill="#65717b">同じ型の誤りがほかにないかも探す</text>
+    <rect x="40" y="280" width="320" height="60" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="305" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">4. 回帰テストに入れる</text>
+    <text x="200" y="326" text-anchor="middle" font-size="13" fill="#65717b">入力をコーパスやテストデータに残す</text>
+    <line x1="200" y1="70" x2="200" y2="96" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow2)"/>
+    <line x1="200" y1="160" x2="200" y2="186" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow2)"/>
+    <line x1="200" y1="250" x2="200" y2="276" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fzb-arrow2)"/>
+    <text x="200" y="368" text-anchor="middle" font-size="13" fill="#65717b">同じクラッシュの重複は、スタックトレースでまとめる</text>
+  </svg>
+  <figcaption>クラッシュを見つけてから、回帰テストにするまで。</figcaption>
+</figure>
+
+<pre><code class="language-bash"># 1. 再現（ファイルを引数に渡すと、その入力だけを実行する）
+./fuzz_parse crash-b96a257ce5294d10d95225a5b862ea598d9b09f1
+
+# 2. 最小化（同じクラッシュが起きる範囲で、入力を短くする）
+./fuzz_parse -minimize_crash=1 -runs=10000 crash-b96a257ce5294d10d95225a5b862ea598d9b09f1</code></pre>
+
+<p>最小化した入力は短いので、デバッガーで追うのも、原因を説明するのも楽になります。長く回すと同じ原因のクラッシュが何十個も見つかることがあるので、スタックトレースの上のほうが同じものはまとめて 1 件として扱います。</p>
+
+<h2>CI でファジングを回す</h2>
+
+<p>ファジングは、長く回すほど見つかるものが増える一方で、いつ終わるという区切りがありません。そこで、目的に応じて回し方を分けます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>回し方</th><th>時間の目安</th><th>目的</th></tr></thead>
+    <tbody>
+      <tr><td>通常のテストでコーパスを実行</td><td>数秒</td><td>過去に見つけた入力で壊れていないかを毎回確かめる（回帰テスト）</td></tr>
+      <tr><td>プルリクエストごとの短いファジング</td><td>数分</td><td>変更した部分の浅いバグを早めに拾う</td></tr>
+      <tr><td>定期的な長時間のファジング</td><td>数時間〜常時</td><td>深いバグを探す。コーパスを育てる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>時間の決め方の目安は、カバレッジの伸びです。<code>cov</code> の値が増えなくなってきたら、それ以上同じハーネスで回しても見つかるものは少なくなっています。その場合は、時間を延ばすより、シードや辞書を足す、別の入力口のハーネスを書く、といった手を打つ方が効果があります。</p>
+
+<p>オープンソースのプロジェクトなら、Google の OSS-Fuzz に申し込むと、Google のインフラで継続的にファジングしてもらえます。自分のリポジトリの CI で同じしくみを使うための ClusterFuzzLite もあり、GitHub Actions などからプルリクエストごとの短いファジングと定期実行を組めます。</p>
+
+<h2>言語ごとのツール</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>言語</th><th>主なツール</th><th>メモ</th></tr></thead>
+    <tbody>
+      <tr><td>C / C++</td><td>libFuzzer、AFL++、honggfuzz</td><td>libFuzzer は clang に同梱。AFL++ は AFL の後継で、多くの改良が入っている</td></tr>
+      <tr><td>Go</td><td><code>go test -fuzz</code></td><td>1.18 から標準</td></tr>
+      <tr><td>Rust</td><td>cargo-fuzz</td><td>中身は libFuzzer。unsafe なコードや、パニックの検出に使う</td></tr>
+      <tr><td>Python</td><td>Atheris</td><td>Google 製。C 拡張と組み合わせて使える</td></tr>
+      <tr><td>Java / JVM</td><td>Jazzer</td><td>libFuzzer の考え方を JVM に持ち込んだもの</td></tr>
+      <tr><td>JavaScript</td><td>Jazzer.js</td><td>Node.js 向け</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ツールの状況は変わるので、2026 年 12 月時点の代表例として見てください。どれもハーネスの考え方（1 つの入力を受け取って対象を呼ぶ関数）は同じです。</p>
+
+<h2>API やプロトコルのファジング</h2>
+
+<p>関数単位ではなく、動いているサーバーに対してファジングすることもできます。Web API なら、OpenAPI の定義から正しい形のリクエストを作り、値を変異させて送る方法があります（RESTler などのツール）。この場合、異常の判定は「500 エラーが返った」「応答が定義と違う」「サーバーが落ちた」などになります。</p>
+
+<p>通信プロトコルや組込み機器では、メッセージの形式を記述して生成ベースでファジングする方法がよく使われます。ネットワーク越しのファジングは関数単位より 1 回の実行が遅く、対象の状態も持ち越されるので、可能なら処理の中心部分を切り出して関数単位のハーネスでも回します。外部のサービスや他人の機器に向けて行わないのは、脆弱性診断と同じです（「<a href="../vulnerability-assessment-dast/">Web アプリの脆弱性診断と DAST</a>」の注意を参照）。</p>
+
+<h2>プロパティベーステストとの関係</h2>
+
+<p>プロパティベーステストは、「どんな入力でもこの性質が成り立つ」とテストに書き、入力をランダムに作って確かめる手法です（Python の Hypothesis、JavaScript の fast-check など）。Go の例のように性質を確かめるファジングと、考え方はほとんど同じです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th></th><th>プロパティベーステスト</th><th>カバレッジガイドファジング</th></tr></thead>
+    <tbody>
+      <tr><td>主な目的</td><td>仕様（性質）を満たすかを確かめる</td><td>落ちる入力、壊れる入力を探す</td></tr>
+      <tr><td>入力の作り方</td><td>型や構造に沿った値を生成し、失敗したら縮める</td><td>カバレッジを手がかりに変異させる</td></tr>
+      <tr><td>回す時間</td><td>ふつうのテストと同じく数秒</td><td>数分〜数日</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>実際には両者の境目は薄れていて、プロパティベーステストのライブラリにカバレッジを使う機能が入ったり、ファジングで型付きの入力を作ったりします。「ふつうのテストとして毎回回すならプロパティベース、時間をかけて穴を掘るならファジング」と使い分けると分かりやすいです。テスト全体の中での位置は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」も参照してください。</p>
+
+<h2>ファジングで分からないこと</h2>
+
+<p>ファジングは「この入力で壊れた」という確かな証拠をくれますが、「壊れる入力はない」ことは示せません。チェックサムや暗号の検証のように、偶然では通れない条件の奥は届きにくく、ハーネスを工夫する（検証を飛ばすビルドを用意するなど）必要があります。また、異常として検出できるのは、クラッシュ・サニタイザーの報告・ハーネスに書いた性質の違反だけで、「間違った値を静かに返す」バグはそれだけでは見つかりません。</p>
+
+<p>入力の範囲が小さく、すべての場合を確かめたいときは、記号実行や形式検証が選択肢になります。手法の地図は「<a href="../formal-verification-overview/">形式検証の全体像</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ファジングは、入力を機械に大量に作らせ、クラッシュや性質の違反を探す。外から来るデータを読む部分に特に効く</li>
+  <li>いまの主流はカバレッジガイドファジング。新しい道を通った入力をとっておき、それを足場に奥へ進む</li>
+  <li>C や C++ では ASan などのサニタイザーを必ず一緒に使う。メモリ安全な言語では、往復変換などの性質を確かめると効果が上がる</li>
+  <li>ハーネスは速く、決定的に、状態を持ち越さないように書く。入力の口ごとに 1 つ用意する</li>
+  <li>シードコーパスと辞書で出発点を与え、コーパスは整理して保存し、育てていく</li>
+  <li>クラッシュは再現・最小化・修正・回帰テスト化の順に扱う。CI では回帰・短時間・長時間の 3 段で回す</li>
+  <li>ファジングは「壊れる証拠」はくれるが、「壊れない証明」はしない</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../security-testing-overview/">セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト</a></li>
+  <li><a href="../sast-how-it-works/">静的解析のしくみ：構文木・データフロー・テイント解析</a></li>
+  <li><a href="../sast-in-practice/">静的解析を現場で回す：ツール選び・CI 組み込み・トリアージ</a></li>
+  <li><a href="../dependency-scanning-sbom/">依存関係の脆弱性と SBOM：SCA の使い方</a></li>
+  <li><a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け：CVE・CWE・CVSS・EPSS・KEV</a></li>
+  <li><a href="../vulnerability-assessment-dast/">Web アプリの脆弱性診断と DAST</a></li>
+  <li>ファジング：壊れる入力を自動で探す（この記事）</li>
+  <li><a href="../penetration-testing/">ペネトレーションテスト：計画・実施・報告と発注のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://llvm.org/docs/LibFuzzer.html">libFuzzer – a library for coverage-guided fuzz testing（LLVM）</a></li>
+  <li><a href="https://clang.llvm.org/docs/AddressSanitizer.html">AddressSanitizer（Clang ドキュメント）</a></li>
+  <li><a href="https://go.dev/doc/security/fuzz/">Go Fuzzing（Go 公式ドキュメント）</a></li>
+  <li><a href="https://github.com/AFLplusplus/AFLplusplus">AFL++（GitHub）</a></li>
+  <li><a href="https://github.com/google/oss-fuzz">OSS-Fuzz（GitHub）</a></li>
+  <li><a href="https://google.github.io/clusterfuzzlite/">ClusterFuzzLite</a></li>
+  <li><a href="https://github.com/google/fuzzing">google/fuzzing：ファジングの解説とチュートリアル（GitHub）</a></li>
+  <li><a href="https://www.fuzzingbook.org/">The Fuzzing Book</a></li>
+</ul>

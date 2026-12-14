@@ -1,0 +1,319 @@
+<!--
+title: ペネトレーションテスト：計画・実施・報告と発注のしかた
+date: 2026-12-14
+tags: [penetration-testing, security, testing]
+series: セキュリティテスト
+order: 8
+cover: ninja, locked, triangular-flag
+summary: 攻撃者の立場で実際に侵入を試み、目的を達成できるかを確かめるペネトレーションテストについて、脆弱性診断との違い、種類、レッドチームや TLPT との関係、法的な前提、進め方のフェーズ、報告書の構成、発注する側が決めることと結果の生かし方を整理したメモ。
+-->
+<p>ペネトレーションテスト（侵入テスト、略してペンテスト）は、攻撃者と同じ立場で実際にシステムへの侵入を試み、「守りたいものに手が届くか」を確かめる検査です。脆弱性診断が穴を網羅的に数えるのに対して、ペネトレーションテストは穴をつないで目的まで進めるかを見ます。この記事では、ペネトレーションテストの考え方と進め方を、自分で実施する側と、外部に発注する側の両方の目線で整理します。</p>
+
+<p>この記事は、セキュリティテストを体系的に学び直すシリーズ（全 8 本）の 8 本目です。全体の道筋は「<a href="../security-testing-overview/">セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト</a>」にあります。</p>
+
+<div class="note warn">
+  <p>この記事は、仕組みと進め方を理解するための一般論です。ペネトレーションテストは、対象の権限者から書面で許可を得たうえでのみ行います。許可のないシステムに侵入を試みることは、日本では不正アクセス禁止法などに触れるおそれがあります。</p>
+</div>
+
+<h2>脆弱性診断との違い</h2>
+
+<p>脆弱性診断とペネトレーションテストは、同じような技術を使いますが、問いが違います。脆弱性診断の問いは「どこに、どんな穴があるか」で、ペネトレーションテストの問いは「攻撃者はこの穴を使って、守りたいものまで届くか」です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="脆弱性診断は全体を網羅して穴を数える。ペネトレーションテストは穴をつないで目的まで進めるかを見る" font-family="sans-serif">
+    <defs>
+      <marker id="pnt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="200" y="22" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">脆弱性診断：網羅して数える</text>
+    <rect x="20" y="34" width="360" height="130" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <g font-size="13" fill="#1a1a1a" text-anchor="middle">
+      <rect x="40" y="52" width="90" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="85" y="77">画面 A ×2</text>
+      <rect x="155" y="52" width="90" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="200" y="77">画面 B ×0</text>
+      <rect x="270" y="52" width="90" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="315" y="77">API C ×1</text>
+      <rect x="40" y="106" width="90" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="85" y="131">サーバー ×3</text>
+      <rect x="155" y="106" width="90" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="200" y="131">DB ×0</text>
+      <rect x="270" y="106" width="90" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/><text x="315" y="131">設定 ×1</text>
+    </g>
+    <text x="200" y="186" text-anchor="middle" font-size="13" fill="#65717b">成果：指摘の一覧（何件、どこに、どの深刻度）</text>
+    <text x="200" y="228" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">ペネトレーションテスト：つないで進む</text>
+    <rect x="120" y="242" width="160" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="264" text-anchor="middle" font-size="13" fill="#1a1a1a">外向けの画面の弱点</text>
+    <rect x="120" y="296" width="160" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="318" text-anchor="middle" font-size="13" fill="#1a1a1a">内部サーバーへ移る</text>
+    <rect x="120" y="350" width="160" height="34" rx="6" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="372" text-anchor="middle" font-size="13" fill="#1a1a1a">顧客データに届く</text>
+    <line x1="200" y1="276" x2="200" y2="292" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pnt-arrow)"/>
+    <line x1="200" y1="330" x2="200" y2="346" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pnt-arrow)"/>
+    <text x="200" y="408" text-anchor="middle" font-size="13" fill="#65717b">成果：攻撃の筋道と、どこで止められたか</text>
+  </svg>
+  <figcaption>同じシステムでも、診断は面を、ペネトレーションテストは線を見る。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th></th><th>脆弱性診断</th><th>ペネトレーションテスト</th></tr></thead>
+    <tbody>
+      <tr><td>問い</td><td>どこにどんな穴があるか</td><td>守りたいものに届くか</td></tr>
+      <tr><td>進め方</td><td>観点の一覧に沿って、対象をすべて確かめる</td><td>目的（シナリオ）を決め、届くまでの道を探す</td></tr>
+      <tr><td>見つかるもの</td><td>個々の脆弱性</td><td>脆弱性・設定・運用の弱点の組み合わせ、検知や対応の穴</td></tr>
+      <tr><td>向いている時期</td><td>リリース前、定期点検</td><td>一通りの対策が済んだあと、対策が効いているかを確かめたいとき</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ここで大事なのは、<strong>ペネトレーションテストは脆弱性診断の上位版ではない</strong>ことです。目的まで届く道が 1 本見つかれば成果になるので、ほかの穴は見落とされている可能性があります。網羅的な確認は診断で、攻撃の筋道と対策の実効性の確認はペネトレーションテストで、と役割を分けます。基本的な対策がまだなら、まず診断で穴を減らす方が費用対効果は高くなります。診断については「<a href="../vulnerability-assessment-dast/">Web アプリの脆弱性診断と DAST</a>」で扱っています。</p>
+
+<h2>ペネトレーションテストの種類</h2>
+
+<h3>攻撃者の位置：外部と内部</h3>
+
+<p>外部ペネトレーションテストは、インターネット側から、公開されているサーバーや Web アプリを入口にして侵入を試みます。内部ペネトレーションテストは、社内ネットワークにつながった端末を 1 台、乗っ取られた前提で始め、そこから重要なサーバーや管理者権限まで届くかを見ます。最近の侵害の多くはメールや端末からの侵入が起点になるため、「中に入られた前提」の内部テストの重要性が増しています。</p>
+
+<h3>事前に渡す情報：ブラック・グレー・ホワイトボックス</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>種類</th><th>テスト担当者に渡す情報</th><th>特徴</th></tr></thead>
+    <tbody>
+      <tr><td>ブラックボックス</td><td>対象の名前や URL だけ</td><td>外部の攻撃者に近い。偵察に時間を使うので、同じ期間で確かめられる範囲は狭い</td></tr>
+      <tr><td>グレーボックス</td><td>一般ユーザーのアカウント、構成の概要</td><td>実務で最も多い。限られた期間を、侵入の検証に集中して使える</td></tr>
+      <tr><td>ホワイトボックス</td><td>構成図、ソースコード、設定</td><td>深く確かめられる。内部の事情を知る攻撃者の想定にもなる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>本物の攻撃者には時間の制限がありませんが、テストには期間の制限があります。ブラックボックスにこだわって偵察で期間を使い切るより、情報を渡して奥まで確かめてもらう方が、得られるものは多くなりがちです。</p>
+
+<h3>対象による種類</h3>
+
+<ul>
+  <li>Web アプリ・API：認証、認可、業務ロジックの弱点をつないで、他人のデータや管理機能に届くか</li>
+  <li>ネットワーク・サーバー：公開サービスや社内のサーバー、ディレクトリサービス（Active Directory など）の設定の弱点</li>
+  <li>クラウド：権限の付けすぎ、公開されたストレージ、認証情報の漏れから、どこまで広がるか</li>
+  <li>ソーシャルエンジニアリング：標的型メールの訓練、電話での聞き出し、物理的な入館。人と手順の弱点を見る</li>
+  <li>無線、IoT、制御システム：制御システムでは可用性への影響が大きいため、特に慎重な計画が必要（「<a href="../ot-security-iec62443/">OT セキュリティ：IEC 62443 とゾーン・コンジット</a>」も参照）</li>
+</ul>
+
+<h2>レッドチーム・TLPT・バグバウンティとの違い</h2>
+
+<p>ペネトレーションテストの周りには、似た言葉がいくつかあります。境目は組織や事業者によって揺れますが、おおよそ次のように整理できます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>手法</th><th>何を確かめるか</th><th>守る側への事前の知らせ</th></tr></thead>
+    <tbody>
+      <tr><td>ペネトレーションテスト</td><td>決めた範囲のシステムに侵入できるか</td><td>知らせることが多い</td></tr>
+      <tr><td>レッドチーム演習</td><td>組織全体として攻撃を検知し、対応できるか。手段を限らず、現実の攻撃者を模す</td><td>一部の責任者だけが知り、監視や対応の担当には知らせない</td></tr>
+      <tr><td>パープルチーム</td><td>攻撃役（レッド）と防御役（ブルー）が一緒に進め、検知の設定をその場で改善する</td><td>全員が知っている</td></tr>
+      <tr><td>TLPT（脅威ベースのペネトレーションテスト）</td><td>その業界を実際に狙う攻撃者の手口に基づくシナリオで、組織の対応力を確かめる</td><td>レッドチーム演習と同様</td></tr>
+      <tr><td>バグバウンティ</td><td>外部の研究者に脆弱性を探してもらい、見つけた件数や深刻度に応じて報奨金を払う</td><td>常時公開の制度として運用</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>TLPT は、脅威の情報（どんな攻撃者が、どんな手口で狙ってくるか）の分析から始める点が特徴で、日本では金融庁が金融機関に実施を促してきました。バグバウンティは期間の区切りがなく多様な人の目が入る一方、届いた報告を受け付けて仕分ける体制が必要になるので、脆弱性の受付窓口と処理の流れが整ってから始めるものです。</p>
+
+<h2>法的な前提と倫理</h2>
+
+<p>ペネトレーションテストと不正アクセスの違いは、使う技術ではなく、権限者の許可があるかどうかです。日本の不正アクセス禁止法は、アクセス制御のあるシステムに、権限者の許可なく他人の認証情報を使ったり、弱点を突いたりして入ることを禁じています。<strong>許可は口頭ではなく書面で、範囲と期間を明記して取ります</strong>。</p>
+
+<ul>
+  <li>許可を出す人が、本当に対象の権限者か確かめる。子会社のシステム、委託先が運用するシステム、共用のサーバーは、許可を出せる人が別にいることがある</li>
+  <li>クラウドやレンタルサーバー上の対象は、事業者のポリシーも守る。主要なクラウド事業者は、利用者が自分の環境をテストすることを、事前申請なしで認めつつ、サービス妨害（DoS）などの禁止事項を定めている（2026 年 12 月時点。各社の最新のポリシーを確認する）</li>
+  <li>外部の SaaS や決済代行などは、自分たちの契約しているシステムでも、相手のシステムには許可なくテストしない</li>
+  <li>テスト中に個人情報などに触れた場合の扱い（見ない、持ち出さない、報告書には伏せて書く）を事前に決める</li>
+</ul>
+
+<h2>進め方のフェーズ</h2>
+
+<p>ペネトレーションテストの進め方は、どの標準でもおおむね同じ流れになります。計画で始まり、報告と再テストで終わる点が、攻撃そのものとの大きな違いです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 560" width="400" role="img" aria-label="計画と ROE、偵察、脆弱性の発見、侵入、権限昇格と横展開、報告、再テストの順に進むフェーズ図" font-family="sans-serif">
+    <defs>
+      <marker id="pnt-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-family="sans-serif">
+      <rect x="40" y="10" width="320" height="56" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="34" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1. 計画・ROE の合意</text>
+      <text x="200" y="54" text-anchor="middle" font-size="13" fill="#65717b">目的、範囲、期間、禁止事項、連絡体制</text>
+      <rect x="40" y="88" width="320" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="112" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">2. 偵察（情報収集）</text>
+      <text x="200" y="132" text-anchor="middle" font-size="13" fill="#65717b">公開情報、ドメイン、公開サービスの把握</text>
+      <rect x="40" y="166" width="320" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="190" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">3. 脆弱性の発見</text>
+      <text x="200" y="210" text-anchor="middle" font-size="13" fill="#65717b">スキャンと手動の確認で、入口の候補を探す</text>
+      <rect x="40" y="244" width="320" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="268" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">4. 侵入</text>
+      <text x="200" y="288" text-anchor="middle" font-size="13" fill="#65717b">候補が実際に使えるかを、許可の範囲で確かめる</text>
+      <rect x="40" y="322" width="320" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="346" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">5. 権限昇格・横展開</text>
+      <text x="200" y="366" text-anchor="middle" font-size="13" fill="#65717b">入った足場から、目的のものへ近づく</text>
+      <rect x="40" y="400" width="320" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="424" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">6. 報告</text>
+      <text x="200" y="444" text-anchor="middle" font-size="13" fill="#65717b">筋道、証拠、影響、対策。痕跡の後始末</text>
+      <rect x="40" y="478" width="320" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="200" y="502" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">7. 再テスト</text>
+      <text x="200" y="522" text-anchor="middle" font-size="13" fill="#65717b">対策のあと、同じ道が塞がったかを確かめる</text>
+      <line x1="200" y1="66" x2="200" y2="84" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pnt-arrow2)"/>
+      <line x1="200" y1="144" x2="200" y2="162" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pnt-arrow2)"/>
+      <line x1="200" y1="222" x2="200" y2="240" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pnt-arrow2)"/>
+      <line x1="200" y1="300" x2="200" y2="318" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pnt-arrow2)"/>
+      <line x1="200" y1="378" x2="200" y2="396" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pnt-arrow2)"/>
+      <line x1="200" y1="456" x2="200" y2="474" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pnt-arrow2)"/>
+      <path d="M360 350 L385 350 L385 116 L364 116" fill="none" stroke="#65717b" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#pnt-arrow2)"/>
+      <text x="200" y="552" text-anchor="middle" font-size="13" fill="#65717b">2〜5 は、新しい足場を得るたびに繰り返す</text>
+    </g>
+  </svg>
+  <figcaption>ペネトレーションテストのフェーズ。点線は、新しい足場から偵察をやり直すことを表す。</figcaption>
+</figure>
+
+<h3>1. 計画と ROE</h3>
+
+<p>最も重要なのが最初の計画です。ROE（Rules of Engagement、実施の約束事）として、対象と対象外、期間と時間帯、使ってよい手法と禁止する手法、データの扱い、連絡先と緊急停止の手順を文書にして、両者で合意します。ここがあいまいなまま始めると、事故が起きたときに誰の責任かが分からなくなります。</p>
+
+<h3>2〜3. 偵察と脆弱性の発見</h3>
+
+<p>偵察では、検索エンジンや公開の DNS 情報、証明書の公開ログなどから、対象のドメイン、公開サーバー、使われているソフトウェアを把握します。続いて、スキャナーと手動の確認で、入口になりそうな弱点の候補を探します。ここまでは脆弱性診断と似た作業です。</p>
+
+<h3>4〜5. 侵入、権限昇格、横展開</h3>
+
+<p>候補の弱点が実際に使えるかを確かめ、足場を得たら、そこから権限を上げたり、隣のシステムへ移ったりして、目的に近づきます。現実の侵害では、1 つ 1 つは軽微な弱点（使い回されたパスワード、権限の付けすぎ、古いサーバーの放置）がつながって大きな被害になることが多く、この連鎖を実際に示せるのがペネトレーションテストの価値です。可用性に影響しうる操作や、本物のデータの変更は、ROE で許された範囲にとどめ、必要なら手前で止めて「ここまで届いた」ことを証拠として残します。</p>
+
+<h3>6〜7. 報告と再テスト</h3>
+
+<p>終わったら、作成したアカウントや置いたファイルなどの痕跡を片付け、その一覧も報告に含めます。報告を受けて対策したら、同じ筋道が塞がったかを再テストで確かめます。再テストを契約に含めておかないと、直したつもりで終わってしまいます。</p>
+
+<h3>参照される標準と枠組み</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>名前</th><th>内容</th></tr></thead>
+    <tbody>
+      <tr><td>PTES（Penetration Testing Execution Standard）</td><td>事前の合意から報告までの 7 段階で、ペネトレーションテストの進め方を定めた業界の文書</td></tr>
+      <tr><td>NIST SP 800-115</td><td>米国 NIST のセキュリティテストの技術ガイド。計画・発見・攻撃・報告の流れを示す。2008 年の文書で古い部分もあるが、考え方の土台として引かれる</td></tr>
+      <tr><td>OWASP WSTG</td><td>Web アプリのテスト手順書。Web 部分の確認項目として使う</td></tr>
+      <tr><td>MITRE ATT&amp;CK</td><td>実際の攻撃者の戦術と技術を分類した知識ベース。シナリオ作りや、報告で手口を共通の言葉で示すのに使う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>報告書の構成</h2>
+
+<p>ペネトレーションテストの成果は報告書です。読む人が経営層と技術者に分かれるので、多くの報告書は次のような構成になっています。</p>
+
+<ol>
+  <li>エグゼクティブサマリー：目的は達成されたか（どこまで届いたか）、事業への影響、優先して取るべき対策を 1〜2 ページで</li>
+  <li>実施概要：範囲、期間、前提（渡した情報、使ったアカウント）、対象外としたもの</li>
+  <li>攻撃の筋道：入口から目的までの流れを図と時系列で。どの段階で検知され、どこで止められたか（または止められなかったか）</li>
+  <li>発見事項の詳細：1 件ずつ、再現手順、証拠、影響、深刻度、対策</li>
+  <li>付録：実施したテストの一覧、使ったツール、残した痕跡と片付けの記録</li>
+</ol>
+
+<h3>発見事項の書き方の例</h3>
+
+<p>1 件の発見事項は、読んだ開発者や運用担当者が、自分で再現して直せるだけの情報を持たせます。架空の例を示します。</p>
+
+<div class="table-wrap">
+  <table>
+    <tbody>
+      <tr><th>件名</th><td>注文詳細 API で、他の利用者の注文を参照できる</td></tr>
+      <tr><th>深刻度</th><td>高（CVSS などの評価と、その根拠を併記）</td></tr>
+      <tr><th>対象</th><td><code>GET /api/orders/{id}</code>（検証環境 <code>staging.example.com</code>）</td></tr>
+      <tr><th>内容</th><td>ログイン中の利用者が、URL の <code>id</code> を他人の注文番号に変えると、その注文の氏名・住所が返る。所有者の確認がない</td></tr>
+      <tr><th>再現手順</th><td>利用者 A でログインし、自分の注文を開く。<code>id</code> を利用者 B の注文番号に変えて送ると、B の注文が返る</td></tr>
+      <tr><th>証拠</th><td>リクエストと応答の抜粋（個人情報は伏せる）</td></tr>
+      <tr><th>影響</th><td>注文番号は連番のため、全利用者の注文情報を取得できるおそれがある。攻撃の筋道の 2 段目に使われた</td></tr>
+      <tr><th>対策</th><td>根本：注文の取得時に、所有者がログイン中の利用者と一致するかをサーバー側で確かめる。同じ型の API がほかにないか確認する。補助：推測しにくい ID の採用</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>深刻度の付け方は、事業者ごとの独自の段階と CVSS が併用されることが多いです。評価の考え方は「<a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け</a>」で扱っています。</p>
+
+<h2>発注する側が決めること</h2>
+
+<p>ペネトレーションテストは外部の専門事業者に頼むことが多いので、発注する側の準備で結果の質が大きく変わります。<strong>何を確かめたいか（目的）を先に決め、そこから範囲と方式を決める</strong>のが基本です。「とりあえずペンテスト」は、何も確かめられずに終わる典型です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>項目</th><th>決めること・確かめること</th></tr></thead>
+    <tbody>
+      <tr><td>目的</td><td>何が起きると困るか（顧客データの流出、管理者権限の奪取、サービス停止）。それを確かめるシナリオ</td></tr>
+      <tr><td>範囲</td><td>対象のドメイン・IP アドレス・アプリ・クラウドアカウント。対象外にするもの（外部サービス、共用基盤）</td></tr>
+      <tr><td>方式</td><td>外部か内部か、ブラック・グレー・ホワイトボックスのどれか。渡すアカウントと資料</td></tr>
+      <tr><td>期間と時間帯</td><td>実施日数、業務時間内か夜間か、避けるべき繁忙期</td></tr>
+      <tr><td>環境</td><td>本番か検証環境か。本番なら、許す操作と禁止する操作、バックアップの有無</td></tr>
+      <tr><td>連絡体制</td><td>双方の窓口、深刻な問題を見つけたときの即時連絡、監視チームへの事前連絡の有無</td></tr>
+      <tr><td>緊急停止</td><td>障害が起きたときに誰がどう止めるか。連絡がつかないときの扱い</td></tr>
+      <tr><td>データの扱い</td><td>取得したデータの保管・持ち出し・消去の方法、報告書の管理</td></tr>
+      <tr><td>事業者の体制</td><td>担当者の経験と資格（OSCP などの実技系の資格、類似の実績）、作業者の身元確認、賠償責任保険</td></tr>
+      <tr><td>成果物と再テスト</td><td>報告書の形式と提出時期、報告会の有無、再テストの回数と期限</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note">
+  <p>事業者選びの手がかりとして、日本では経済産業省の「情報セキュリティサービス基準」に適合したサービスの一覧を IPA が公開しています。一覧に載っていることは一定の品質管理の目安にはなりますが、テストの腕前を保証するものではないので、実績や報告書のサンプルも確かめます。</p>
+</div>
+
+<h2>結果を改善につなげる</h2>
+
+<p>報告書を受け取ってからが本番です。ペネトレーションテストの結果は、個々の穴の修正だけでなく、仕組みの改善につなげて初めて元が取れます。</p>
+
+<h3>筋道を断つ場所を選ぶ</h3>
+
+<p>攻撃の筋道が「A → B → C → 目的」なら、すべての段で対策するのが理想ですが、時間と予算は限られます。どこで断つと最も多くの筋道を止められるか、どこが直しやすいかを見て、優先順位を付けます。入口の穴を塞ぐだけでなく、「入られても広がらない」「入られたら気づける」ための段も必ず検討します。</p>
+
+<h3>個別の穴から、原因の型へ</h3>
+
+<p>認可の確認漏れが 1 か所見つかったら、同じ作りの API がほかにもないかを探し、共通の仕組み（認可の確認を必ず通る作り）で直します。見つかった型を静的解析のルールや自動テストに加えると、同じ問題が戻ってくるのを防げます（「<a href="../sast-in-practice/">静的解析を現場で回す</a>」も参照）。</p>
+
+<h3>検知と対応の振り返り</h3>
+
+<p>テスト中の攻撃を監視の仕組みが検知できたか、検知してから誰が何をしたかを振り返ります。侵入を完全に防ぐことはできないので、「どれだけ早く気づき、止められたか」はシステムの穴と同じくらい大事な結果です。</p>
+
+<h3>定期的に繰り返す</h3>
+
+<p>システムも攻撃の手口も変わるので、1 回のテストの結果はすぐに古くなります。大きな構成変更や新機能の公開の前、また年に 1 回など、定期的に実施します。毎回の結果を比べると、対策の効果も見えるようになります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ペネトレーションテストは、穴をつないで守りたいものに届くかを確かめる。網羅的に穴を数える脆弱性診断の上位版ではなく、役割が違う</li>
+  <li>外部か内部か、ブラック・グレー・ホワイトボックスのどれかを、目的と期間から選ぶ。実務ではグレーボックスが多い</li>
+  <li>レッドチーム演習は組織の検知と対応まで、TLPT は脅威の分析に基づくシナリオで確かめる。バグバウンティは常時の外部の目</li>
+  <li>許可は権限者から書面で、範囲と期間を明記して取る。クラウド事業者のポリシーや外部サービスにも注意する</li>
+  <li>計画（ROE）→ 偵察 → 脆弱性の発見 → 侵入 → 権限昇格・横展開 → 報告 → 再テストの順に進む。計画が最も重要</li>
+  <li>発注するときは目的を先に決め、範囲・方式・環境・連絡体制・緊急停止・データの扱い・再テストを合意する</li>
+  <li>結果は、筋道を断つ場所の選択、原因の型での修正、検知と対応の振り返りにつなげ、定期的に繰り返す</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../security-testing-overview/">セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト</a></li>
+  <li><a href="../sast-how-it-works/">静的解析のしくみ：構文木・データフロー・テイント解析</a></li>
+  <li><a href="../sast-in-practice/">静的解析を現場で回す：ツール選び・CI 組み込み・トリアージ</a></li>
+  <li><a href="../dependency-scanning-sbom/">依存関係の脆弱性と SBOM：SCA の使い方</a></li>
+  <li><a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け：CVE・CWE・CVSS・EPSS・KEV</a></li>
+  <li><a href="../vulnerability-assessment-dast/">Web アプリの脆弱性診断と DAST</a></li>
+  <li><a href="../fuzzing-basics/">ファジング：壊れる入力を自動で探す</a></li>
+  <li>ペネトレーションテスト：計画・実施・報告と発注のしかた（この記事）</li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="http://www.pentest-standard.org/">PTES：Penetration Testing Execution Standard</a></li>
+  <li><a href="https://csrc.nist.gov/pubs/sp/800/115/final">NIST SP 800-115：Technical Guide to Information Security Testing and Assessment</a></li>
+  <li><a href="https://owasp.org/www-project-web-security-testing-guide/">OWASP Web Security Testing Guide (WSTG)</a></li>
+  <li><a href="https://attack.mitre.org/">MITRE ATT&amp;CK</a></li>
+  <li><a href="https://elaws.e-gov.go.jp/document?lawid=411AC0000000128">不正アクセス行為の禁止等に関する法律（e-Gov 法令検索）</a></li>
+  <li><a href="https://www.ipa.go.jp/security/service_list.html">IPA：情報セキュリティサービス基準適合サービスリスト</a></li>
+  <li><a href="https://aws.amazon.com/security/penetration-testing/">AWS：Penetration Testing（ポリシー）</a></li>
+</ul>

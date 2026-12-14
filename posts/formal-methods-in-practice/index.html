@@ -1,0 +1,300 @@
+<!--
+title: 形式検証を現場に入れる：どこに使い、どう始めるか
+date: 2026-12-14
+tags: [formal-verification, testing]
+series: 形式検証
+order: 5
+cover: ladder, building-construction
+summary: 形式検証を実務に取り入れるときの判断と進め方。割に合う対象の見分け方、仕様を書くことから証明までの段階、公開されている産業での事例、安全規格との関係、チームでの始め方と失敗パターン、AI と検証器の組み合わせを整理する。
+-->
+<p>形式検証の手法を知っても、「自分の仕事のどこに使えばよいのか」「どこから始めればよいのか」が分からなければ使えません。形式検証は強力な反面、コストも高く、全部のコードに使うものではないからです。この記事では、割に合う対象の見分け方と、小さく始めて段階的に広げる進め方を整理します。</p>
+
+<p>この記事は、形式検証を学び直すシリーズ（全 5 本）の 5 本目です。全体の道筋は「<a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a>」にあります。</p>
+
+<h2>どこに使うと割に合うか</h2>
+
+<p>形式検証のコストは、仕様を書く手間、道具を学ぶ手間、検証を通すまでの手間の 3 つです。これに見合うのは、<strong>間違えたときの損害が大きく、しかもテストでは見つけにくい種類のバグがある場所</strong>です。逆に、画面の見た目や頻繁に変わる業務ロジックのように、仕様が曖昧で変化の速いものには向きません。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="形式検証が割に合うかを判断する 3 つの問い。損害が大きいか、テストで見つけにくいか、仕様を短く書けて変化が少ないか。すべてはいなら候補になる" font-family="sans-serif">
+    <defs>
+      <marker id="fmp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="270" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="155" y="37" text-anchor="middle" font-size="14" fill="#1a1a1a">間違えたときの損害が大きい？</text>
+    <text x="155" y="59" text-anchor="middle" font-size="13" fill="#65717b">データ消失・安全・セキュリティ</text>
+    <rect x="20" y="114" width="270" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="155" y="141" text-anchor="middle" font-size="14" fill="#1a1a1a">テストで見つけにくい？</text>
+    <text x="155" y="163" text-anchor="middle" font-size="13" fill="#65717b">並行・順序・組み合わせ・まれな状態</text>
+    <rect x="20" y="218" width="270" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="155" y="245" text-anchor="middle" font-size="14" fill="#1a1a1a">仕様を短く書け、変化が少ない？</text>
+    <text x="155" y="267" text-anchor="middle" font-size="13" fill="#65717b">プロトコル・アルゴリズム・ルール</text>
+    <rect x="20" y="326" width="270" height="60" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="155" y="354" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">形式検証の候補</text>
+    <text x="155" y="374" text-anchor="middle" font-size="13" fill="#1a1a1a">小さな範囲から試す</text>
+    <rect x="310" y="114" width="80" height="168" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="350" y="182" text-anchor="middle" font-size="13" fill="#1a1a1a">テスト・</text>
+    <text x="350" y="200" text-anchor="middle" font-size="13" fill="#1a1a1a">レビュー</text>
+    <text x="350" y="218" text-anchor="middle" font-size="13" fill="#1a1a1a">で十分</text>
+    <line x1="155" y1="74" x2="155" y2="110" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fmp-arrow)"/>
+    <text x="165" y="98" font-size="13" fill="#1a1a1a">はい</text>
+    <line x1="155" y1="178" x2="155" y2="214" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fmp-arrow)"/>
+    <text x="165" y="202" font-size="13" fill="#1a1a1a">はい</text>
+    <line x1="155" y1="282" x2="155" y2="322" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fmp-arrow)"/>
+    <text x="165" y="306" font-size="13" fill="#1a1a1a">はい</text>
+    <line x1="290" y1="42" x2="348" y2="42" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="348" y1="42" x2="348" y2="110" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fmp-arrow)"/>
+    <text x="300" y="34" font-size="13" fill="#65717b">いいえ</text>
+    <line x1="290" y1="146" x2="306" y2="146" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fmp-arrow)"/>
+    <line x1="290" y1="250" x2="306" y2="250" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fmp-arrow)"/>
+  </svg>
+  <figcaption>3 つの問いがすべて「はい」なら、形式検証の候補になる。1 つでも「いいえ」なら、まずテストとレビューで足りるかを考える。</figcaption>
+</figure>
+
+<p>この問いに当てはまりやすい対象を、種類ごとに並べると次のようになります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>対象</th><th>テストで見つけにくい理由</th><th>向いている手法の例</th></tr></thead>
+    <tbody>
+      <tr><td>並行処理・分散システム</td><td>処理の順序の組み合わせが膨大で、まれな順序でしか起きないバグがある</td><td>モデル検査（TLA+ など）</td></tr>
+      <tr><td>通信プロトコル・合意アルゴリズム</td><td>障害やメッセージの遅延・重複との組み合わせが多い</td><td>モデル検査、定理証明</td></tr>
+      <tr><td>暗号・セキュリティの核</td><td>1 つの誤りが致命的で、攻撃者はまれな入力をわざと狙う</td><td>プログラムの証明、等価性の検証</td></tr>
+      <tr><td>アクセス制御ポリシー</td><td>ルールの組み合わせで、意図しない許可が生まれる</td><td>SMT ソルバーによる自動推論</td></tr>
+      <tr><td>パーサ・データ形式の変換</td><td>入力の形が無限にあり、境界でメモリ破壊が起きやすい</td><td>境界モデル検査、証明（ファジングと併用）</td></tr>
+      <tr><td>安全規格の高い水準のソフトウェア</td><td>規格がテスト以上の厳密さを求める</td><td>規格が認める形式手法</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>アクセス制御ポリシーやパーサは、実装の一部分に限られるので、全体を検証しなくても効果を出しやすい対象です。セキュリティの面からの検査方法は「<a href="../security-testing-overview/">セキュリティテストの全体像</a>」、ファジングは「<a href="../fuzzing-basics/">ファジング</a>」にまとめています。</p>
+
+<h2>導入の段階：仕様を書くことから証明まで</h2>
+
+<p>形式検証は「全部証明するか、何もしないか」の二択ではありません。コストの低い段階から順に、効果を確かめながら上がっていけます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 400" width="400" role="img" aria-label="形式検証の導入の段階を下から上に積んだ図。仕様を書く、軽量形式手法、プロパティベーステスト、境界モデル検査、プログラムの証明の順に、保証もコストも大きくなる" font-family="sans-serif">
+    <defs>
+      <marker id="fmp-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="60" y="10" width="300" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">5. プログラムの証明</text>
+    <text x="210" y="56" text-anchor="middle" font-size="13" fill="#65717b">Dafny・SPARK・定理証明支援系</text>
+    <rect x="60" y="88" width="300" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="113" text-anchor="middle" font-size="14" fill="#1a1a1a">4. 境界モデル検査</text>
+    <text x="210" y="134" text-anchor="middle" font-size="13" fill="#65717b">CBMC・Kani（範囲内の全入力）</text>
+    <rect x="60" y="166" width="300" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="191" text-anchor="middle" font-size="14" fill="#1a1a1a">3. プロパティベーステスト</text>
+    <text x="210" y="212" text-anchor="middle" font-size="13" fill="#65717b">性質を書き、入力は自動生成</text>
+    <rect x="60" y="244" width="300" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="210" y="269" text-anchor="middle" font-size="14" fill="#1a1a1a">2. 軽量形式手法</text>
+    <text x="210" y="290" text-anchor="middle" font-size="13" fill="#65717b">TLA+・Alloy で設計を検査</text>
+    <rect x="60" y="322" width="300" height="60" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="210" y="347" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1. 仕様を書く</text>
+    <text x="210" y="368" text-anchor="middle" font-size="13" fill="#1a1a1a">不変条件・事前条件を言葉と式で</text>
+    <line x1="30" y1="380" x2="30" y2="16" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fmp-arrow2)"/>
+    <text x="22" y="200" text-anchor="middle" font-size="13" fill="#65717b" transform="rotate(-90 22 200)">保証もコストも大きくなる</text>
+  </svg>
+  <figcaption>下の段ほど始めやすい。いちばん下の「仕様を書く」だけでも効果がある。</figcaption>
+</figure>
+
+<h3>1. 仕様を書くだけでも効く</h3>
+
+<p>道具を使わなくても、「このシステムで常に成り立つべきこと（不変条件）」と「各操作の事前条件・事後条件」を文章と簡単な式で書き出すだけで、設計の曖昧さが見つかります。書こうとして書けない部分は、たいてい設計で決めきれていない部分です。</p>
+
+<p>例えば「在庫数はいつも 0 以上」「同じ注文は二重に確定しない」「ロックを持たずに共有データを書き換えない」のような文です。これを設計レビューの資料に入れると、レビューの論点がはっきりします。</p>
+
+<h3>2. 軽量形式手法：設計だけを検査する</h3>
+
+<p>軽量形式手法（lightweight formal methods）は、コード全体ではなく、設計の要点だけを小さなモデルにして、道具で自動的に検査する進め方です。TLA+ はシステムの状態と操作を書いてモデル検査器 TLC で全状態を調べ、Alloy は構造や関係の制約を書いて反例を探します。</p>
+
+<p>モデルはコードより桁違いに短く、数日〜数週間で書けることが多いのが利点です。設計の段階で並行処理の順序のバグを見つけられれば、実装後に直すよりずっと安く済みます。進め方は「<a href="../model-checking-tla/">モデル検査と TLA+</a>」にまとめています。</p>
+
+<h3>3. プロパティベーステスト：性質をテストに持ち込む</h3>
+
+<p>プロパティベーステストは、個々の入力と期待値の代わりに「どんな入力でも成り立つ性質」を書き、入力を道具がランダムに大量に作って確かめるテストです。Python の Hypothesis、JavaScript の fast-check、Haskell の QuickCheck などがあります。</p>
+
+<p>証明ではありませんが、段階 1 で書いた不変条件や事後条件をそのままテストに変換できるので、形式検証への橋渡しになります。いつものテストの道具と CI にそのまま乗るので、チームに受け入れられやすい段階です。</p>
+
+<pre data-file="test_sort.py"><code class="language-python">from hypothesis import given, strategies as st
+
+@given(st.lists(st.integers()))
+def test_sort_properties(xs):
+    ys = my_sort(xs)
+    # 性質 1：結果は昇順
+    assert all(a &lt;= b for a, b in zip(ys, ys[1:]))
+    # 性質 2：結果は入力の並べ替え（要素と個数が同じ）
+    assert sorted(xs) == sorted(ys)</code></pre>
+
+<h3>4. 境界モデル検査：範囲を区切って全部調べる</h3>
+
+<p>境界モデル検査は、ループの回数や入力の大きさに上限を決め、その範囲内のすべての入力について、アサーションが破れないかを調べます。C なら CBMC、Rust なら Kani があります。テストと同じような「ハーネス」を書けば使えるので、証明よりずっと始めやすい方法です。仕組みは「<a href="../smt-symbolic-execution/">SMT ソルバーと記号実行</a>」で扱っています。</p>
+
+<h3>5. プログラムの証明：核の部分だけに使う</h3>
+
+<p>いちばん上の段は、範囲を区切らずにすべての入力について正しさを証明する方法です。保証は最も強い一方、ループ不変条件や補題を書く手間がかかります。システム全体ではなく、何度も使われ、変更が少なく、誤りが致命的な核の部分に絞って使います。書き方は「<a href="../program-proof-dafny/">プログラムの証明：ホーア論理・ループ不変条件・Dafny</a>」を参照してください。</p>
+
+<h2>公開されている産業での事例</h2>
+
+<p>形式検証が実際の製品開発で使われている事例は、論文や公式ブログで公開されているものが多くあります。以下はどれも公開資料で確かめられるものです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>事例</th><th>手法</th><th>何をしたか</th></tr></thead>
+    <tbody>
+      <tr><td>AWS の分散システム設計</td><td>TLA+（モデル検査）</td><td>2011 年ごろから DynamoDB や S3 などの設計を TLA+ で書いて検査し、テストやレビューで見つからなかった微妙なバグを見つけたと報告（Newcombe ら、Communications of the ACM、2015 年）</td></tr>
+      <tr><td>AWS の Zelkova</td><td>SMT ソルバー</td><td>IAM などのアクセスポリシーを論理式に変換し、「公開アクセスを許していないか」などを全リクエストについて判定する。IAM Access Analyzer の中核として使われていると公表されている</td></tr>
+      <tr><td>s2n-tls（AWS の TLS 実装）</td><td>SAW による等価性の証明</td><td>HMAC などの実装が数学的な仕様と一致することを証明し、コードを変更するたびに CI で再検証する（2018 年の論文）</td></tr>
+      <tr><td>Azure Cosmos DB</td><td>TLA+</td><td>5 つの一貫性レベルの定義を TLA+ で書き、公開している。仕様の整理の中でドキュメントの誤りも見つかったと報告されている</td></tr>
+      <tr><td>HACL*</td><td>F* による証明</td><td>証明済みの暗号ライブラリ。Firefox の暗号ライブラリ NSS や、Python 3.12 以降の hashlib の一部に取り込まれている</td></tr>
+      <tr><td>seL4・CompCert</td><td>定理証明</td><td>マイクロカーネルと C コンパイラの全体を証明した代表例（前の記事を参照）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>AWS の 2015 年の論文で印象的なのは、形式検証を「正しさの証明」よりも「設計の誤りを早く見つける道具」として使っている点です。数学の専門家ではない技術者が、数週間で TLA+ を習得して使えるようになったとも書かれています。この 2 つは、導入を考えるときの現実的な目標になります。</p>
+
+<h2>安全規格・セキュリティ規格との関係</h2>
+
+<p>安全やセキュリティの規格の中には、形式手法を推奨したり、高い水準で求めたりするものがあります。規格の詳しい条文は有償のものが多いので、ここでは位置づけだけを整理します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>規格</th><th>分野</th><th>形式手法の扱い</th></tr></thead>
+    <tbody>
+      <tr><td>IEC 61508</td><td>機能安全（汎用）</td><td>ソフトウェアの手法の表に形式手法が含まれ、安全度水準（SIL）が高いほど推奨の度合いが上がる</td></tr>
+      <tr><td>ISO 26262</td><td>自動車の機能安全</td><td>設計の記法や検証の手法として、準形式・形式的な方法が水準（ASIL）に応じて推奨される</td></tr>
+      <tr><td>DO-178C と DO-333</td><td>航空機のソフトウェア</td><td>DO-333 は形式手法の補足文書で、一部のテストの代わりに形式検証を使う場合の考え方を定める</td></tr>
+      <tr><td>Common Criteria（ISO/IEC 15408）</td><td>IT 製品のセキュリティ評価</td><td>最上位の評価保証レベル（EAL7）は形式的に検証された設計を求める</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>規格が求めるのは手法の名前ではなく、その手法でどこまで確かめたかの根拠です。道具の出力をそのまま証拠として使えるとは限らないので、規格に沿う場合は、道具の妥当性（ツールの認定・適格性確認）を含めて計画します。機能安全の考え方そのものは「<a href="../functional-safety/">機能安全：IEC 61508・IEC 61511 と安全計装システム</a>」にまとめています。</p>
+
+<h2>チームでの始め方</h2>
+
+<p>導入でつまずく原因の多くは、技術ではなく進め方にあります。次の順で、小さく始めて成果を見せるのが現実的です。</p>
+
+<ol>
+  <li><strong>対象を 1 つに絞る</strong>：前の判断図に当てはまる設計を 1 つ選ぶ。過去に障害を起こした並行処理や、これから作る新しいプロトコルが向いている</li>
+  <li>1〜2 人が先に学ぶ：公式のチュートリアルや入門書で、小さな例を一通り動かす。いきなり本番の設計に挑まない</li>
+  <li>モデルを書いて検査する：最初は状態を小さく（プロセス 2〜3 個、値の種類も少なく）して、検査が数分で終わる規模にする</li>
+  <li>結果を設計レビューに出す：見つかった反例（バグに至る手順）を図にして共有する。「こういう順序で壊れる」は説得力が高い</li>
+  <li>続けるかを決める：見つかった問題と、かかった時間を記録し、次の対象に広げるかを判断する</li>
+</ol>
+
+<h3>仕様とコードのずれを防ぐ</h3>
+
+<p>設計のモデルを検査しても、実装がモデルと違っていれば意味がありません。モデルとコードは別々に書かれるので、時間がたつとずれていきます。ずれを防ぐには、モデルや仕様を「テストの元」としても使い、つながりを保ちます。</p>
+
+<ul>
+  <li>仕様からテストを作る：段階 1 の不変条件を、プロパティベーステストやアサーションとしてコードに入れる</li>
+  <li>モデルベーステスト：モデルから操作の列（テストシナリオ）を作り、実装に流して結果がモデルと一致するかを比べる</li>
+  <li>実装のログをモデルと照合する：実装が実際にたどった状態の列が、モデルが許す動きの中にあるかを確かめる（トレースの検証）</li>
+  <li>設計を変えるときはモデルから直す：変更の手順に「モデルの更新と再検査」を含め、レビューの確認項目にする</li>
+</ul>
+
+<h2>コストと失敗パターン</h2>
+
+<p>形式検証の導入がうまくいかない典型的なパターンを知っておくと、早めに軌道を修正できます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>失敗パターン</th><th>何が起きるか</th><th>対策</th></tr></thead>
+    <tbody>
+      <tr><td>対象が大きすぎる</td><td>状態爆発で検査が終わらない、証明が進まない</td><td>設計の核だけを抽象化してモデルにする</td></tr>
+      <tr><td>仕様が弱い</td><td>検証は通るのに、意図した性質を守れていない</td><td>わざとバグを入れて検証が失敗するかを確かめる</td></tr>
+      <tr><td>1 人だけが分かる</td><td>担当者が異動するとモデルが放置される</td><td>2 人以上で学び、レビューで読める人を増やす</td></tr>
+      <tr><td>モデルとコードがずれる</td><td>検査済みの設計と動いているものが違う</td><td>仕様からテストを作り、変更手順に組み込む</td></tr>
+      <tr><td>完全さを目指しすぎる</td><td>証明に時間がかかり、成果が出る前に止まる</td><td>まず反例探し（モデル検査・境界モデル検査）で成果を出す</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>「仕様が弱い」への対策は、ミューテーションテストと同じ発想です。モデルやコードにわざと誤りを入れ、検査器がそれを見つけるかを試します。見つけられないなら、仕様が守るべき性質を表しきれていません。</p>
+
+<h2>AI と形式検証の組み合わせ</h2>
+
+<p>大規模言語モデル（LLM）でコードを書く場面が増えると、「書かれたコードが正しいことをどう確かめるか」が大きな課題になります。形式検証は、この課題に対する有力な手段として注目されています。理由は、<strong>AI が出した答えを、検証器が機械的に確かめられる</strong>ことです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 360" width="400" role="img" aria-label="人が仕様を書き、AI がコードと証明の注釈を作り、検証器が確かめる。失敗したらエラーを AI に戻し、通ったら人が仕様を見直して取り込む流れ" font-family="sans-serif">
+    <defs>
+      <marker id="fmp-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="40" y="10" width="280" height="54" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="180" y="33" text-anchor="middle" font-size="14" fill="#1a1a1a">人：仕様を書く</text>
+    <text x="180" y="53" text-anchor="middle" font-size="13" fill="#65717b">事前条件・事後条件・不変条件</text>
+    <rect x="40" y="100" width="280" height="54" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="180" y="123" text-anchor="middle" font-size="14" fill="#1a1a1a">AI：コードと証明の注釈を作る</text>
+    <text x="180" y="143" text-anchor="middle" font-size="13" fill="#65717b">ループ不変条件・補題など</text>
+    <rect x="40" y="190" width="280" height="54" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="180" y="213" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">検証器：機械的に確かめる</text>
+    <text x="180" y="233" text-anchor="middle" font-size="13" fill="#1a1a1a">通るか、どこで失敗したか</text>
+    <rect x="40" y="290" width="280" height="54" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="180" y="313" text-anchor="middle" font-size="14" fill="#1a1a1a">人：仕様を見直して取り込む</text>
+    <text x="180" y="333" text-anchor="middle" font-size="13" fill="#65717b">仕様が意図どおりかは人が見る</text>
+    <line x1="180" y1="64" x2="180" y2="96" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fmp-arrow3)"/>
+    <line x1="180" y1="154" x2="180" y2="186" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fmp-arrow3)"/>
+    <line x1="180" y1="244" x2="180" y2="286" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fmp-arrow3)"/>
+    <text x="190" y="270" font-size="13" fill="#1a1a1a">通った</text>
+    <path d="M320 217 C 385 217, 385 127, 324 127" fill="none" stroke="#1a1a1a" stroke-width="2" marker-end="url(#fmp-arrow3)"/>
+    <text x="360" y="176" text-anchor="middle" font-size="13" fill="#1a1a1a">失敗</text>
+  </svg>
+  <figcaption>AI が作り、検証器が確かめる。検証器が通しても、仕様が意図どおりかは人が確かめる。</figcaption>
+</figure>
+
+<h3>AI が苦手を補い、検証器が AI を確かめる</h3>
+
+<p>形式検証でいちばん手間がかかるのは、ループ不変条件や補題、証明の手順を書く作業でした。これは、正解かどうかを検証器がすぐに判定できる作業でもあります。そのため、AI に候補を出させ、検証器で確かめ、失敗したらエラーを返してやり直させる、という繰り返しと相性がよいのです。AI が誤った注釈を出しても、検証器が通さないので、結果の正しさは損なわれません。</p>
+
+<p>2026 年 12 月時点で、この方向の研究や道具は活発に出てきています。例えば、数学の定理を Lean で証明させる取り組み（Google DeepMind の AlphaProof が 2024 年の国際数学オリンピックの問題で成果を出したことなど）や、Dafny・Verus などの注釈を LLM に生成させる研究があります。また、Amazon Bedrock Guardrails の Automated Reasoning チェックのように、LLM の回答がルールと論理的に矛盾しないかを形式的な推論で確かめる機能も出ています（「<a href="../bedrock-guardrails-evaluation/">Amazon Bedrock Guardrails と評価</a>」を参照）。動きの速い分野なので、具体的な道具の性能は最新の情報で確かめる必要があります。</p>
+
+<h3>残る課題：仕様は人が確かめる</h3>
+
+<p>この組み合わせでも、仕様が意図どおりかは検証器には分かりません。AI に仕様まで書かせると、弱い仕様（「何もしない整列」が通るような仕様）でも検証は通ってしまいます。人の役割は、コードを 1 行ずつ読むことから、仕様を読んで意図と合っているかを判断することへ移っていきます。</p>
+
+<p>この考え方は、AI にテストを書かせるときに「テストを書き換えさせない」「テストの質を測る」ことと同じです。テストの側からの実践は「<a href="../testing-in-ai-driven-development/">AI 駆動開発でテストが重要になる理由と、実践のしかた</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>形式検証が割に合うのは、損害が大きく、テストで見つけにくく、仕様を短く書けて変化の少ない部分。並行・分散、プロトコル、暗号、アクセス制御、パーサが典型</li>
+  <li>導入は段階的に。仕様を書く → 軽量形式手法 → プロパティベーステスト → 境界モデル検査 → 証明の順で、下の段ほど始めやすい</li>
+  <li>AWS や Microsoft などの公開事例では、形式検証は「設計の誤りを早く見つける道具」として使われている</li>
+  <li>安全・セキュリティの規格は高い水準で形式手法を推奨・要求する。根拠と道具の妥当性まで計画する</li>
+  <li>対象を 1 つに絞り、2 人以上で学び、結果をレビューに出す。仕様からテストを作ってモデルとコードのずれを防ぐ</li>
+  <li>AI が注釈や証明を作り、検証器が確かめる組み合わせは相性がよい。ただし仕様が意図どおりかは人が確かめる</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a></li>
+  <li><a href="../model-checking-tla/">モデル検査と TLA+：設計のバグを状態の総当たりで見つける</a></li>
+  <li><a href="../smt-symbolic-execution/">SMT ソルバーと記号実行：条件を式にして解く</a></li>
+  <li><a href="../program-proof-dafny/">プログラムの証明：ホーア論理・ループ不変条件・Dafny</a></li>
+  <li>形式検証を現場に入れる：どこに使い、どう始めるか（この記事）</li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://cacm.acm.org/research/how-amazon-web-services-uses-formal-methods/">C. Newcombe et al., "How Amazon Web Services Uses Formal Methods", Communications of the ACM, 2015</a></li>
+  <li><a href="https://aws.amazon.com/blogs/security/protect-sensitive-data-in-the-cloud-with-automated-reasoning-zelkova/">Protect sensitive data in the cloud with automated reasoning: Zelkova（AWS Security Blog）</a></li>
+  <li><a href="https://github.com/tlaplus/azure-cosmos-tla">Azure Cosmos DB の一貫性レベルの TLA+ 仕様（GitHub）</a></li>
+  <li><a href="https://arxiv.org/abs/2210.13661">Understanding Inconsistency in Azure Cosmos DB with TLA+（arXiv, 2022）</a></li>
+  <li><a href="https://github.com/hacl-star/hacl-star">HACL*（GitHub）</a></li>
+  <li><a href="https://lamport.azurewebsites.net/tla/tla.html">The TLA+ Home Page（Leslie Lamport）</a></li>
+  <li><a href="https://alloytools.org/">Alloy</a></li>
+  <li><a href="https://hypothesis.readthedocs.io/">Hypothesis（Python のプロパティベーステスト）</a></li>
+  <li><a href="https://model-checking.github.io/kani/">Kani Rust Verifier</a></li>
+</ul>

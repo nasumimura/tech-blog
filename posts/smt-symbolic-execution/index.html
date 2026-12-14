@@ -1,0 +1,387 @@
+<!--
+title: SMT ソルバーと記号実行：条件を式にして解く
+date: 2026-12-14
+tags: [formal-verification, testing, security]
+series: 形式検証
+order: 3
+cover: abacus, magnifying-glass-tilted-left
+summary: 「この条件を満たす値はあるか」を自動で解く SAT・SMT ソルバーと、それを使ってプログラムを調べる記号実行・境界モデル検査を、Z3 と CBMC の動く例で整理したメモ。「反例がない＝証明」になる構図、パス爆発やループ展開の上限などの限界、ファジングとの使い分けまで。
+-->
+<p>「この関数に、配列の範囲外を読ませる入力はあるか」「この 2 つの実装は、どんな入力でも同じ結果を返すか」。こうした問いは、条件を論理式にして、それを満たす値を探す問題に言い換えられます。この記事では、その問題を自動で解く SAT・SMT ソルバーと、ソルバーを使ってプログラムを調べる記号実行・境界モデル検査を、実際に動かした例で整理します。</p>
+
+<p>この記事は、形式検証を学び直すシリーズ（全 5 本）の 3 本目です。全体の道筋は「<a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a>」にあります。</p>
+
+<h2>SAT と SMT：条件を満たす値を探す道具</h2>
+
+<p>SAT ソルバーは、真偽値の変数でできた論理式（「a または b、かつ、a でない」など）に、全体を真にする値の割り当てがあるかを判定する道具です。理論上は難しい問題（NP 完全）ですが、実際の問題では数百万変数の規模でも解けることが多く、ハードウェア検証などで広く使われています。</p>
+
+<p>SMT（Satisfiability Modulo Theories）ソルバーは、SAT に「理論」を足したものです。真偽値だけでなく、整数、実数、固定長のビット列（ビットベクター）、配列、文字列などを含む式を、そのまま扱えます。代表は Microsoft Research の Z3 で、ほかに cvc5、Yices、Bitwuzla などがあります。入力の共通形式として SMT-LIB という標準があります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>答え</th><th>意味</th></tr></thead>
+    <tbody>
+      <tr><td>sat（充足可能）</td><td>式を満たす値がある。その値（モデル）も返す</td></tr>
+      <tr><td>unsat（充足不能）</td><td>式を満たす値は 1 つもない</td></tr>
+      <tr><td>unknown</td><td>決められなかった（時間切れ、または扱えない種類の式）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>「反例がない＝証明」になる構図</h2>
+
+<p>ソルバーを検証に使うときは、確かめたい性質を<strong>否定して</strong>渡すのがコツです。「前提を満たし、かつ性質が成り立たない入力はあるか」と聞きます。sat なら、返ってきた値がそのまま反例（バグを起こす入力）です。unsat なら、そんな入力は 1 つもない、つまり前提のもとで性質がすべての入力で成り立つことが示せたことになります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="前提と性質の否定をソルバーに渡し、sat なら反例、unsat なら証明、unknown なら判定不能になる図" font-family="sans-serif">
+    <defs>
+      <marker id="smtse-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="60" y="10" width="280" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="36" text-anchor="middle" font-size="14" fill="#1a1a1a">前提　かつ　性質の否定</text>
+    <text x="200" y="56" text-anchor="middle" font-size="13" fill="#65717b">「破れる入力はあるか」と聞く</text>
+    <rect x="110" y="100" width="180" height="44" rx="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="127" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">SMT ソルバー</text>
+    <line x1="200" y1="70" x2="200" y2="96" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow)"/>
+    <rect x="20" y="180" width="360" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="205" text-anchor="middle" font-size="14" fill="#1a1a1a">sat → 返った値がそのまま反例</text>
+    <rect x="20" y="230" width="360" height="40" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="255" text-anchor="middle" font-size="14" fill="#1a1a1a">unsat → 全入力で性質が成り立つ（証明）</text>
+    <rect x="20" y="280" width="360" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="305" text-anchor="middle" font-size="14" fill="#1a1a1a">unknown → どちらとも言えない</text>
+    <line x1="200" y1="144" x2="200" y2="176" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow)"/>
+  </svg>
+  <figcaption>性質を否定して聞くと、「満たす値がない」ことが「性質がつねに成り立つ」ことの証明になる。</figcaption>
+</figure>
+
+<p>テストは選んだ入力しか試しませんが、unsat の答えは 2<sup>32</sup> 通りでも 2<sup>64</sup> 通りでも、全入力についての結論です。ただし「前提」と「性質」を正しく式にできていることが前提で、式の書き間違いはソルバーには分かりません。</p>
+
+<h2>Z3 で試す（1）：二分探索の中点のオーバーフロー</h2>
+
+<p>二分探索でよく書く <code>mid = (lo + hi) / 2</code> には、<code>lo + hi</code> が整数の上限を超えるとあふれて負の値になるバグがあります。2006 年に Java の標準ライブラリの二分探索でも見つかり、広く知られるようになった例です。これを Z3 の Python バインディング（<code>pip install z3-solver</code>）で探させます。</p>
+
+<pre data-file="midpoint.py"><code class="language-python">from z3 import BitVec, Solver, Not, And, sat
+
+lo = BitVec("lo", 32)   # 32 ビット整数（Java や C の int と同じ幅）
+hi = BitVec("hi", 32)
+mid = (lo + hi) / 2     # BitVec の / と &lt;= は符号付きとして扱われる
+
+s = Solver()
+s.add(0 &lt;= lo, lo &lt;= hi)                  # 前提：添字は 0 以上で lo &lt;= hi
+s.add(Not(And(lo &lt;= mid, mid &lt;= hi)))     # 確かめたいことの否定：mid が範囲外
+
+if s.check() == sat:
+    m = s.model()
+    print("反例:", m[lo].as_signed_long(), m[hi].as_signed_long(),
+          "mid =", m.eval(mid).as_signed_long())
+else:
+    print("反例なし（どんな入力でも mid は範囲内）")</code></pre>
+
+<p>Java や C の <code>int</code> と同じく 32 ビットの符号付き整数として扱うため、数学の整数（<code>Int</code>）ではなくビットベクター（<code>BitVec</code>）を使っています。ここを <code>Int</code> にすると、あふれが起きない世界の話になり、バグは見つかりません。実行すると、すぐに反例が返りました。</p>
+
+<pre><code class="language-text">反例: 536870912 1610612736 mid = -1073741824</code></pre>
+
+<p>lo + hi が 2<sup>31</sup> になり、32 ビットではあふれて負の数になっています。直した書き方 <code>mid = lo + (hi - lo) / 2</code> に変えて同じことを聞くと、答えは unsat でした。</p>
+
+<pre><code class="language-text">反例なし（どんな入力でも mid は範囲内）</code></pre>
+
+<p>これは「lo と hi が 0 以上で lo ≤ hi なら、mid はどんな値でも範囲内」という証明になっています。42 億通り × 42 億通りの組み合わせを 1 つずつ試したわけではなく、ソルバーが式の構造から結論を出しています。</p>
+
+<h2>Z3 で試す（2）：2 つの実装が等価かを確かめる</h2>
+
+<p>リファクタリングや最適化で書き換えた実装が、元と同じ結果を返すかを確かめるのも、SMT ソルバーの得意な使い方です。符号なし 32 ビット整数の平均（切り捨て）を例にします。</p>
+
+<pre data-file="average.py"><code class="language-python">from z3 import BitVec, ZeroExt, Extract, LShR, Solver, sat
+
+a = BitVec("a", 32)   # 符号なし 32 ビット整数
+b = BitVec("b", 32)
+
+# 正解：64 ビットに広げて足し、2 で割ってから 32 ビットに戻す
+spec = Extract(31, 0, LShR(ZeroExt(32, a) + ZeroExt(32, b), 1))
+
+naive  = LShR(a + b, 1)                  # (a + b) / 2：足し算があふれうる
+clever = (a &amp; b) + LShR(a ^ b, 1)        # あふれない書き方として知られる式
+
+def check(name, impl):
+    s = Solver()
+    s.add(impl != spec)                  # 正解と違う結果になる入力を探す
+    if s.check() == sat:
+        m = s.model()
+        print(name, "反例: a =", m[a], "b =", m[b],
+              "結果 =", m.eval(impl), "正解 =", m.eval(spec))
+    else:
+        print(name, "すべての入力で正解と一致")
+
+check("naive: ", naive)
+check("clever:", clever)</code></pre>
+
+<p>正解（<code>spec</code>）は、64 ビットに広げてから計算するので、あふれは起きません。素朴な実装と、ビット演算を使う実装を、それぞれ正解と比べます。</p>
+
+<pre><code class="language-text">naive:  反例: a = 4228907007 b = 4228907007 結果 = 2081423359 正解 = 4228907007
+clever: すべての入力で正解と一致</code></pre>
+
+<p>素朴な実装には大きな値どうしで食い違う反例が見つかり、ビット演算の実装は全入力で一致することが示されました。コードレビューで「この式で本当に合っているか」と迷ったときに、こうして数行で白黒を付けられます。</p>
+
+<div class="note warn">
+  <p>同じやり方でも、解けない場合があります。試しに、切り上げ割り算の 2 つの書き方（<code>a / b + (a % b != 0)</code> と <code>a == 0 ? 0 : (a - 1) / b + 1</code>）の等価性を 32 ビットで聞いたところ、手元の環境では 2 分待っても答えが出ませんでした。掛け算や割り算が入ったビットベクターの式は、ソルバーにとって重くなりやすいからです。こうしたときは、ビット幅を小さくして傾向を見る、性質を分けて聞く、別のソルバーを試す、などで対処します。</p>
+</div>
+
+<h2>記号実行：プログラムの道ごとに条件を集めて解く</h2>
+
+<p>記号実行（symbolic execution）は、入力を具体的な値ではなく記号（x、y のような未知数）のままにして、プログラムをたどる手法です。分岐に来るたびに、その道を通るための条件（パス条件）を記録し、道ごとに分かれて進みます。最後に各パス条件をソルバーで解けば、その道を通る具体的な入力が手に入ります。</p>
+
+<pre data-file="target.py"><code class="language-python">def check(x, y):
+    if x &gt; 10:
+        if x + y == 42:
+            raise RuntimeError("bug")   # ここに届く入力はあるか
+        return "large"
+    return "small"</code></pre>
+
+<figure>
+  <svg viewBox="0 0 400 360" width="400" role="img" aria-label="x は 10 より大きいか、x 足す y は 42 か、の 2 つの分岐でパスが 3 本に分かれ、それぞれのパス条件と入力例を示す木" font-family="sans-serif">
+    <defs>
+      <marker id="smtse-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="110" y="10" width="180" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">入力 x, y（記号のまま）</text>
+    <polygon points="200,70 290,100 200,130 110,100" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="105" text-anchor="middle" font-size="14" fill="#1a1a1a">x &gt; 10 ?</text>
+    <line x1="200" y1="50" x2="200" y2="66" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow2)"/>
+    <rect x="10" y="160" width="150" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="85" y="185" text-anchor="middle" font-size="13" fill="#1a1a1a">条件：x ≤ 10</text>
+    <text x="85" y="205" text-anchor="middle" font-size="13" fill="#65717b">例 x=10, y=0</text>
+    <line x1="130" y1="118" x2="95" y2="156" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow2)"/>
+    <text x="96" y="140" font-size="13" fill="#1a1a1a">偽</text>
+    <polygon points="290,150 380,180 290,210 200,180" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="290" y="185" text-anchor="middle" font-size="14" fill="#1a1a1a">x + y = 42 ?</text>
+    <line x1="260" y1="114" x2="285" y2="146" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow2)"/>
+    <text x="282" y="128" font-size="13" fill="#1a1a1a">真</text>
+    <rect x="30" y="250" width="170" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="115" y="275" text-anchor="middle" font-size="13" fill="#1a1a1a">条件：x &gt; 10</text>
+    <text x="115" y="295" text-anchor="middle" font-size="13" fill="#1a1a1a">かつ x + y ≠ 42</text>
+    <text x="115" y="317" text-anchor="middle" font-size="13" fill="#65717b">例 x=11, y=32</text>
+    <rect x="215" y="250" width="175" height="80" rx="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="302" y="275" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">条件：x &gt; 10</text>
+    <text x="302" y="295" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">かつ x + y = 42</text>
+    <text x="302" y="317" text-anchor="middle" font-size="13" fill="#1a1a1a">例 x=11, y=31 → bug</text>
+    <line x1="240" y1="198" x2="160" y2="246" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow2)"/>
+    <text x="186" y="216" font-size="13" fill="#1a1a1a">偽</text>
+    <line x1="300" y1="210" x2="302" y2="246" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow2)"/>
+    <text x="310" y="232" font-size="13" fill="#1a1a1a">真</text>
+    <text x="200" y="352" text-anchor="middle" font-size="13" fill="#65717b">パス条件をソルバーで解くと、その道を通る入力が得られる</text>
+  </svg>
+  <figcaption>記号実行は分岐ごとに道を分け、それぞれのパス条件を集める。</figcaption>
+</figure>
+
+<p>この 3 本のパス条件を Z3 に渡すと、それぞれの道を通る入力が得られます（記号実行ツールが内部でやっていることを、手で書いたものです）。</p>
+
+<pre data-file="path.py"><code class="language-python">from z3 import Ints, Solver, And, Not, sat
+
+x, y = Ints("x y")
+paths = {
+    "経路1 (x &lt;= 10)":             Not(x &gt; 10),
+    "経路2 (x &gt; 10, 合計 != 42)":  And(x &gt; 10, Not(x + y == 42)),
+    "経路3 (x &gt; 10, 合計 == 42)":  And(x &gt; 10, x + y == 42),
+}
+for name, cond in paths.items():
+    s = Solver()
+    s.add(cond)
+    if s.check() == sat:
+        m = s.model()
+        print(name, "-&gt; 入力例 x =", m.eval(x, model_completion=True), ", y =", m.eval(y, model_completion=True))</code></pre>
+
+<pre><code class="language-text">経路1 (x &lt;= 10) -&gt; 入力例 x = 10 , y = 0
+経路2 (x &gt; 10, 合計 != 42) -&gt; 入力例 x = 11 , y = 32
+経路3 (x &gt; 10, 合計 == 42) -&gt; 入力例 x = 11 , y = 31</code></pre>
+
+<p>ランダムな入力で <code>x + y == 42</code> の道に当てるのはまれですが、記号実行なら条件を解くだけで狙って届きます。等号の比較やチェックサムのような「狭い条件」の奥にあるバグに強いのが、記号実行の特長です。</p>
+
+<h3>ツールとコンコリック実行</h3>
+
+<p>代表的な記号実行のツールに、LLVM のビットコードを対象とする KLEE があります。2008 年の論文で、広く使われているコマンドラインツール群に対して高いカバレッジのテストを自動生成し、未知のバグを見つけたことで知られています。バイナリを対象にする angr のようなフレームワークもあります。</p>
+
+<p>実用上は、具体的な値で実際に動かしながら、同時に記号でパス条件も集める「コンコリック実行」（concrete + symbolic）がよく使われます。1 回実行したらパス条件の分岐を 1 つ反転させて解き、別の道を通る次の入力を作る、を繰り返します。外部ライブラリの呼び出しのように記号で追えない部分は具体的な値でしのげるので、純粋な記号実行より現実のプログラムに適用しやすくなります。</p>
+
+<h3>パス爆発</h3>
+
+<p>記号実行の最大の弱点はパス爆発です。分岐が n 個並べば道は最大 2<sup>n</sup> 本になり、ループがあれば回数ごとに道が増えます。現実のプログラム全体のすべての道を調べきることはまずできないので、探索の順番を工夫したり、時間で打ち切ったりします。記号実行は「見つかればバグ」の道具で、打ち切った場合に「バグがない」とは言えません。</p>
+
+<h2>境界モデル検査：ループを k 回まで展開して全部調べる</h2>
+
+<p>境界モデル検査（BMC: bounded model checking）は、プログラムのループや再帰を決めた回数（境界 k）まで展開し、そこまでのすべての実行を 1 つの大きな式にして、ソルバーで一度に調べる方法です。C/C++ 向けの CBMC が代表で、配列の範囲外アクセス、ヌルポインター参照、整数のオーバーフローなどを自動で検査できます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 320" width="400" role="img" aria-label="ループを k 回ぶん展開して式にし、最後に k 回を超えないことを確かめる展開アサーションを置く図" font-family="sans-serif">
+    <defs>
+      <marker id="smtse-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="80" y="10" width="240" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="35" text-anchor="middle" font-size="14" fill="#1a1a1a">1 回目の本体（条件付き）</text>
+    <rect x="80" y="70" width="240" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="95" text-anchor="middle" font-size="14" fill="#1a1a1a">2 回目の本体（条件付き）</text>
+    <text x="200" y="140" text-anchor="middle" font-size="14" fill="#1a1a1a">…</text>
+    <rect x="80" y="160" width="240" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="185" text-anchor="middle" font-size="14" fill="#1a1a1a">k 回目の本体（条件付き）</text>
+    <rect x="50" y="225" width="300" height="56" rx="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="249" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">展開アサーション</text>
+    <text x="200" y="269" text-anchor="middle" font-size="13" fill="#1a1a1a">「k 回で必ずループを抜ける」</text>
+    <line x1="200" y1="50" x2="200" y2="66" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow3)"/>
+    <line x1="200" y1="110" x2="200" y2="124" stroke="#1a1a1a" stroke-width="2"/>
+    <line x1="200" y1="146" x2="200" y2="156" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow3)"/>
+    <line x1="200" y1="200" x2="200" y2="221" stroke="#1a1a1a" stroke-width="2" marker-end="url(#smtse-arrow3)"/>
+    <text x="200" y="308" text-anchor="middle" font-size="13" fill="#65717b">全体を 1 つの式にしてソルバーで解く</text>
+  </svg>
+  <figcaption>ループを k 回ぶん書き下した形にする。展開アサーションが成り立てば、k 回で全部の実行を覆えている。</figcaption>
+</figure>
+
+<h3>CBMC で試す：スタックの境界チェックの書き間違い</h3>
+
+<p>容量 4 のスタックに積む関数で、満杯の判定を <code>&gt;=</code> ではなく <code>&gt;</code> と書き間違えた例です。<code>nondet_int()</code> のように本体のない関数は、CBMC では「どんな値でも返しうる」として扱われます。<code>__CPROVER_assume</code> は、調べる範囲を絞る前提条件です。</p>
+
+<pre data-file="stack.c"><code class="language-c">#include &lt;assert.h&gt;
+
+#define SIZE 4
+
+int buf[SIZE];
+unsigned top = 0;   /* 積んである個数 */
+
+/* スタックに 1 つ積む。満杯なら 0 を返す */
+int push(int v) {
+  if (top &gt; SIZE) return 0;   /* バグ：&gt;= のつもりだった */
+  buf[top] = v;
+  top++;
+  return 1;
+}
+
+int nondet_int(void);   /* 本体のない関数は「どんな値でも返しうる」と扱われる */
+
+int main(void) {
+  int n = nondet_int();
+  __CPROVER_assume(0 &lt;= n &amp;&amp; n &lt;= 6);   /* 前提：push の回数は 0〜6 回 */
+  for (int i = 0; i &lt; n; i++) {
+    push(nondet_int());
+    assert(top &lt;= SIZE);                /* 個数は容量を超えない */
+  }
+  return 0;
+}</code></pre>
+
+<pre><code class="language-bash">cbmc stack.c --bounds-check --unwind 7 --unwinding-assertions</code></pre>
+
+<p><code>--bounds-check</code> は配列の範囲外アクセスの検査を足すオプション、<code>--unwind 7</code> はループを 7 回まで展開する指定です。<code>--unwinding-assertions</code> は、「7 回で必ずループを抜ける」こと自体も検査させるオプションで、これがないと 7 回を超える実行は黙って調べないままになります。実行結果は次のとおりでした（CBMC 5.95）。</p>
+
+<pre><code class="language-text">** Results:
+stack.c function main
+[main.unwind.0] line 21 unwinding assertion loop 0: SUCCESS
+[main.assertion.1] line 23 assertion top &lt;= SIZE: FAILURE
+
+stack.c function push
+[push.array_bounds.1] line 11 array 'buf' upper bound in buf[(signed long int)top]: FAILURE
+
+** 2 of 3 failed (2 iterations)
+VERIFICATION FAILED</code></pre>
+
+<p>自分で書いた <code>assert</code> の違反に加えて、<code>buf[top]</code> の範囲外書き込みも見つかっています。<code>--trace</code> を付けると、反例の実行の流れが出ます（関係する行を抜粋）。</p>
+
+<pre><code class="language-text">Trace for push.array_bounds.1:
+  n=5 (00000000 00000000 00000000 00000101)
+  top=1u (00000000 00000000 00000000 00000001)
+  top=2u (00000000 00000000 00000000 00000010)
+  top=3u (00000000 00000000 00000000 00000011)
+  top=4u (00000000 00000000 00000000 00000100)
+Violated property:
+  file stack.c function push line 11 thread 0
+  array 'buf' upper bound in buf[(signed long int)top]</code></pre>
+
+<p>n = 5 回積もうとし、top が 4 の状態で 5 回目の push が満杯の判定をすり抜け、<code>buf[4]</code> に書き込んでいます。判定を <code>top &gt;= SIZE</code> に直して同じコマンドを実行すると、3 項目とも <code>SUCCESS</code> になり、<code>VERIFICATION SUCCESSFUL</code> と出ました。</p>
+
+<h3>展開回数の意味</h3>
+
+<p>BMC の「成功」は、展開した回数の範囲内での結論です。直した版を <code>--unwind 3</code> で実行すると、assert と範囲チェックは <code>SUCCESS</code> でも、展開アサーションが <code>FAILURE</code> になりました。3 回では 6 回まで回るループを覆いきれていない、という警告です。</p>
+
+<p>展開アサーションまで含めて成功すれば、そのループについては全部の実行を調べたことになります。逆に、展開アサーションを付けずに小さな k で「成功」させても、k 回を超える実行で起きるバグは見逃します。入力サイズに上限を設ける（<code>__CPROVER_assume</code>）のは、この展開回数を有限にするための工夫でもあります。</p>
+
+<h2>ほかの適用例</h2>
+
+<p>ソルバーを使う検証は、プログラム以外にも使われています。2026 年 12 月時点で公開されている代表的な例を挙げます。</p>
+
+<ul>
+  <li>アクセスポリシーの検証：AWS は、IAM や S3 のポリシーを SMT の式に変換して「このポリシーで外部から読めるか」を判定する仕組み（Zelkova）を論文で公表しており、IAM Access Analyzer などで使われていると説明している</li>
+  <li>Rust の検証：AWS が公開している Kani は、Rust のコードを CBMC の上で境界モデル検査する。<code>unsafe</code> なコードの安全性を確かめる用途で使われている</li>
+  <li>コンパイラ最適化の検証：最適化の前後で意味が変わらないかを SMT ソルバーで確かめる研究・ツールがある（LLVM 向けの Alive2 など）</li>
+  <li>テスト入力の生成：記号実行やコンコリック実行で、カバレッジの低い分岐を通る入力を作る</li>
+</ul>
+
+<h2>限界：何が保証され、何が保証されないか</h2>
+
+<p>ソルバーを使う手法は強力ですが、結論の意味を取り違えると危険です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>限界</th><th>内容と対処</th></tr></thead>
+    <tbody>
+      <tr><td>決定不能な理論</td><td>非線形の整数算術（変数どうしの掛け算を含む整数の式）や量化子を含む式は、一般には解けないことが証明されている。unknown が返ったら、式を単純にするか、範囲を限る</td></tr>
+      <tr><td>時間切れ</td><td>決定できる問題でも、ビットベクターの乗除算などは重い。タイムアウトを設定し、unknown を「安全」と扱わない</td></tr>
+      <tr><td>境界の外</td><td>BMC の結論は展開回数の範囲内、記号実行は探索した道の範囲内。展開アサーションの結果と、打ち切ったかどうかを必ず確かめる</td></tr>
+      <tr><td>モデル化の誤り</td><td>ライブラリ関数の扱い、整数の幅、前提条件の書き方が実物と違えば、結論も実物には当てはまらない。前提が強すぎると、何も調べないまま「成功」する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>とくに最後の「前提が強すぎる」問題は見落としやすい点です。<code>__CPROVER_assume</code> や Z3 の前提が矛盾していると、満たす入力が 1 つもないので、どんな性質も「成り立つ」と判定されます。わざとバグを入れて反例が出ることを確かめる、という確認を習慣にすると安全です。</p>
+
+<h2>ファジングとの使い分け</h2>
+
+<p>入力を自動で作ってバグを探すという点で、記号実行はファジングと目的が重なります（ファジングは「<a href="../fuzzing-basics/">ファジング：壊れる入力を自動で探す</a>」で扱います）。両者は得意な場面が違います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>観点</th><th>ファジング</th><th>記号実行・BMC</th></tr></thead>
+    <tbody>
+      <tr><td>入力の作り方</td><td>既存の入力を変異させて大量に実行</td><td>条件を式にして解く</td></tr>
+      <tr><td>得意</td><td>大きなプログラム、パーサー、長時間回す用途</td><td>狭い条件の奥の分岐、小さな関数の網羅的な検査</td></tr>
+      <tr><td>苦手</td><td>等号比較やチェックサムなど、偶然では満たしにくい条件</td><td>パス爆発、ライブラリや OS の呼び出し、大規模なコード</td></tr>
+      <tr><td>結論</td><td>見つかればバグ。見つからなくても安全とは言えない</td><td>BMC は境界内なら「ない」と言える。記号実行は打ち切れば言えない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>実務では、全体はファジングで広く回し、重要な小さい関数（境界チェック、パーサーの核、暗号や算術の処理）は BMC や SMT で網羅的に確かめる、という組み合わせが現実的です。ファジングが届かない分岐を記号実行で解いて種を足す、両者を組み合わせたツールもあります。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>SAT・SMT ソルバーは、条件を満たす値を探す。SMT は整数・ビットベクター・配列などをそのまま扱える。代表は Z3</li>
+  <li>性質を否定して聞くと、sat なら反例、unsat なら全入力での証明になる。unknown は安全の意味ではない</li>
+  <li>整数のあふれを調べるときは、数学の整数ではなくビットベクターで書く</li>
+  <li>記号実行は道ごとのパス条件を解いて、狭い条件の奥に届く。弱点はパス爆発で、打ち切れば「バグなし」とは言えない</li>
+  <li>境界モデル検査（CBMC）はループを k 回展開して全実行を調べる。展開アサーションと前提条件の妥当性を必ず確かめる</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a></li>
+  <li><a href="../model-checking-tla/">モデル検査と TLA+：設計のバグを状態の総当たりで見つける</a></li>
+  <li>SMT ソルバーと記号実行：条件を式にして解く（この記事）</li>
+  <li><a href="../program-proof-dafny/">プログラムの証明：ホーア論理・ループ不変条件・Dafny</a></li>
+  <li><a href="../formal-methods-in-practice/">形式検証を現場に入れる：どこに使い、どう始めるか</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://github.com/Z3Prover/z3">Z3（GitHub）</a></li>
+  <li><a href="https://microsoft.github.io/z3guide/">Online Z3 Guide</a></li>
+  <li><a href="https://smt-lib.org/">SMT-LIB</a></li>
+  <li><a href="https://www.cprover.org/cbmc/">CBMC: Bounded Model Checking for Software</a></li>
+  <li><a href="https://klee-se.org/">KLEE Symbolic Execution Engine</a></li>
+  <li><a href="https://github.com/model-checking/kani">Kani Rust Verifier（GitHub）</a></li>
+  <li><a href="https://www.amazon.science/publications/semantic-based-automated-reasoning-for-aws-access-policies-using-smt">Semantic-based Automated Reasoning for AWS Access Policies using SMT（FMCAD 2018）</a></li>
+  <li><a href="https://research.google/blog/extra-extra-read-all-about-it-nearly-all-binary-searches-and-mergesorts-are-broken/">Extra, Extra - Read All About It: Nearly All Binary Searches and Mergesorts are Broken（Google Research Blog, 2006）</a></li>
+</ul>

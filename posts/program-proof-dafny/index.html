@@ -1,0 +1,394 @@
+<!--
+title: プログラムの証明：ホーア論理・ループ不変条件・Dafny
+date: 2026-12-14
+tags: [formal-verification, testing]
+series: 形式検証
+order: 4
+cover: scroll, check-mark-button
+summary: プログラムが仕様どおりに動くことを証明する考え方を、事前条件・事後条件、ホーア論理、最弱事前条件、ループ不変条件と停止性の順に整理し、Dafny で実際に検証が通る例と失敗する例を示す。ほかの道具と、証明しても保証されないことも整理する。
+-->
+<p>テストは選んだ入力について正しく動くことを確かめます。プログラムの証明は、条件を満たす<em>すべての</em>入力について、プログラムが仕様どおりに動くことを数学的に示します。この記事では、証明の土台になるホーア論理とループ不変条件の考え方を整理し、検証器つきの言語 Dafny で実際に証明が通る例・通らない例を見ます。</p>
+
+<p>この記事は、形式検証を学び直すシリーズ（全 5 本）の 4 本目です。全体の道筋は「<a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a>」にあります。</p>
+
+<h2>仕様を書くとは：事前条件・事後条件・不変条件</h2>
+
+<p>証明の対象は「プログラムが仕様を満たすこと」です。つまり、まず仕様を論理式として書く必要があります。関数やメソッドの仕様は、ふつう次の 3 種類の条件で書きます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>条件</th><th>意味</th><th>誰が守るか</th></tr></thead>
+    <tbody>
+      <tr><td>事前条件（precondition）</td><td>呼び出す前に成り立っていなければならないこと。例：配列が空でない</td><td>呼び出す側</td></tr>
+      <tr><td>事後条件（postcondition）</td><td>実行し終えたときに成り立つと約束すること。例：返り値は配列のどの要素以上</td><td>呼ばれる側</td></tr>
+      <tr><td>不変条件（invariant）</td><td>ループの各回の前後や、オブジェクトの状態について、いつも成り立つこと</td><td>そのコード自身</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>事前条件と事後条件の組は、呼ぶ側と呼ばれる側の「契約」とみなせます。この考え方は契約による設計（Design by Contract）として知られています。<strong>証明とは、事前条件が成り立つ状態から実行を始めれば、必ず事後条件が成り立つ状態で終わることを示すこと</strong>です。</p>
+
+<p>実行時に条件を確かめる <code>assert</code> と違い、証明では実行せずに「どんな入力でも成り立つ」ことを示します。そのため、条件は「たまたま通る値」ではなく、成り立つ理由まで含めて書くことになります。</p>
+
+<h2>ホーア論理：プログラムを論理式でつなぐ</h2>
+
+<p>ホーア論理は、プログラムの正しさを論理的に推論するための体系で、1969 年に C. A. R. Hoare が示しました。中心になるのが、次の形のホーアトリプルです。</p>
+
+<pre><code class="language-text">{P} C {Q}</code></pre>
+
+<p>これは「条件 P が成り立つ状態で命令 C を実行し、それが終わったなら、条件 Q が成り立つ」と読みます。P が事前条件、Q が事後条件です。たとえば <code>{x = 4} x := x + 1 {x = 5}</code> は正しいトリプルです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 250" width="400" role="img" aria-label="事前条件 P が成り立つ状態から命令 C を実行すると、事後条件 Q が成り立つ状態になるというホーアトリプルの図" font-family="sans-serif">
+    <defs>
+      <marker id="pdf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="60" y="10" width="280" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="32" text-anchor="middle" font-size="14" fill="#1a1a1a">{P} 事前条件</text>
+    <text x="200" y="50" text-anchor="middle" font-size="13" fill="#65717b">例：x = 4</text>
+    <rect x="60" y="100" width="280" height="50" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="122" text-anchor="middle" font-size="14" fill="#1a1a1a">C 命令</text>
+    <text x="200" y="140" text-anchor="middle" font-size="13" fill="#65717b">例：x := x + 1</text>
+    <rect x="60" y="190" width="280" height="50" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="212" text-anchor="middle" font-size="14" fill="#1a1a1a">{Q} 事後条件</text>
+    <text x="200" y="230" text-anchor="middle" font-size="13" fill="#65717b">例：x = 5</text>
+    <line x1="200" y1="60" x2="200" y2="96" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pdf-arrow)"/>
+    <line x1="200" y1="150" x2="200" y2="186" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pdf-arrow)"/>
+  </svg>
+  <figcaption>ホーアトリプル {P} C {Q}。P から始めて C が終われば Q が成り立つ。</figcaption>
+</figure>
+
+<div class="note">
+  <p>このトリプルは「C が終わったなら Q」を言うだけで、C が終わること（停止すること）は含みません。これを部分正当性と呼びます。停止することまで含めたものを完全正当性と呼び、ループや再帰では停止性を別に示します（後の節で扱います）。</p>
+</div>
+
+<h3>命令の種類ごとの規則</h3>
+
+<p>ホーア論理では、命令の種類ごとに「このトリプルは正しい」と言える規則が決まっています。直感的な形で書くと次のとおりです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>命令</th><th>規則の直感</th></tr></thead>
+    <tbody>
+      <tr><td>代入 <code>x := e</code></td><td>実行後に Q を成り立たせたいなら、実行前には「Q の中の x を e に置き換えた条件」が成り立っていればよい</td></tr>
+      <tr><td>逐次 <code>C1; C2</code></td><td>{P} C1 {R} と {R} C2 {Q} が言えれば、{P} C1; C2 {Q} が言える。間をつなぐ中間の条件 R を見つける</td></tr>
+      <tr><td>分岐 <code>if b then C1 else C2</code></td><td>「P かつ b」から C1 で Q に、「P かつ not b」から C2 で Q に行けることを、両方示す</td></tr>
+      <tr><td>ループ <code>while b do C</code></td><td>ループ不変条件 I を見つけ、「I かつ b」から C を実行すると I に戻ることを示す。抜けたときは「I かつ not b」が成り立つ</td></tr>
+      <tr><td>帰結（弱め・強め）</td><td>事前条件はより強いものに、事後条件はより弱いものに置き換えてよい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>代入の規則は向きが逆に見えるので、例で確かめます。<code>x := x + 1</code> の後に <code>x &gt; 5</code> を成り立たせたいなら、事後条件の x を <code>x + 1</code> に置き換えた <code>x + 1 &gt; 5</code>、つまり <code>x &gt; 4</code> が実行前に成り立っていればよい、ということです。</p>
+
+<h3>最弱事前条件：後ろから逆算する</h3>
+
+<p>規則を機械的に使うには、事後条件から後ろ向きに条件を計算していくのが便利です。命令 C の後で Q を成り立たせるために、実行前に必要な最も弱い（緩い）条件を、最弱事前条件 wp(C, Q) と呼びます。Dijkstra が導入した考え方です。</p>
+
+<p>次の 2 行のプログラムで、最後に <code>y &gt; 10</code> を成り立たせたいとします。下から 1 行ずつ、代入の規則で置き換えていきます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="事後条件 y が 10 より大きいから、y := x * 2 をさかのぼって x が 5 より大きい、さらに x := x + 1 をさかのぼって x が 4 より大きい、を得る逆算の図" font-family="sans-serif">
+    <defs>
+      <marker id="pdf-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="50" y="10" width="300" height="44" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="37" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">{ x &gt; 4 }  ← 求まった事前条件</text>
+    <rect x="90" y="84" width="220" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="109" text-anchor="middle" font-size="14" fill="#1a1a1a">x := x + 1</text>
+    <rect x="50" y="154" width="300" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="181" text-anchor="middle" font-size="14" fill="#1a1a1a">{ x &gt; 5 }</text>
+    <rect x="90" y="228" width="220" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="253" text-anchor="middle" font-size="14" fill="#1a1a1a">y := x * 2</text>
+    <rect x="50" y="280" width="300" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="307" text-anchor="middle" font-size="14" fill="#1a1a1a">{ y &gt; 10 }  ← 欲しい事後条件</text>
+    <line x1="360" y1="300" x2="360" y2="188" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pdf-arrow2)"/>
+    <line x1="360" y1="160" x2="360" y2="44" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pdf-arrow2)"/>
+  </svg>
+  <figcaption>事後条件から上に向かって逆算する。y を x * 2 に置き換えて x &gt; 5、x を x + 1 に置き換えて x &gt; 4。</figcaption>
+</figure>
+
+<p>最後に、呼び出す側が保証する事前条件（たとえば <code>x &gt;= 10</code>）が、求まった wp（<code>x &gt; 4</code>）を含意するかを確かめます。含意すれば証明は完了です。この「含意するか」の判定は論理式の問題なので、SMT ソルバーに解かせることができます（「<a href="../smt-symbolic-execution/">SMT ソルバーと記号実行</a>」を参照）。</p>
+
+<p>Dafny のような検証器は、内部でほぼこの流れを自動で行います。プログラムと仕様から「これが成り立てば正しい」という論理式（検証条件）を作り、ソルバーに渡します。人が手で wp を計算する必要はありません。</p>
+
+<h2>ループ不変条件：証明でいちばん難しいところ</h2>
+
+<p>代入や分岐は機械的に逆算できますが、ループは何回まわるか分からないので、そのままでは逆算できません。そこで人（または道具）が、ループ不変条件を与えます。ループ不変条件は、<strong>ループに入る直前と、本体を 1 回実行するたびの後に、必ず成り立つ条件</strong>です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="ループ不変条件の 3 つの確認：入る前に成り立つ、1 回まわっても保たれる、抜けたときに不変条件と終了条件から事後条件が導ける" font-family="sans-serif">
+    <defs>
+      <marker id="pdf-arrow3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="40" y="10" width="320" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">1. 初期化</text>
+    <text x="200" y="60" text-anchor="middle" font-size="13" fill="#1a1a1a">ループに入る前に I が成り立つ</text>
+    <rect x="40" y="120" width="320" height="80" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="146" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">2. 維持</text>
+    <text x="200" y="168" text-anchor="middle" font-size="13" fill="#1a1a1a">「I かつ 条件 b」から本体を</text>
+    <text x="200" y="188" text-anchor="middle" font-size="13" fill="#1a1a1a">1 回実行すると、また I が成り立つ</text>
+    <rect x="40" y="240" width="320" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="266" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">3. 終了時</text>
+    <text x="200" y="288" text-anchor="middle" font-size="13" fill="#1a1a1a">「I かつ not b」から</text>
+    <text x="200" y="308" text-anchor="middle" font-size="13" fill="#1a1a1a">事後条件 Q が導ける</text>
+    <line x1="200" y1="80" x2="200" y2="116" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pdf-arrow3)"/>
+    <line x1="200" y1="200" x2="200" y2="236" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pdf-arrow3)"/>
+    <path d="M360 175 C 395 175, 395 135, 364 135" fill="none" stroke="#1a1a1a" stroke-width="2" marker-end="url(#pdf-arrow3)"/>
+  </svg>
+  <figcaption>ループ不変条件 I で確かめる 3 つのこと。数学的帰納法と同じ形をしている。</figcaption>
+</figure>
+
+<p>この 3 つは数学的帰納法と同じ構造です。初期化が「n = 0 で成り立つ」、維持が「n で成り立てば n + 1 でも成り立つ」に当たります。</p>
+
+<h3>不変条件の見つけ方</h3>
+
+<p>不変条件を見つけるコツは、事後条件を「途中までの版」に書き換えることです。配列の最大値を求めるループなら、事後条件は「m は配列のすべての要素以上」です。これを「m は、ここまで見た要素（先頭から i 個）すべて以上」に弱めたものが、そのまま不変条件になります。</p>
+
+<ul>
+  <li>事後条件の「全体」を、ループ変数で区切った「ここまで」に置き換える</li>
+  <li>ループ変数の範囲（<code>0 &lt;= i &lt;= n</code> など）を必ず書く。終了時に「i = n」を導くのに要る</li>
+  <li>ループ中で変化しない前提（配列が整列済み、など）も、必要なら書き足す</li>
+  <li>紙の上で 2〜3 回まわして、各回の終わりに条件が本当に成り立つかを確かめる</li>
+</ul>
+
+<p>不変条件は「正しいこと」だけでは足りず、「維持」を証明できる強さが要ります。弱すぎると、本体を 1 回実行した後に成り立つことを示せません。強すぎると、そもそも成り立ちません。この調整が、プログラムの証明でいちばん手間のかかる作業です。</p>
+
+<h3>停止性：減少する量を示す</h3>
+
+<p>完全正当性を示すには、ループが必ず止まることも示します。方法は、ループを 1 回まわるたびに必ず減り、しかも 0 より下には行かない量（減少関数、変動関数とも呼ぶ）を見つけることです。自然数は無限に減り続けられないので、ループはいつか止まります。</p>
+
+<p>先頭から i を 1 ずつ増やすループなら、<code>n - i</code> が減少関数です。二分探索なら、探索範囲の幅 <code>hi - lo</code> です。範囲が毎回必ず狭まることを示せないなら、どこかで止まらない可能性があります。</p>
+
+<h2>Dafny で証明してみる</h2>
+
+<p>Dafny は、仕様と証明のための記述を書ける、検証器つきのプログラミング言語です。Microsoft Research で開発が始まり、現在は GitHub 上のオープンソースとして開発されています。書いたコードは保存するたびに検証器（内部で Boogie という中間言語を経て、SMT ソルバー Z3 を使う）が確かめます。以下の例は Dafny 4.11 で <code>dafny verify</code> を実行して確かめたものです（2026 年 12 月時点）。</p>
+
+<h3>例 1：配列の最大値</h3>
+
+<p><code>requires</code> が事前条件、<code>ensures</code> が事後条件、<code>invariant</code> がループ不変条件です。事後条件では、「返す値は全要素以上」と「返す値は配列のどれかの要素と等しい」の 2 つを書いています。</p>
+
+<pre data-file="max.dfy"><code class="language-text">method Max(a: array&lt;int&gt;) returns (m: int)
+  requires a.Length &gt; 0
+  ensures forall k :: 0 &lt;= k &lt; a.Length ==&gt; a[k] &lt;= m
+  ensures exists k :: 0 &lt;= k &lt; a.Length &amp;&amp; a[k] == m
+{
+  m := a[0];
+  var i := 1;
+  while i &lt; a.Length
+    invariant 1 &lt;= i &lt;= a.Length
+    invariant forall k :: 0 &lt;= k &lt; i ==&gt; a[k] &lt;= m
+    invariant exists k :: 0 &lt;= k &lt; i &amp;&amp; a[k] == m
+  {
+    if a[i] &gt; m {
+      m := a[i];
+    }
+    i := i + 1;
+  }
+}</code></pre>
+
+<pre><code class="language-bash">$ dafny verify max.dfy
+
+Dafny program verifier finished with 2 verified, 0 errors</code></pre>
+
+<p>2 つ目と 3 つ目の不変条件は、事後条件の <code>a.Length</code> を <code>i</code> に置き換えた「ここまで版」です。1 つ目の範囲の条件があるので、ループを抜けたとき <code>i == a.Length</code> が導け、不変条件がそのまま事後条件になります。<code>decreases</code> を書いていませんが、Dafny はこの形のループなら <code>a.Length - i</code> を減少関数として自動で推測します。</p>
+
+<h3>不変条件が足りないと、どう失敗するか</h3>
+
+<p>上のコードから、2 つ目の不変条件（<code>invariant forall k :: ...</code>）の行だけを消して検証すると、次のように失敗します。</p>
+
+<pre><code class="language-bash">$ dafny verify max_bad.dfy
+max_bad.dfy(5,0): Error: a postcondition could not be proved on this return path
+  |
+5 | {
+  | ^
+
+max_bad.dfy(3,10): Related location: this is the postcondition that could not be proved
+  |
+3 |   ensures forall k :: 0 &lt;= k &lt; a.Length ==&gt; a[k] &lt;= m
+  |           ^^^^^^
+
+
+Dafny program verifier finished with 1 verified, 1 error</code></pre>
+
+<p>コード自体は正しいのに、検証は失敗しています。検証器はループの中身を何回分も追うのではなく、<strong>ループの後については不変条件に書かれたことしか知らない</strong>からです。「m がここまでの要素以上」が不変条件にないので、ループを抜けた時点で m について何も言えず、事後条件を示せません。</p>
+
+<p>このように、検証の失敗は「コードが間違っている」ことも「証明に必要な情報が足りない」ことも意味します。エラーが出たら、まず反例になりそうな入力を考え、思いつかなければ不変条件や補題を足す、という順で調べます。</p>
+
+<h3>例 2：二分探索と停止性</h3>
+
+<p>二分探索は、境界の扱いを間違えやすいことで知られるアルゴリズムです。整列済みという前提を事前条件に書き、見つかったときと見つからなかったときの両方を事後条件に書きます。</p>
+
+<pre data-file="binary_search.dfy"><code class="language-text">method BinarySearch(a: array&lt;int&gt;, key: int) returns (index: int)
+  requires forall i, j :: 0 &lt;= i &lt; j &lt; a.Length ==&gt; a[i] &lt;= a[j]
+  ensures 0 &lt;= index ==&gt; index &lt; a.Length &amp;&amp; a[index] == key
+  ensures index &lt; 0 ==&gt; forall k :: 0 &lt;= k &lt; a.Length ==&gt; a[k] != key
+{
+  var lo, hi := 0, a.Length;
+  while lo &lt; hi
+    invariant 0 &lt;= lo &lt;= hi &lt;= a.Length
+    invariant forall k :: 0 &lt;= k &lt; lo ==&gt; a[k] &lt; key
+    invariant forall k :: hi &lt;= k &lt; a.Length ==&gt; a[k] &gt; key
+    decreases hi - lo
+  {
+    var mid := lo + (hi - lo) / 2;
+    if a[mid] &lt; key {
+      lo := mid + 1;
+    } else if a[mid] &gt; key {
+      hi := mid;
+    } else {
+      return mid;
+    }
+  }
+  return -1;
+}</code></pre>
+
+<p>不変条件は「lo より左はすべて key より小さい」「hi 以降はすべて key より大きい」です。ループを抜けると lo = hi なので、配列全体に key がないことが導けます。この例は検証が通ります（2 verified, 0 errors）。</p>
+
+<p>ここで、<code>lo := mid + 1</code> を <code>lo := mid</code> に書き換えてみます。境界の 1 ずれでよくある誤りです。</p>
+
+<pre><code class="language-bash">$ dafny verify binary_search_bad.dfy
+binary_search_bad.dfy(7,2): Error: decreases expression might not decrease
+  |
+7 |   while lo &lt; hi
+  |   ^^^^^</code></pre>
+
+<p>検証器は、<code>hi - lo</code> が減らない場合がある、つまりループが止まらない可能性を指摘しています。実際、<code>lo + 1 == hi</code> のとき mid は lo と等しくなり、<code>lo := mid</code> では範囲が狭まりません。テストでは特定の配列と key の組み合わせでしか起きない無限ループを、入力を選ばずに見つけられたわけです。</p>
+
+<div class="note">
+  <p><code>mid</code> を <code>(lo + hi) / 2</code> ではなく <code>lo + (hi - lo) / 2</code> と書いているのは、固定長の整数で <code>lo + hi</code> が桁あふれするのを避ける定番の書き方です。Dafny の <code>int</code> は数学の整数（上限なし）なのでこの問題は起きませんが、固定長の整数型を使うと、桁あふれの可能性も検証の対象になります。</p>
+</div>
+
+<h3>Dafny のコードを他の言語で使う</h3>
+
+<p>検証済みの Dafny コードは、C#・Java・JavaScript・Go・Python などに変換（Dafny では translate、build と呼ぶ）できます。Dafny 4.11 では C++ と Rust への変換もありますが、使える機能に制限があります。仕様と証明のための記述は変換時に消え、実行に必要な部分だけが残ります。</p>
+
+<pre><code class="language-bash">$ dafny translate py binary_search.dfy   # Python のコードを出力する
+$ dafny build --target java binary_search.dfy   # Java 向けにビルドする</code></pre>
+
+<p>実務では、システム全体を Dafny で書くのではなく、正しさが特に重要な核の部分（ポリシーの評価、データ形式の変換、アルゴリズム）だけを Dafny で書いて証明し、変換したコードを既存のシステムから呼ぶ、という使い方が現実的です。</p>
+
+<h2>仕様が弱いと、間違ったコードも証明が通る</h2>
+
+<p>検証器が保証するのは「コードが書かれた仕様を満たす」ことだけです。仕様そのものが不十分なら、意図と違うコードでも証明は通ります。次の整列（ソート）の仕様は「結果が昇順に並んでいる」ことしか要求していません。</p>
+
+<pre data-file="sort_weak.dfy"><code class="language-text">method Sort(a: seq&lt;int&gt;) returns (r: seq&lt;int&gt;)
+  ensures forall i, j :: 0 &lt;= i &lt; j &lt; |r| ==&gt; r[i] &lt;= r[j]
+{
+  r := [];   // 空の列を返すだけ
+}</code></pre>
+
+<p>空の列は昇順の条件を満たすので、この「何もしない整列」は検証に通ります。足りないのは「結果は入力の並べ替えである」という条件です。<code>ensures multiset(r) == multiset(a)</code>（要素の多重集合が等しい）を足すと、検証は失敗し、仕様の抜けとコードの誤りの両方が明らかになります。</p>
+
+<p>仕様のレビューは、コードのレビューより重要です。仕様を書いたら「この仕様を満たすが、明らかに間違っている実装を思いつけないか」と考えてみると、抜けに気づきやすくなります。</p>
+
+<h2>ほかの道具：言語ごとの検証器と定理証明支援系</h2>
+
+<p>プログラムの証明の道具は、大きく 2 つに分かれます。既存の言語やそれに近い言語に仕様を書き、ソルバーで自動的に証明する検証器と、人が対話的に証明を組み立てる定理証明支援系です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>道具</th><th>対象</th><th>特徴</th></tr></thead>
+    <tbody>
+      <tr><td>Dafny</td><td>Dafny 言語</td><td>検証器つきの言語。SMT ソルバーで自動証明し、他言語に変換して使う</td></tr>
+      <tr><td>SPARK</td><td>Ada のサブセット</td><td>GNATprove で、実行時エラーがないことや契約を証明する。航空・鉄道など安全分野で使われてきた</td></tr>
+      <tr><td>Frama-C（WP プラグイン）</td><td>C</td><td>ACSL という注釈言語で関数の契約を書き、証明する。抽象解釈による解析（Eva）も持つ</td></tr>
+      <tr><td>Why3</td><td>WhyML 言語</td><td>複数の自動ソルバーと定理証明支援系を使い分けられる検証基盤。ほかの道具の裏側でも使われる</td></tr>
+      <tr><td>Verus・Prusti</td><td>Rust</td><td>Rust のコードに仕様を書いて証明する。Rust の所有権の性質を証明に生かす</td></tr>
+      <tr><td>Kani</td><td>Rust</td><td>証明ではなく境界モデル検査（CBMC を使う）。決めた範囲の入力をすべて調べる</td></tr>
+      <tr><td>Rocq（旧 Coq）・Lean・Isabelle/HOL</td><td>独自の論理</td><td>定理証明支援系。人が証明の手順を書き、道具が 1 ステップずつ確かめる。表現できる範囲が広い</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Coq は 2025 年に名称を Rocq（The Rocq Prover）に変更しました。資料によって古い名前のまま書かれているので、同じものとして読み替えます。</p>
+
+<h3>大規模な証明の事例</h3>
+
+<p>定理証明支援系を使った代表的な事例が 2 つあります。どちらも論文や公式サイトで経緯が公開されています。</p>
+
+<ul>
+  <li><strong>seL4</strong>：マイクロカーネル（OS の核）の C の実装が、抽象的な仕様どおりに動くことを Isabelle/HOL で証明したもの。2009 年に機能的正しさの証明が発表され、その後も情報の流れの安全性などの証明が加えられている</li>
+  <li>CompCert：C コンパイラで、生成した機械語がソースコードと同じ意味を持つ（コンパイルで意味が変わらない）ことを Coq（現 Rocq）で証明したもの。ランダムな C プログラムでコンパイラのバグを探した研究（Csmith、2011 年）で、検証済みの部分にはバグが見つからなかったと報告されている</li>
+</ul>
+
+<p>一方で、seL4 の証明には何人年もの労力がかかったと報告されています。全体を証明するのは、こうした「多くのシステムの土台になる、変更の少ない部品」に向いた投資です。</p>
+
+<h2>証明しても保証されないこと</h2>
+
+<p>「証明済み」は「バグがない」とは違います。証明が保証するのは、ある前提のもとで、あるコードが、ある仕様を満たすことだけです。証明の外側にあって、正しいと信じるしかない部分を、信頼の基盤（TCB、Trusted Computing Base）と呼びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="証明が保証する範囲と、その外側で信じるしかない部分を縦に積んだ図。上から仕様、証明済みのコード、検証器とソルバー、コンパイラとライブラリとランタイム、OS とハードウェアと環境" font-family="sans-serif">
+    <rect x="40" y="10" width="320" height="54" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="33" text-anchor="middle" font-size="14" fill="#1a1a1a">仕様（人が書く）</text>
+    <text x="200" y="53" text-anchor="middle" font-size="13" fill="#65717b">意図と合っているかは証明されない</text>
+    <rect x="40" y="74" width="320" height="54" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="97" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">証明済みのコード</text>
+    <text x="200" y="117" text-anchor="middle" font-size="13" fill="#1a1a1a">仕様を満たすことが保証される</text>
+    <rect x="40" y="138" width="320" height="54" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="161" text-anchor="middle" font-size="14" fill="#1a1a1a">検証器・ソルバー</text>
+    <text x="200" y="181" text-anchor="middle" font-size="13" fill="#65717b">検証器自体のバグはありうる</text>
+    <rect x="40" y="202" width="320" height="54" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="225" text-anchor="middle" font-size="14" fill="#1a1a1a">コンパイラ・ライブラリ・ランタイム</text>
+    <text x="200" y="245" text-anchor="middle" font-size="13" fill="#65717b">変換や呼び出し先の正しさは仮定</text>
+    <rect x="40" y="266" width="320" height="54" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="289" text-anchor="middle" font-size="14" fill="#1a1a1a">OS・ハードウェア・環境</text>
+    <text x="200" y="309" text-anchor="middle" font-size="13" fill="#65717b">メモリ故障や設定ミスは範囲外</text>
+  </svg>
+  <figcaption>証明が保証するのは青い 1 層だけ。ほかの層は信頼の基盤（TCB）として仮定している。</figcaption>
+</figure>
+
+<p>具体的には、次のようなものは証明の範囲外になりがちです。</p>
+
+<ul>
+  <li>仕様の誤りや抜け：前の節の整列の例のように、仕様が意図を表していなければ、証明は意図を守らない</li>
+  <li>仮定した前提：「入力は整列済み」などの事前条件を、呼び出す側が本当に守っているか。検証の外から呼ばれる部分では保証されない</li>
+  <li>検証していない部品：外部ライブラリ、OS の呼び出し、ファイルやネットワーク。Dafny では <code>{:extern}</code> などで外部とつなぐ部分は、仕様を信じるしかない</li>
+  <li>性能・資源：計算量、メモリ使用量、タイミング（サイドチャネルを含む）は、ふつう仕様に含めない</li>
+  <li>変換と実行環境：変換後のコード、コンパイラ、ハードウェアの正しさ</li>
+</ul>
+
+<p>そのため、証明はテストを置き換えるものではありません。証明で核の論理の正しさを押さえ、つなぎ目と環境はテストや運用で確かめる、という組み合わせになります。テストの側の考え方は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」にまとめています。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>プログラムの証明は、事前条件から始めれば必ず事後条件で終わることを、すべての入力について示すこと。まず仕様を論理式で書く</li>
+  <li>ホーア論理は {P} C {Q} を命令ごとの規則でつなぐ。最弱事前条件を使うと、事後条件から後ろ向きに機械的に計算できる</li>
+  <li>ループは不変条件で扱う。「初期化・維持・終了時」の 3 つを示す。不変条件は事後条件の「ここまで版」から作る。停止性は減少関数で示す</li>
+  <li>Dafny は仕様を書けば SMT ソルバーで自動的に証明する。失敗は「コードの誤り」か「不変条件などの情報不足」のどちらか</li>
+  <li>証明は書いた仕様と仮定の範囲でしか保証しない。仕様の抜けや TCB の外側は、レビューやテストで補う</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../formal-verification-overview/">形式検証の全体像：テストとの違いと手法の地図</a></li>
+  <li><a href="../model-checking-tla/">モデル検査と TLA+：設計のバグを状態の総当たりで見つける</a></li>
+  <li><a href="../smt-symbolic-execution/">SMT ソルバーと記号実行：条件を式にして解く</a></li>
+  <li>プログラムの証明：ホーア論理・ループ不変条件・Dafny（この記事）</li>
+  <li><a href="../formal-methods-in-practice/">形式検証を現場に入れる：どこに使い、どう始めるか</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://dafny.org/">Dafny 公式サイト（ドキュメント・チュートリアル）</a></li>
+  <li><a href="https://github.com/dafny-lang/dafny">dafny-lang/dafny（GitHub）</a></li>
+  <li><a href="https://dl.acm.org/doi/10.1145/363235.363259">C. A. R. Hoare, "An Axiomatic Basis for Computer Programming", Communications of the ACM, 1969</a></li>
+  <li><a href="https://sel4.systems/">seL4 公式サイト</a></li>
+  <li><a href="https://compcert.org/">CompCert 公式サイト</a></li>
+  <li><a href="https://rocq-prover.org/">The Rocq Prover（旧 Coq）</a></li>
+  <li><a href="https://www.adacore.com/about-spark">SPARK（AdaCore）</a></li>
+  <li><a href="https://frama-c.com/">Frama-C</a></li>
+  <li><a href="https://www.why3.org/">Why3</a></li>
+  <li><a href="https://github.com/verus-lang/verus">Verus（GitHub）</a></li>
+  <li><a href="https://github.com/model-checking/kani">Kani Rust Verifier（GitHub）</a></li>
+</ul>

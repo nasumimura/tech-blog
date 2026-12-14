@@ -1,0 +1,236 @@
+<!--
+title: セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト
+date: 2026-12-14
+tags: [security, testing]
+series: セキュリティテスト
+order: 1
+cover: shield, magnifying-glass-tilted-left, bug
+color: blue
+summary: セキュリティテストを体系的に学び直すシリーズの入口。静的解析・依存関係のスキャン・脆弱性診断・ファジング・ペネトレーションテストが、それぞれ何を見て何が苦手か、開発の流れのどこで使うか、どう組み合わせるかを地図として整理する。
+-->
+<p>セキュリティテストには、静的解析、脆弱性診断、ペネトレーションテストなど、似た名前の手法がたくさんあります。名前だけ覚えていても、「いまの開発に何をどこまで入れればよいか」は決められません。この記事では、各手法が何を見て何が苦手かを 1 枚の地図にまとめ、シリーズのほかの記事の読む順番を示します。</p>
+
+<p>この記事は、セキュリティテストを体系的に学び直すシリーズ（全 8 本）の 1 本目です。テスト一般の考え方は「<a href="../software-testing-overview/">ソフトウェアテストの全体像</a>」にまとめています。</p>
+
+<h2>セキュリティテストは何を確かめるのか</h2>
+
+<p>ふつうの機能テストは、「仕様どおりに使えば、仕様どおりに動くか」を確かめます。セキュリティテストが確かめるのは、その裏側です。<strong>仕様にない使われ方をされたときに、守るべきものが守られるか</strong>を確かめます。</p>
+
+<p>守るべきものは、よく機密性・完全性・可用性の 3 つで整理されます。見てはいけない人に見えないこと、勝手に書き換えられないこと、使いたいときに使えることです。この 3 つのどれかを、攻撃者が意図的に崩せる欠陥を脆弱性と呼びます。</p>
+
+<p>脆弱性はバグの一種ですが、見つけ方が少し違います。ふつうのバグは「正しい入力で、間違った結果が出る」ことで見つかります。脆弱性は「わざと作った変な入力で、本来できないことができてしまう」ことで見つかるので、攻撃者の視点で入力を考える必要があります。</p>
+
+<h2>手法の地図</h2>
+
+<p>セキュリティテストの手法は、大きく 3 つのグループに分けると見通しがよくなります。コードや部品を読んで調べるもの、動かして攻撃的な入力を送るもの、人が攻撃者として目的の達成を試みるものです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 470" width="400" role="img" aria-label="セキュリティテストの手法を、コードを読む、動かして試す、人が攻撃者として試す、の 3 グループに分けた図" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="140" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="36" font-size="15" font-weight="700" fill="#1a1a1a">コードや部品を読む（動かさない）</text>
+    <rect x="24" y="50" width="170" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="109" y="75" text-anchor="middle" font-size="13" fill="#1a1a1a">静的解析（SAST）</text>
+    <rect x="206" y="50" width="170" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="291" y="75" text-anchor="middle" font-size="13" fill="#1a1a1a">依存関係（SCA）</text>
+    <rect x="24" y="98" width="170" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="109" y="123" text-anchor="middle" font-size="13" fill="#1a1a1a">シークレット検出</text>
+    <rect x="206" y="98" width="170" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="291" y="123" text-anchor="middle" font-size="13" fill="#1a1a1a">IaC・設定のスキャン</text>
+
+    <rect x="10" y="166" width="380" height="140" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="192" font-size="15" font-weight="700" fill="#1a1a1a">動かして攻撃的な入力を送る</text>
+    <rect x="24" y="206" width="170" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="109" y="231" text-anchor="middle" font-size="13" fill="#1a1a1a">動的解析（DAST）</text>
+    <rect x="206" y="206" width="170" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="291" y="231" text-anchor="middle" font-size="13" fill="#1a1a1a">ファジング</text>
+    <rect x="24" y="254" width="352" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="279" text-anchor="middle" font-size="13" fill="#1a1a1a">脆弱性診断（ツール診断＋手動診断）</text>
+
+    <rect x="10" y="322" width="380" height="92" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="348" font-size="15" font-weight="700" fill="#1a1a1a">人が攻撃者として目的の達成を試みる</text>
+    <rect x="24" y="362" width="352" height="40" rx="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="387" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">ペネトレーションテスト・レッドチーム</text>
+
+    <text x="200" y="440" text-anchor="middle" font-size="13" fill="#65717b">上ほど早く・安く・自動で回せる</text>
+    <text x="200" y="460" text-anchor="middle" font-size="13" fill="#65717b">下ほど遅く・高いが、現実の攻撃に近い</text>
+  </svg>
+  <figcaption>セキュリティテストの手法の 3 つのグループ。上から順に、開発の早い段階で使う。</figcaption>
+</figure>
+
+<h3>静的解析（SAST）：自分が書いたコードを読む</h3>
+
+<p>SAST（Static Application Security Testing）は、ソースコードを実行せずに解析し、脆弱性につながる書き方を探します。たとえば、外から来た文字列が、エスケープされないまま SQL 文に連結されている箇所です。実行環境がいらないので、コードを書いた直後やプルリクエストの段階で回せます。</p>
+
+<p>一方で、コードに書かれていない問題（設定ミスや、そもそも必要なチェックの書き忘れ）は苦手です。しくみは「<a href="../sast-how-it-works/">静的解析のしくみ</a>」、導入と運用は「<a href="../sast-in-practice/">静的解析を現場で回す</a>」で扱います。</p>
+
+<h3>依存関係のスキャン（SCA）：他人が書いたコードを調べる</h3>
+
+<p>いまのアプリは、自分で書いたコードより、ライブラリとして取り込んだコードのほうがずっと多いのがふつうです。SCA（Software Composition Analysis）は、使っているライブラリとそのバージョンを洗い出し、既知の脆弱性がないかを公開データベースと突き合わせます。自分のコードに問題がなくても、古いライブラリ 1 つで攻撃されうるので、SAST と同じくらい重要です。詳しくは「<a href="../dependency-scanning-sbom/">依存関係の脆弱性と SBOM</a>」で扱います。</p>
+
+<h3>シークレット検出と IaC のスキャン</h3>
+
+<p>シークレット検出は、API キーやパスワードがコードやコミット履歴に紛れ込んでいないかを探します。IaC のスキャンは、Terraform や Kubernetes のマニフェストなどの設定ファイルから、公開してはいけないストレージや過剰な権限といった設定ミスを探します。どちらも SAST と同じく、コードを読むだけで動かさずに回せます。</p>
+
+<h3>動的解析（DAST）と脆弱性診断：動いているアプリに攻撃的な入力を送る</h3>
+
+<p>DAST（Dynamic Application Security Testing）は、動いている Web アプリに外から攻撃的なリクエストを送り、応答から脆弱性を判定します。コードを見ないので、言語やフレームワークに関係なく使え、設定ミスも見つけられます。</p>
+
+<p>日本で「脆弱性診断」と呼ぶときは、こうしたツールによる診断と、専門家が手で試す診断を組み合わせたサービスを指すことが多いです。権限のない利用者が他人のデータを見られる、といった認可の不備は、ツールより人のほうが見つけやすい代表例です。詳しくは「<a href="../vulnerability-assessment-dast/">Web アプリの脆弱性診断と DAST</a>」で扱います。</p>
+
+<h3>ファジング：壊れる入力を自動で大量に試す</h3>
+
+<p>ファジングは、少しずつ変えたデータを大量にプログラムへ流し込み、クラッシュやメモリ破壊が起きる入力を探します。ファイル形式や通信プロトコルを読み込む部分（パーサ）のように、複雑な入力を扱う箇所で特に効果があります。詳しくは「<a href="../fuzzing-basics/">ファジング</a>」で扱います。</p>
+
+<h3>ペネトレーションテスト：目的を決めて侵入を試みる</h3>
+
+<p>ペネトレーションテストは、専門家が攻撃者の立場で、「顧客データを持ち出せるか」「管理者権限を取れるか」といった目的の達成を試みるテストです。脆弱性を網羅的に洗い出すことより、複数の弱点を組み合わせて実際にどこまで侵入できるかを確かめることに重点があります。詳しくは「<a href="../penetration-testing/">ペネトレーションテスト</a>」で扱います。</p>
+
+<h3>手法の比較</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>手法</th><th>何を見るか</th><th>得意</th><th>苦手</th></tr></thead>
+    <tbody>
+      <tr><td>SAST</td><td>自分のソースコード</td><td>インジェクション系、危険な関数の使用。早く安く回せる</td><td>設定ミス、認可の漏れ、仕様の誤り。偽陽性が出る</td></tr>
+      <tr><td>SCA</td><td>使っているライブラリ</td><td>既知の脆弱性を持つバージョンの検出</td><td>未知の脆弱性。実際に影響があるかの判断</td></tr>
+      <tr><td>DAST</td><td>動いている Web アプリ</td><td>言語を問わない。設定ミスや応答の問題</td><td>到達しにくい画面、認可やビジネスロジック</td></tr>
+      <tr><td>ファジング</td><td>入力を処理するコード</td><td>メモリ破壊、クラッシュ、想定外の入力での異常</td><td>正しく動いているように見える論理の誤り</td></tr>
+      <tr><td>脆弱性診断</td><td>Web アプリ・サーバー</td><td>既知の種類の脆弱性を網羅的に洗い出す</td><td>弱点の組み合わせで起きる被害の大きさ</td></tr>
+      <tr><td>ペネトレーションテスト</td><td>システム全体（人・運用も含みうる）</td><td>実際にどこまで侵入できるかの実証</td><td>網羅性。費用と期間がかかる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>どの手法にも苦手があり、1 つで全部をカバーするものはありません。この表の「苦手」の欄を、別の手法の「得意」で埋めるように組み合わせるのが基本の考え方です。</p>
+
+<h2>開発の流れのどこで何をするか</h2>
+
+<p>脆弱性は、見つかるのが遅いほど直すのが高くつきます。設計の段階で気づけば図を直すだけで済みますが、リリース後に見つかれば、修正・再テスト・再リリースに加えて、利用者への影響の調査も必要になります。そのため、早い段階で回せる手法をなるべく前に置く「シフトレフト」の考え方が広く使われています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 500" width="400" role="img" aria-label="設計、実装、ビルド、テスト環境、リリース前、運用の各段階で使うセキュリティテストの手法" font-family="sans-serif">
+    <defs>
+      <marker id="secov-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="13" fill="#1a1a1a">
+      <rect x="10" y="10" width="110" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="65" y="45" text-anchor="middle" font-size="14" font-weight="700">設計</text>
+      <text x="136" y="36">脅威モデリング</text>
+      <text x="136" y="56">セキュリティ要件の決定</text>
+
+      <rect x="10" y="90" width="110" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="65" y="125" text-anchor="middle" font-size="14" font-weight="700">実装</text>
+      <text x="136" y="116">SAST・シークレット検出</text>
+      <text x="136" y="136">（エディタとプルリクエスト）</text>
+
+      <rect x="10" y="170" width="110" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="65" y="205" text-anchor="middle" font-size="14" font-weight="700">ビルド</text>
+      <text x="136" y="196">SCA・SBOM の生成</text>
+      <text x="136" y="216">コンテナイメージのスキャン</text>
+
+      <rect x="10" y="250" width="110" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="65" y="276" text-anchor="middle" font-size="14" font-weight="700">テスト</text>
+      <text x="65" y="296" text-anchor="middle" font-size="14" font-weight="700">環境</text>
+      <text x="136" y="276">DAST・ファジング</text>
+      <text x="136" y="296">IaC・設定のスキャン</text>
+
+      <rect x="10" y="330" width="110" height="60" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="65" y="365" text-anchor="middle" font-size="14" font-weight="700">リリース前</text>
+      <text x="136" y="356">脆弱性診断</text>
+      <text x="136" y="376">ペネトレーションテスト</text>
+
+      <rect x="10" y="410" width="110" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="65" y="445" text-anchor="middle" font-size="14" font-weight="700">運用</text>
+      <text x="136" y="436">新しい脆弱性情報の監視</text>
+      <text x="136" y="456">定期診断・バグバウンティ</text>
+    </g>
+    <line x1="65" y1="70" x2="65" y2="86" stroke="#1a1a1a" stroke-width="2" marker-end="url(#secov-arrow)"/>
+    <line x1="65" y1="150" x2="65" y2="166" stroke="#1a1a1a" stroke-width="2" marker-end="url(#secov-arrow)"/>
+    <line x1="65" y1="230" x2="65" y2="246" stroke="#1a1a1a" stroke-width="2" marker-end="url(#secov-arrow)"/>
+    <line x1="65" y1="310" x2="65" y2="326" stroke="#1a1a1a" stroke-width="2" marker-end="url(#secov-arrow)"/>
+    <line x1="65" y1="390" x2="65" y2="406" stroke="#1a1a1a" stroke-width="2" marker-end="url(#secov-arrow)"/>
+    <text x="200" y="492" text-anchor="middle" font-size="13" fill="#65717b">上の段階で見つけるほど、直すのが安い</text>
+  </svg>
+  <figcaption>開発の段階ごとに使う手法。実装とビルドの段階の手法は CI で毎回自動で回す。</figcaption>
+</figure>
+
+<p>シフトレフトは「後ろの段階をやめる」という意味ではありません。SAST や SCA を毎回回していても、リリース前の診断で見つかる問題は残ります。早い段階の自動の手法で数の多い単純な問題を減らし、人の手がかかる後ろの段階では、ツールでは見つけにくい問題に時間を使えるようにする、という分担です。</p>
+
+<h3>設計段階の脅威モデリング</h3>
+
+<p>図の一番上にある脅威モデリングは、テストではありませんが、何をテストするかを決める土台になります。システムの構成図を描き、データがどこから入ってどこへ流れるか、どこに信頼の境界があるかを確認し、「ここで何が起きたら困るか」を洗い出します。洗い出した脅威が、あとで SAST のルールを選んだり、診断やペネトレーションテストの範囲を決めたりするときの根拠になります。</p>
+
+<h2>脆弱性診断とペネトレーションテストは別物</h2>
+
+<p>この 2 つは混同されやすいので、違いを先に押さえておきます。脆弱性診断は「どんな脆弱性があるか」を網羅的に洗い出す健康診断のようなものです。ペネトレーションテストは「攻撃者がこの目的を達成できるか」を確かめる模擬戦のようなものです。</p>
+
+<p>発注するときは、まず自分たちが知りたいのがどちらなのかを決めます。リリース前に既知の種類の脆弱性をつぶしたいなら脆弱性診断、すでに対策を重ねたシステムが現実の攻撃にどこまで耐えるかを知りたいならペネトレーションテストが向いています。</p>
+
+<h2>見つけたあとの扱い：脆弱性管理</h2>
+
+<p>セキュリティテストのツールを入れると、指摘はすぐに数十件、数百件と出てきます。全部を同じ優先度で直そうとすると、現場は回りません。見つかった脆弱性を、深刻度と自分たちの環境での影響から評価し、直す順番と期限を決める作業が、テストと同じくらい重要です。</p>
+
+<p>評価には、脆弱性の ID である CVE、深刻度の指標である CVSS、実際に悪用されているかの情報などを使います。読み方と優先順位の付け方は「<a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け</a>」で扱います。</p>
+
+<h2>どう組み合わせるかの目安</h2>
+
+<p>どこまでやるかは、システムが守るものの大きさと、外部からどれだけ触れられるかで決めます。次の表は、組み合わせを考えるときの出発点です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>システムの性格</th><th>まず入れるもの</th><th>足すもの</th></tr></thead>
+    <tbody>
+      <tr><td>社内向けの小さなツール</td><td>SCA、シークレット検出</td><td>SAST（言語の定番ツール）</td></tr>
+      <tr><td>インターネットに公開する Web サービス</td><td>SAST、SCA、シークレット検出を CI で毎回</td><td>DAST を定期的に、リリース前の脆弱性診断</td></tr>
+      <tr><td>個人情報や決済を扱うサービス</td><td>上に加えて、設計時の脅威モデリング</td><td>手動の脆弱性診断、定期的なペネトレーションテスト</td></tr>
+      <tr><td>ファイルや通信を解析するライブラリ・機器</td><td>SAST、SCA</td><td>ファジングを継続的に</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>最初の一歩としては、CI に SCA とシークレット検出を入れるのが、手間に対する効果が最も大きいことが多いです。ツールの設定がほぼ不要で、偽陽性も比較的少なく、見つかったときの直し方（バージョンを上げる、キーを無効にして作り直す）もはっきりしているからです。</p>
+
+<div class="note">
+  <p>制御システムや機器を対象にするセキュリティは、IT システムと優先順位や制約が異なります。そちらは「<a href="../ot-security-iec62443/">OT セキュリティ：IEC 62443 とゾーン・コンジット</a>」を参照してください。また、認証・認可のしくみそのものは「<a href="../authn-authz-overview/">認証と認可の全体像</a>」のシリーズにまとめています。</p>
+</div>
+
+<h2>テストでは届かないところ：形式検証との関係</h2>
+
+<p>ここまでの手法は、どれも「問題がある入力や状態を探す」ものです。見つからなかったからといって、問題がないことの証明にはなりません。暗号の実装や、OS の核となる部分のように、取りこぼしが許されない箇所では、数学的に正しさを示す形式検証が使われることがあります。</p>
+
+<p>静的解析の一部（健全な解析）や、ファジングと相性のよい記号実行は、形式検証と地続きの技術です。興味が出たら「<a href="../formal-verification-overview/">形式検証の全体像</a>」のシリーズに進んでください。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>セキュリティテストは、仕様にない使われ方をされたときに、機密性・完全性・可用性が守られるかを確かめる</li>
+  <li>手法は、コードを読むもの（SAST・SCA・シークレット・IaC）、動かして試すもの（DAST・ファジング・脆弱性診断）、人が攻撃者として試すもの（ペネトレーションテスト）に分けられる</li>
+  <li>どの手法にも苦手があるので、苦手をほかの手法の得意で埋めるように組み合わせる</li>
+  <li>早く安い自動の手法を開発の前の段階に置き、人の手がかかる診断は、ツールで見つけにくい問題に集中させる</li>
+  <li>見つけた脆弱性は、深刻度と自分たちの環境での影響から優先順位を付けて直す</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li>セキュリティテストの全体像：静的解析・脆弱性診断・ペネトレーションテスト（この記事）</li>
+  <li><a href="../sast-how-it-works/">静的解析のしくみ：構文木・データフロー・テイント解析</a></li>
+  <li><a href="../sast-in-practice/">静的解析を現場で回す：ツール選び・CI 組み込み・トリアージ</a></li>
+  <li><a href="../dependency-scanning-sbom/">依存関係の脆弱性と SBOM：SCA の使い方</a></li>
+  <li><a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け：CVE・CWE・CVSS・EPSS・KEV</a></li>
+  <li><a href="../vulnerability-assessment-dast/">Web アプリの脆弱性診断と DAST</a></li>
+  <li><a href="../fuzzing-basics/">ファジング：壊れる入力を自動で探す</a></li>
+  <li><a href="../penetration-testing/">ペネトレーションテスト：計画・実施・報告と発注のしかた</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://owasp.org/www-project-web-security-testing-guide/">OWASP Web Security Testing Guide（WSTG）</a></li>
+  <li><a href="https://csrc.nist.gov/pubs/sp/800/218/final">NIST SP 800-218：Secure Software Development Framework（SSDF）</a></li>
+  <li><a href="https://csrc.nist.gov/pubs/sp/800/115/final">NIST SP 800-115：Technical Guide to Information Security Testing and Assessment</a></li>
+  <li><a href="https://www.ipa.go.jp/security/vuln/websecurity/about.html">IPA：安全なウェブサイトの作り方</a></li>
+  <li><a href="https://owasp.org/www-community/Threat_Modeling">OWASP：Threat Modeling</a></li>
+</ul>
