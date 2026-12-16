@@ -1,0 +1,395 @@
+<!--
+title: AWS SigV4：秘密の鍵を送らずに、リクエストに署名する仕組み
+date: 2026-12-16
+tags: [aws, authentication, security]
+cover: locked-with-pen, key, cloud
+summary: AWS の API リクエストに付ける署名 Signature Version 4（SigV4）について、何を守る仕組みなのか、正規リクエストから署名までの 4 ステップ、Authorization ヘッダーと署名付き URL、エラーが出たときの見どころ、SigV4A との違いを整理したメモ。
+-->
+<p>SigV4（Signature Version 4、シグブイフォー）は、AWS の API リクエストに認証情報を付けるための署名の方式です。AWS CLI や SDK で API を呼ぶと、裏では毎回この署名が計算され、<code>Authorization</code> ヘッダーに載せて送られています。</p>
+
+<p>先に結論を言うと、SigV4 は<strong>シークレットアクセスキーそのものは送らず、それを使って計算した署名だけを送る</strong>仕組みです。署名はリクエストの内容・日時・リージョン・サービスから計算するので、内容を書き換えたり、別の宛先に使い回したりすると合わなくなります。ふだんは SDK に任せればよく、仕組みを知っておくと役に立つのは、署名のエラーを調べるときと、SDK のない環境から AWS を呼ぶときです。</p>
+
+<h2>何を解決するのか：秘密を送らずに本人だと示す</h2>
+
+<p>API の認証でよく使われる Bearer トークンは、トークンそのものをヘッダーに入れて送ります（「<a href="../oauth2/">OAuth 2.0</a>」のアクセストークンがこれです）。持っている人なら誰でも使えるので、途中で見られるとそのまま使い回されます。</p>
+
+<p>SigV4 は考え方が違います。クライアントと AWS だけが知っている鍵でリクエストから署名を計算し、送るのは署名だけです。AWS 側も同じ計算をして、結果が一致すれば「鍵を持っている本人が、この内容で送った」と判断します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="Bearer トークンはトークンそのものを送るので、見られたら使い回せる。SigV4 は鍵を送らず署名だけを送り、署名はそのリクエスト専用で、時刻が入っていて、鍵は手元から出ない" font-family="sans-serif">
+    <text x="10" y="22" font-size="14" font-weight="700" fill="#1a1a1a">Bearer トークン</text>
+    <rect x="10" y="32" width="380" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="56" font-size="13" fill="#1a1a1a">トークンそのものを送る</text>
+    <text x="24" y="78" font-size="13" fill="#65717b">→ 途中で見られたら、そのまま使い回せる</text>
+    <text x="24" y="98" font-size="13" fill="#65717b">→ リクエストの中身とは結び付いていない</text>
+    <text x="10" y="150" font-size="14" font-weight="700" fill="#1a1a1a">SigV4</text>
+    <rect x="10" y="160" width="380" height="118" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="184" font-size="13" fill="#1a1a1a">鍵は送らず、鍵で計算した署名だけを送る</text>
+    <text x="24" y="206" font-size="13" fill="#65717b">→ 署名はそのリクエスト専用（改ざんで無効）</text>
+    <text x="24" y="226" font-size="13" fill="#65717b">→ 日時が入っていて、あとから再送しにくい</text>
+    <text x="24" y="246" font-size="13" fill="#65717b">→ 日付・リージョン・サービスの外では無効</text>
+    <text x="24" y="266" font-size="13" fill="#65717b">→ シークレットアクセスキーは手元から出ない</text>
+  </svg>
+  <figcaption>Bearer トークンは「持っていること」で、SigV4 は「鍵で正しく計算できること」で本人だと示す。</figcaption>
+</figure>
+
+<p>署名によって AWS が確かめられることは 3 つあります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>確かめること</th><th>どうやって</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>送り主が本人であること</td><td>シークレットアクセスキーを知らないと、正しい署名を計算できない</td></tr>
+      <tr><td>内容が書き換えられていないこと</td><td>メソッド・パス・クエリ・ヘッダー・ボディのハッシュが署名の材料に入っている</td></tr>
+      <tr><td>古いリクエストの再送でないこと</td><td>日時が署名の材料に入っていて、時刻がずれたリクエストは拒否される</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="note">
+  <p>SigV4 が担当するのは「誰が送ったか」を確かめる認証までです。その人にその操作を許すかどうか（認可）は、署名の検証のあとに IAM ポリシーで判定されます。</p>
+</div>
+
+<h2>前提：アクセスキーと HMAC</h2>
+
+<p>AWS の認証情報は 2 つの値の組です。アクセスキー ID は「誰の鍵か」を示す名前で、リクエストにそのまま載せます。シークレットアクセスキーは署名の計算にだけ使う秘密の値で、ネットワークには流しません。</p>
+
+<p>署名の計算には HMAC-SHA256 を使います。HMAC は「鍵」と「データ」からハッシュ値を作る関数で、同じ鍵と同じデータからは必ず同じ値が出て、鍵を知らなければその値を作れません。SigV4 の署名は、突き詰めると「リクエストを要約した文字列を、秘密の鍵で HMAC にかけた値」です。</p>
+
+<h2>署名の 4 ステップ</h2>
+
+<p>署名は次の順で作ります。以下では、AWS が例として公開している実在しない鍵（アクセスキー ID <code>AKIDEXAMPLE</code>）で、IAM の <code>ListUsers</code> を呼ぶリクエストを題材にします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 438" width="400" role="img" aria-label="1. 正規リクエストを作る。2. 署名文字列を作る。3. 署名キーを導出する。4. 署名キーと署名文字列から署名を計算し、Authorization ヘッダーに付ける" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="84" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">1. 正規リクエストを作る</text>
+    <text x="24" y="56" font-size="13" fill="#65717b">メソッド、パス、クエリ、ヘッダー、ボディの</text>
+    <text x="24" y="76" font-size="13" fill="#65717b">ハッシュを、決まった形の文字列に並べる</text>
+    <path d="M200 94 V112" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 106 L200 116 L207 106" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="120" width="380" height="84" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="144" font-size="14" font-weight="700" fill="#1a1a1a">2. 署名文字列を作る</text>
+    <text x="24" y="166" font-size="13" fill="#65717b">アルゴリズム名、日時、スコープ、</text>
+    <text x="24" y="186" font-size="13" fill="#65717b">1 のハッシュの 4 行</text>
+    <path d="M200 204 V222" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 216 L200 226 L207 216" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="230" width="380" height="84" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="254" font-size="14" font-weight="700" fill="#1a1a1a">3. 署名キーを導出する</text>
+    <text x="24" y="276" font-size="13" fill="#65717b">シークレットアクセスキーから、日付・</text>
+    <text x="24" y="296" font-size="13" fill="#65717b">リージョン・サービス専用の鍵を作る</text>
+    <path d="M200 314 V332" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 326 L200 336 L207 326" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="340" width="380" height="88" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="364" font-size="14" font-weight="700" fill="#1a1a1a">4. 署名を計算してリクエストに付ける</text>
+    <text x="24" y="386" font-size="13" fill="#1a1a1a">HMAC-SHA256(3 の署名キー, 2 の署名文字列)</text>
+    <text x="24" y="408" font-size="13" fill="#1a1a1a">→ Authorization ヘッダーに載せる</text>
+  </svg>
+  <figcaption>リクエストを要約した文字列（1・2）と、範囲を絞った鍵（3）を用意し、最後に HMAC にかける（4）。</figcaption>
+</figure>
+
+<h3>1. 正規リクエストを作る</h3>
+
+<p>同じリクエストでも、ヘッダーの順番や大文字小文字、クエリの並びは実装によって変わります。そのままではクライアントと AWS で署名が合わないので、まずリクエストを決まった形に整えます。これが正規リクエスト（canonical request）で、次の 6 つを改行でつないだ文字列です。</p>
+
+<pre><code class="language-text">&lt;HTTP メソッド&gt;
+&lt;正規化した URI（パス）&gt;
+&lt;正規化したクエリ文字列&gt;
+&lt;正規化したヘッダー&gt;
+&lt;署名対象のヘッダー名の一覧&gt;
+&lt;ボディのハッシュ&gt;</code></pre>
+
+<p>題材のリクエストでは次のようになります。</p>
+
+<pre data-file="正規リクエストの例"><code class="language-text">GET
+/
+Action=ListUsers&amp;Version=2010-05-08
+content-type:application/x-www-form-urlencoded; charset=utf-8
+host:iam.amazonaws.com
+x-amz-date:20150830T123600Z
+
+content-type;host;x-amz-date
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855</code></pre>
+
+<p>それぞれの行の決まりは次のとおりです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>要素</th><th>決まり</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>URI</td><td>ドメインの後ろの <code>/</code> から <code>?</code> の手前まで。URI エンコードする。空なら <code>/</code></td></tr>
+      <tr><td>クエリ文字列</td><td>名前と値をそれぞれ URI エンコードし、名前の順に並べる。クエリがなければ空行</td></tr>
+      <tr><td>ヘッダー</td><td>名前は小文字にしてアルファベット順。値は前後の空白を取り、連続した空白は 1 つにする。1 行ごとに改行で終える</td></tr>
+      <tr><td>署名対象のヘッダー名</td><td>上のヘッダーの名前を小文字で、セミコロン区切りで並べる</td></tr>
+      <tr><td>ボディのハッシュ</td><td>ボディの SHA-256 を小文字の 16 進数で。ボディが空なら空文字列のハッシュ（<code>e3b0c442…</code>）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ヘッダーの行はどれも改行で終わるので、最後のヘッダーと「署名対象のヘッダー名」の間には空行が 1 つ入ります。ここを詰めてしまうのは、自分で実装したときによくある間違いです。</p>
+
+<p>署名に含めるヘッダーは、<code>host</code>（HTTP/2 では <code>:authority</code>）と、送る予定の <code>x-amz-*</code> ヘッダーが必須です。<code>content-type</code> もリクエストにあれば含めます。逆に、<code>user-agent</code> や <code>x-amzn-trace-id</code> のように、プロキシやロードバランサーが途中で書き換えるヘッダーは含めません。</p>
+
+<h3>2. 署名文字列を作る</h3>
+
+<p>署名文字列（string to sign）は、実際に HMAC にかける文字列です。次の 4 行を改行でつなぎ、末尾には改行を付けません。</p>
+
+<pre data-file="署名文字列の例"><code class="language-text">AWS4-HMAC-SHA256
+20150830T123600Z
+20150830/us-east-1/iam/aws4_request
+f536975d06c0309214f805bb90ccff089219ecd68b2577efef23edd43b7e1a59</code></pre>
+
+<ul>
+  <li>1 行目：アルゴリズム名。SigV4 では <code>AWS4-HMAC-SHA256</code> で固定</li>
+  <li>2 行目：リクエストの日時。UTC で <code>YYYYMMDDTHHMMSSZ</code> の形（ミリ秒は付けない）。<code>x-amz-date</code> ヘッダーと同じ値にする</li>
+  <li>3 行目：クレデンシャルスコープ。<code>日付/リージョン/サービス/aws4_request</code> の形で、すべて小文字</li>
+  <li>4 行目：ステップ 1 の正規リクエストの SHA-256（小文字の 16 進数）</li>
+</ul>
+
+<p>リクエストの中身は 4 行目のハッシュ 1 つに畳み込まれています。正規リクエストが 1 文字でも違えばこのハッシュが変わり、署名も変わります。</p>
+
+<h3>3. 署名キーを導出する</h3>
+
+<p>シークレットアクセスキーをそのまま HMAC の鍵にはしません。日付、リージョン、サービス、固定の文字列 <code>aws4_request</code> を順に HMAC にかけ、前の結果を次の鍵にして、署名キーを作ります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 394" width="400" role="img" aria-label="AWS4 とシークレットアクセスキーをつないだ文字列を鍵にして日付を HMAC にかけ、その結果を鍵にしてリージョン、サービス、aws4_request の順に HMAC にかけると署名キーになる" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="37" font-size="13" fill="#1a1a1a">"AWS4" + シークレットアクセスキー</text>
+    <path d="M40 54 V76" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M33 70 L40 80 L47 70" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="60" y="73" font-size="13" fill="#65717b">HMAC-SHA256 のデータ：20150830</text>
+    <rect x="10" y="84" width="380" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="111" font-size="13" fill="#1a1a1a">日付の鍵</text>
+    <path d="M40 128 V150" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M33 144 L40 154 L47 144" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="60" y="147" font-size="13" fill="#65717b">HMAC-SHA256 のデータ：us-east-1</text>
+    <rect x="10" y="158" width="380" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="185" font-size="13" fill="#1a1a1a">日付＋リージョンの鍵</text>
+    <path d="M40 202 V224" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M33 218 L40 228 L47 218" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="60" y="221" font-size="13" fill="#65717b">HMAC-SHA256 のデータ：iam</text>
+    <rect x="10" y="232" width="380" height="44" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="259" font-size="13" fill="#1a1a1a">日付＋リージョン＋サービスの鍵</text>
+    <path d="M40 276 V298" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M33 292 L40 302 L47 292" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="60" y="295" font-size="13" fill="#65717b">HMAC-SHA256 のデータ：aws4_request</text>
+    <rect x="10" y="306" width="380" height="78" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="332" font-size="14" font-weight="700" fill="#1a1a1a">署名キー</text>
+    <text x="24" y="354" font-size="13" fill="#1a1a1a">この日・このリージョン・このサービス</text>
+    <text x="24" y="374" font-size="13" fill="#1a1a1a">でしか使えない鍵</text>
+  </svg>
+  <figcaption>前の段の出力を次の段の鍵にして、HMAC-SHA256 を 4 回重ねる。</figcaption>
+</figure>
+
+<p>こうして作った署名キーは、1 つの日付、1 つのリージョン、1 つのサービスでしか通用しません。HMAC は逆向きに計算できないので、署名キーからシークレットアクセスキーを求めることもできません。リージョンやサービスの名前を間違えると、鍵そのものが変わって署名が合わなくなります。</p>
+
+<h3>4. 署名を計算してリクエストに付ける</h3>
+
+<p>ステップ 3 の署名キーを鍵に、ステップ 2 の署名文字列を HMAC-SHA256 にかけ、小文字の 16 進数にしたものが署名です。これを <code>Authorization</code> ヘッダーに載せます（実際は 1 行。見やすく改行しています）。</p>
+
+<pre><code class="language-http">Authorization: AWS4-HMAC-SHA256
+  Credential=AKIDEXAMPLE/20150830/us-east-1/iam/aws4_request,
+  SignedHeaders=content-type;host;x-amz-date,
+  Signature=5d672d79c15b13162d9279b0855cfba6789a8edb4c82c400e06b5924a6f2b5d7</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>部分</th><th>中身</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>AWS4-HMAC-SHA256</code></td><td>アルゴリズム名。この後ろだけはカンマではなく空白で区切る</td></tr>
+      <tr><td><code>Credential</code></td><td>アクセスキー ID と、クレデンシャルスコープ</td></tr>
+      <tr><td><code>SignedHeaders</code></td><td>署名に含めたヘッダー名の一覧。AWS はこれを見て同じヘッダーで計算し直す</td></tr>
+      <tr><td><code>Signature</code></td><td>64 文字の 16 進数（256 ビット）の署名</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ヘッダーに載っているのは、アクセスキー ID、スコープ、ヘッダー名の一覧、署名だけです。シークレットアクセスキーはどこにも出てきません。</p>
+
+<h2>コードで確かめる</h2>
+
+<p>4 つのステップを Node.js の標準ライブラリだけで書くと次のようになります。上の例と同じ値を入れてあり、実行すると同じ署名（<code>5d672d79…</code>）が出ることを確かめています。</p>
+
+<pre data-file="sigv4.mjs"><code class="language-js">import { createHash, createHmac } from "node:crypto";
+
+const sha256hex = (s) =&gt; createHash("sha256").update(s).digest("hex");
+const hmac = (key, s) =&gt; createHmac("sha256", key).update(s).digest();
+
+// AWS が例として公開している実在しない鍵
+const accessKeyId = "AKIDEXAMPLE";
+const secretKey = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY";
+const region = "us-east-1";
+const service = "iam";
+const amzDate = "20150830T123600Z";
+const date = amzDate.slice(0, 8);
+
+// 1. 正規リクエスト
+const signedHeaders = "content-type;host;x-amz-date";
+const canonicalRequest = [
+  "GET",
+  "/",
+  "Action=ListUsers&amp;Version=2010-05-08",
+  "content-type:application/x-www-form-urlencoded; charset=utf-8",
+  "host:iam.amazonaws.com",
+  `x-amz-date:${amzDate}`,
+  "", // 最後のヘッダー行を終える改行
+  signedHeaders,
+  sha256hex(""), // ボディが空のときのハッシュ
+].join("\n");
+
+// 2. 署名文字列
+const scope = `${date}/${region}/${service}/aws4_request`;
+const stringToSign = [
+  "AWS4-HMAC-SHA256",
+  amzDate,
+  scope,
+  sha256hex(canonicalRequest),
+].join("\n");
+
+// 3. 署名キー
+const kDate = hmac("AWS4" + secretKey, date);
+const kRegion = hmac(kDate, region);
+const kService = hmac(kRegion, service);
+const kSigning = hmac(kService, "aws4_request");
+
+// 4. 署名と Authorization ヘッダー
+const signature = hmac(kSigning, stringToSign).toString("hex");
+const authorization =
+  `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, ` +
+  `SignedHeaders=${signedHeaders}, Signature=${signature}`;
+
+console.log(authorization);</code></pre>
+
+<p>このコードは仕組みを見るためのもので、URI エンコードやヘッダーの正規化を省いています。実際のリクエストでは次の節のとおり SDK などに任せます。</p>
+
+<h2>AWS 側の検証</h2>
+
+<p>リクエストを受け取った AWS は、<code>Credential</code> のアクセスキー ID から鍵を特定し、届いたリクエストと <code>SignedHeaders</code> をもとに同じ 4 ステップをやり直します。計算した署名が届いた署名と一致すれば受け付け、違えば拒否します。</p>
+
+<p>つまり検証は「同じ材料から同じ計算をして比べる」だけです。途中のプロキシがヘッダーを書き換えたり、クライアントの URI エンコードが AWS の解釈と違ったりすると、鍵が正しくても署名は合いません。署名のエラーの多くは、鍵の間違いではなくこの「材料のずれ」です。</p>
+
+<p>日時も検証されます。リクエストの時刻が現在から離れすぎていると、期限切れとして拒否されます。許容される幅はサービスによって違い、今回読んだ公式ページには具体的な値がありませんでした（数分〜15 分程度と言われますが、未確認です）。手元の時計がずれていると署名が通らなくなるのはこのためです。</p>
+
+<h2>署名の載せ方は 2 通り：ヘッダーと署名付き URL</h2>
+
+<p>署名を載せる場所は 2 つあります。ふつうの API 呼び出しは、ここまで見てきた <code>Authorization</code> ヘッダーを使います。もう 1 つは、同じ情報をクエリパラメータに載せる方法で、URL だけでリクエストが完結するので署名付き URL（presigned URL）と呼ばれます。</p>
+
+<pre data-file="署名付き URL の例（見やすく改行）"><code class="language-text">https://s3.amazonaws.com/amzn-s3-demo-bucket/test.txt
+  ?X-Amz-Algorithm=AWS4-HMAC-SHA256
+  &amp;X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130721%2Fus-east-1%2Fs3%2Faws4_request
+  &amp;X-Amz-Date=20130721T201207Z
+  &amp;X-Amz-Expires=86400
+  &amp;X-Amz-SignedHeaders=host
+  &amp;X-Amz-Signature=&lt;署名&gt;</code></pre>
+
+<p>ヘッダー版との違いは <code>X-Amz-Expires</code> です。URL が有効な秒数を 1〜604800（7 日）の範囲で指定します。この URL を受け取った人は、AWS の認証情報を持っていなくても、期限内ならそのリクエストだけを実行できます。Amazon S3 のファイルを一時的にダウンロードさせる、ブラウザーから直接アップロードさせる、といった用途でよく使います。</p>
+
+<div class="note warn">
+  <p>署名付き URL は、それ自体が期限付きの Bearer トークンのように働きます。URL を知った人は誰でも使えるので、期限は必要な長さだけにし、ログや画面に残さないようにします。また、IAM ロールなどの一時的な認証情報で作った URL は、<code>X-Amz-Expires</code> が残っていても、元の認証情報の期限が切れた時点で使えなくなります。</p>
+</div>
+
+<h2>知っておくと詰まらない細部</h2>
+
+<h3>一時的な認証情報ではセッショントークンも送る</h3>
+
+<p>IAM ロールや AWS STS から受け取る一時的な認証情報は、アクセスキー ID とシークレットアクセスキーに加えて、セッショントークンの 3 つ組です。署名の計算は同じですが、セッショントークンを <code>X-Amz-Security-Token</code> ヘッダー（署名付き URL ではクエリパラメータ）で送る必要があります。このヘッダーを正規リクエストに含めるかどうかはサービスによって違うので、自分で実装するときは各サービスのドキュメントを確かめます。</p>
+
+<h3>Amazon S3 はボディのハッシュをヘッダーでも送る</h3>
+
+<p>Amazon S3 へのリクエストでは、ボディのハッシュを <code>x-amz-content-sha256</code> ヘッダーでも送ることが必須です。大きなファイルを送る前に全体のハッシュを計算するのは重いので、S3 ではハッシュの代わりに <code>UNSIGNED-PAYLOAD</code> という文字列を入れて、ボディを署名の対象から外すこともできます。この場合、ボディの内容は署名では守られず、HTTPS に頼ることになります。</p>
+
+<h3>URI エンコードは自前の決まりに合わせる</h3>
+
+<p>SigV4 の URI エンコードは、英数字と <code>-</code> <code>.</code> <code>_</code> <code>~</code> 以外のすべてのバイトを <code>%XX</code>（16 進数は大文字）にする決まりです。空白は <code>+</code> ではなく <code>%20</code> にします。言語の標準の関数はこの決まりと少し違うことがあり、記号や日本語を含むパスやクエリで署名が合わなくなる原因になります。</p>
+
+<h2>署名のエラーが出たときに見る場所</h2>
+
+<p>エラーメッセージから、4 ステップのどこがずれているかを絞り込めます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>エラーメッセージ（抜粋）</th><th>疑う場所</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>The request signature we calculated does not match the signature you provided</td><td>正規リクエストか署名文字列が AWS の計算と違う。エンコード、ヘッダーの並び、空行、途中のプロキシによる書き換え。または、シークレットアクセスキーがアクセスキー ID と対応していない</td></tr>
+      <tr><td>Signature expired</td><td>リクエストの日時が古い。手元の時計のずれ、作ってから送るまでの時間</td></tr>
+      <tr><td>Signature not yet current</td><td>リクエストの日時が未来になっている。手元の時計が進んでいる</td></tr>
+      <tr><td>Credential should be scoped to a valid Region</td><td>スコープのリージョンが、送り先のリージョンと違う</td></tr>
+      <tr><td>Credential should be scoped to correct service</td><td>スコープのサービス名が、送り先のサービスと違う</td></tr>
+      <tr><td>Date in Credential scope does not match …</td><td>スコープの日付と <code>x-amz-date</code> の日付が違う（UTC の日付をまたいだときなど）</td></tr>
+      <tr><td>Missing Authentication Token</td><td>そもそも署名が付いていない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>1 行目の「署名が一致しない」エラーでは、サービスによっては AWS 側が計算した正規リクエストと署名文字列がエラーの本文に含まれます。それを自分の側で作ったものと 1 行ずつ比べるのが、いちばん早い調べ方です。鍵が正しいかどうかは、同じ鍵で AWS CLI から呼べるかを試せば切り分けられます。</p>
+
+<h2>SigV4A：複数のリージョンで通用する署名</h2>
+
+<p>SigV4 の署名キーは 1 つのリージョン専用なので、どのリージョンに届くかが事前に決まらないリクエストには使えません。そこで拡張として用意されたのが SigV4A（Asymmetric Signature Version 4）です。Amazon S3 のマルチリージョンアクセスポイントのように、複数のリージョンにまたがる API で必要になります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>SigV4</th><th>SigV4A</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>アルゴリズム名</td><td><code>AWS4-HMAC-SHA256</code></td><td><code>AWS4-ECDSA-P256-SHA256</code></td></tr>
+      <tr><td>署名の方式</td><td>HMAC（共通鍵）</td><td>ECDSA（公開鍵と秘密鍵の組）。鍵の組はシークレットアクセスキーから導出する</td></tr>
+      <tr><td>リージョンの指定</td><td>クレデンシャルスコープに 1 つ書く</td><td>スコープには書かず、<code>X-Amz-Region-Set</code> ヘッダーで複数指定する（<code>*</code> も使える）</td></tr>
+      <tr><td>スコープの形</td><td><code>日付/リージョン/サービス/aws4_request</code></td><td><code>日付/サービス/aws4_request</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>正規リクエストと署名文字列を作る流れは SigV4 と同じです。SDK と AWS CLI は、マルチリージョンの署名が必要な API では自動で SigV4A に切り替えます。</p>
+
+<h2>自分で実装せずに使う</h2>
+
+<p>AWS は、理由がない限り SDK か AWS CLI を使うことを勧めています。署名の計算は細かい決まりが多く、自前の実装は間違えやすいからです。SDK の HTTP クライアントを使わない場合でも、署名の部分だけを提供するライブラリが各言語の SDK に含まれています。</p>
+
+<p>手元で 1 回だけ試すなら、curl の <code>--aws-sigv4</code> オプションが使えます。認証情報を <code>--user</code> で渡すと、curl が署名を計算して <code>Authorization</code> ヘッダーを付けます。</p>
+
+<pre><code class="language-bash"># 形式は aws:amz:&lt;リージョン&gt;:&lt;サービス&gt;
+curl --aws-sigv4 "aws:amz:us-east-1:iam" \
+  --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" \
+  "https://iam.amazonaws.com/?Action=ListUsers&amp;Version=2010-05-08"
+
+# 一時的な認証情報のときは、セッショントークンのヘッダーを足す
+#   -H "x-amz-security-token: $AWS_SESSION_TOKEN"</code></pre>
+
+<p>署名付き URL も、AWS CLI なら 1 行で作れます。</p>
+
+<pre><code class="language-bash">aws s3 presign s3://amzn-s3-demo-bucket/test.txt --expires-in 3600</code></pre>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>SigV4 は AWS の API リクエストの署名方式。シークレットアクセスキーは送らず、それで計算した署名だけを送る</li>
+  <li>手順は 4 つ。正規リクエストを作る、署名文字列を作る、署名キーを導出する、HMAC-SHA256 で署名して <code>Authorization</code> ヘッダーに付ける</li>
+  <li>署名キーは日付・リージョン・サービスで絞られていて、その範囲の外では通用しない</li>
+  <li>AWS は同じ計算をやり直して比べる。署名のエラーの多くは、鍵ではなく正規リクエストのずれか、時計・リージョン・サービス名の違い</li>
+  <li>同じ署名をクエリに載せたものが署名付き URL（最長 7 日）。複数リージョンにまたがる API では SigV4A を使う</li>
+  <li>ふだんは SDK、AWS CLI、curl の <code>--aws-sigv4</code> に任せる</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html">AWS IAM ユーザーガイド: AWS Signature Version 4 for API requests</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-signing-elements.html">AWS IAM ユーザーガイド: Elements of an AWS API request signature</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-authentication-methods.html">AWS IAM ユーザーガイド: Authentication methods</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html">AWS IAM ユーザーガイド: Create a signed AWS API request</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-troubleshooting.html">AWS IAM ユーザーガイド: Troubleshoot Signature Version 4 signing for AWS API requests</a></li>
+  <li><a href="https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html">Amazon S3 ユーザーガイド: Download and upload objects with presigned URLs</a></li>
+  <li><a href="https://github.com/boto/botocore/blob/develop/botocore/auth.py">boto/botocore: auth.py（AWS SDK for Python の署名の実装）</a></li>
+  <li><a href="https://curl.se/docs/manpage.html#--aws-sigv4">curl: --aws-sigv4 オプション</a></li>
+</ul>
