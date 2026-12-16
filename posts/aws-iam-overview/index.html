@@ -1,0 +1,377 @@
+<!--
+title: AWS の認証と認可の全体像：リクエストが許可されるまで
+date: 2026-12-16
+tags: [aws, authentication, authorization, security]
+cover: identification-card, shield, cloud
+summary: AWS へのリクエストが「誰のものか」を確かめられ、「してよいか」を判定されるまでの流れを、プリンシパルと認証情報、IAM ロール、ポリシーの評価ルール、セキュリティグループとの役割の違いに分けて整理したメモ。
+-->
+<p>AWS では、コンソールの操作も、CLI や SDK からの呼び出しも、最後はすべて AWS の API へのリクエストになります。AWS はリクエストを受け取るたびに、「誰が送ったのか」（認証）と「その人にその操作を許すか」（認可）を確かめます。この 2 つを受け持つのが IAM（AWS Identity and Access Management）です。</p>
+
+<p>先に結論を言うと、覚えておくことは 3 つです。認証は認証情報で作った署名で行われ、認可はポリシーで決まり、<strong>初期状態ではすべて拒否</strong>されます。そしてセキュリティグループは、このどちらでもなく、通信が届くかどうかを決める別の層です。うまくいかないときは、どの層で止まっているかを見分けるのが近道になります。</p>
+
+<h2>リクエストが通るまでの 3 つの関門</h2>
+
+<p>EC2 の上のアプリが S3 からファイルを読む、という場面を考えます。このリクエストは、順に 3 つの関門を通ります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 414" width="400" role="img" aria-label="1. ネットワーク：通信が届くか。セキュリティグループなどが決める。2. 認証：誰が送ったか。認証情報で作った署名で確かめる。3. 認可：その操作をしてよいか。IAM のポリシーで決める。3 つを通るとリクエストが実行される" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="84" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">1. ネットワーク：通信が届くか</text>
+    <text x="24" y="56" font-size="13" fill="#65717b">セキュリティグループ、ルートなどが決める</text>
+    <text x="24" y="76" font-size="13" fill="#65717b">見るのは IP アドレスとポート</text>
+    <path d="M200 94 V112" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 106 L200 116 L207 106" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="120" width="380" height="84" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="144" font-size="14" font-weight="700" fill="#1a1a1a">2. 認証：誰が送ったか</text>
+    <text x="24" y="166" font-size="13" fill="#65717b">認証情報で作った署名を AWS が確かめる</text>
+    <text x="24" y="186" font-size="13" fill="#65717b">→ 送り主（プリンシパル）が決まる</text>
+    <path d="M200 204 V222" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 216 L200 226 L207 216" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="230" width="380" height="84" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="254" font-size="14" font-weight="700" fill="#1a1a1a">3. 認可：その操作をしてよいか</text>
+    <text x="24" y="276" font-size="13" fill="#65717b">ポリシーを集めて評価する</text>
+    <text x="24" y="296" font-size="13" fill="#65717b">許可がなければ拒否</text>
+    <path d="M200 314 V332" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 326 L200 336 L207 326" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="340" width="380" height="64" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="366" font-size="14" font-weight="700" fill="#1a1a1a">リクエストが実行される</text>
+    <text x="24" y="388" font-size="13" fill="#65717b">S3 がファイルを返す</text>
+  </svg>
+  <figcaption>淡い青の 2 つが IAM の担当。ネットワークの関門は IAM とは別の仕組みが受け持つ。</figcaption>
+</figure>
+
+<p>以下では、認証と認可を順に見て、最後にネットワークの層との違いを整理します。</p>
+
+<h2>登場人物：アカウント、プリンシパル、認証情報</h2>
+
+<p>AWS アカウントは、リソースと請求の入れ物であり、権限の境界でもあります。その中や外からリクエストを送る主体をプリンシパルと呼びます。人のこともあれば、アプリのこともあります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>プリンシパル</th><th>何か</th><th>認証情報</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ルートユーザー</td><td>アカウントを作ったときの持ち主。原則として何でもできる</td><td>メールアドレスとパスワード。日常の作業には使わない</td></tr>
+      <tr><td>IAM ユーザー</td><td>アカウントの中に作る、1 人（1 つのアプリ）専用の ID</td><td>パスワード、アクセスキー。どちらも長期</td></tr>
+      <tr><td>IAM ロール</td><td>特定の持ち主がいない ID。必要な人やサービスが一時的に引き受ける</td><td>引き受けるたびに発行される一時的な認証情報</td></tr>
+      <tr><td>フェデレーションのユーザー</td><td>外部の ID プロバイダーでログインした人。AWS の中ではロールを引き受けて動く</td><td>同上（一時的）</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>会社の ID で AWS にログインする仕組み（AWS IAM Identity Center など）は、最後の行にあたります。利用者は AWS にパスワードを持たず、ログインのたびにロールを引き受けます。</p>
+
+<h3>長期の認証情報と一時的な認証情報</h3>
+
+<p>認証情報には、期限のないものと、期限のあるものがあります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>長期の認証情報</th><th>一時的な認証情報</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>中身</td><td>アクセスキー ID、シークレットアクセスキー</td><td>左の 2 つに加えて、セッショントークン</td></tr>
+      <tr><td>期限</td><td>なし（消すか無効にするまで使える）</td><td>数分〜数時間で切れる</td></tr>
+      <tr><td>どこから来るか</td><td>IAM ユーザーに対して発行し、利用者が保管する</td><td>AWS STS（Security Token Service）が、求められるたびに作る</td></tr>
+      <tr><td>漏れたとき</td><td>気づいて無効にするまで使われ続ける</td><td>期限が切れれば使えなくなる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>AWS は、一時的な認証情報を使うことを勧めています。長期のアクセスキーは、設定ファイルやソースコードに置かれて漏れる事故の元になりやすいからです。一時的な認証情報を受け取るための入口が、後で説明する IAM ロールです。</p>
+
+<h2>認証：誰からのリクエストかを確かめる</h2>
+
+<p>人がコンソールを使うときは、パスワードと多要素認証（MFA）でサインインします。プログラムが API を呼ぶときは、リクエストごとに認証情報で署名を作って付けます。AWS は同じ計算をして署名を確かめ、アクセスキー ID から送り主のプリンシパルを特定します。</p>
+
+<p>ここで大事なのは、シークレットアクセスキーそのものは送られないことと、認証で分かるのは「誰か」までだということです。その人に何を許すかは、次の認可の段階で決まります。署名の作り方は「<a href="../aws-sigv4/">AWS SigV4</a>」にまとめています。SDK や AWS CLI が自動でやってくれるので、ふだん意識する必要はありません。</p>
+
+<h2>IAM ロール：鍵を配らずに権限を貸す</h2>
+
+<p>IAM ロールは、権限の付いた「役」です。IAM ユーザーと同じく権限を持つ ID ですが、決まった持ち主がおらず、パスワードもアクセスキーも持ちません。許された人やサービスがロールを引き受ける（assume する）と、AWS STS がそのロールの権限を持つ一時的な認証情報を発行します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 402" width="400" role="img" aria-label="IAM ロールには信頼ポリシーと許可ポリシーの 2 つが付く。引き受けたい人やサービスが AWS STS に頼むと、信頼ポリシーで許されていれば一時的な認証情報が発行され、その認証情報で送ったリクエストは許可ポリシーの範囲で通る" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="140" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">IAM ロール</text>
+    <rect x="24" y="46" width="352" height="42" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="72" font-size="13" fill="#1a1a1a">信頼ポリシー：誰が引き受けてよいか</text>
+    <rect x="24" y="96" width="352" height="42" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="122" font-size="13" fill="#1a1a1a">許可ポリシー：引き受けたら何ができるか</text>
+    <path d="M200 150 V168" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 162 L200 172 L207 162" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="176" width="380" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="200" font-size="14" font-weight="700" fill="#1a1a1a">1. 引き受けを AWS STS に頼む</text>
+    <text x="24" y="222" font-size="13" fill="#65717b">信頼ポリシーで許されていなければ断られる</text>
+    <path d="M200 240 V258" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 252 L200 262 L207 252" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="266" width="380" height="64" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="290" font-size="14" font-weight="700" fill="#1a1a1a">2. 一時的な認証情報を受け取る</text>
+    <text x="24" y="312" font-size="13" fill="#65717b">キー 2 つとセッショントークン。期限付き</text>
+    <path d="M200 330 V348" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 342 L200 352 L207 342" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="356" width="380" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="379" font-size="13" fill="#1a1a1a">3. それで署名して、許可ポリシーの範囲で呼ぶ</text>
+  </svg>
+  <figcaption>ロールは「誰が使えるか」と「何ができるか」の 2 つのポリシーを持つ。</figcaption>
+</figure>
+
+<h3>信頼ポリシーと許可ポリシー</h3>
+
+<p>ロールには 2 種類のポリシーを付けます。信頼ポリシーは、このロールを引き受けてよい相手を書きます。次の例は、EC2 というサービスに引き受けを許すものです。</p>
+
+<pre data-file="信頼ポリシーの例"><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": { "Service": "ec2.amazonaws.com" },
+      "Action": "sts:AssumeRole"
+    }
+  ]
+}</code></pre>
+
+<p>許可ポリシーは、引き受けたあとに何ができるかを書きます。次の例は、1 つのバケットの中のオブジェクトを読むことだけを許します。</p>
+
+<pre data-file="許可ポリシーの例"><code class="language-json">{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::amzn-s3-demo-bucket/*"
+    }
+  ]
+}</code></pre>
+
+<p>片方だけでは働きません。信頼ポリシーがなければ誰も引き受けられず、許可ポリシーがなければ引き受けても何もできません。</p>
+
+<h3>EC2 や Lambda にロールを付けると何が起きるか</h3>
+
+<p>EC2 インスタンスにロールを付けると、インスタンスの中のアプリは、インスタンスのメタデータから一時的な認証情報を取り出せるようになります。SDK はこれを自動で行い、期限が近づくと新しいものに取り替えます。Lambda の実行ロールや、ECS のタスクロールも考え方は同じです。</p>
+
+<p>このおかげで、アプリのコードや設定ファイルにアクセスキーを書く必要がなくなります。「AWS の上で動くアプリにはアクセスキーを配らず、ロールを付ける」が基本の形です。</p>
+
+<p>ロールが使われる場面は、ほかにも次のようなものがあります。どれも「引き受けて、一時的な認証情報を受け取る」という同じ仕組みです。</p>
+
+<ul>
+  <li>人が外部の ID プロバイダーでログインして、AWS を操作する</li>
+  <li>別の AWS アカウントのプリンシパルに、自分のアカウントのリソースを使わせる</li>
+  <li>AWS のサービスが、利用者に代わって別のサービスを呼ぶ（サービスロール）</li>
+  <li>AWS の外で動く CI などが、OpenID Connect のトークンと引き換えにロールを引き受ける</li>
+</ul>
+
+<h2>認可：ポリシーで許可を決める</h2>
+
+<h3>ポリシーの読み方</h3>
+
+<p>ポリシーは、ほとんどが JSON の文書です。<code>Statement</code> の 1 つ 1 つが「誰に・何を・どのリソースに対して・どんな条件で・許可するか拒否するか」を表します。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>要素</th><th>意味</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>Effect</code></td><td>許可か拒否か</td><td><code>Allow</code> / <code>Deny</code></td></tr>
+      <tr><td><code>Action</code></td><td>対象の操作。<code>サービス名:操作名</code> の形</td><td><code>s3:GetObject</code></td></tr>
+      <tr><td><code>Resource</code></td><td>対象のリソース。ARN で指定する</td><td><code>arn:aws:s3:::amzn-s3-demo-bucket/*</code></td></tr>
+      <tr><td><code>Condition</code></td><td>当てはまる条件（省略できる）</td><td>送信元の IP アドレス、MFA の有無、タグ</td></tr>
+      <tr><td><code>Principal</code></td><td>誰に対するものか。リソース側に付けるポリシーでだけ書く</td><td>アカウント、ロール、サービス</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>アイデンティティベースとリソースベース</h3>
+
+<p>権限を与えるポリシーは、どこに付けるかで 2 種類に分かれます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>アイデンティティベースのポリシー</th><th>リソースベースのポリシー</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>付ける先</td><td>IAM ユーザー、グループ、ロール</td><td>リソース（S3 バケット、キューなど）</td></tr>
+      <tr><td>書く内容</td><td>この ID は、何に対して何ができるか</td><td>このリソースは、誰に何をさせるか</td></tr>
+      <tr><td><code>Principal</code></td><td>書かない（付けた相手が対象）</td><td>書く</td></tr>
+      <tr><td>代表例</td><td>ロールの許可ポリシー</td><td>S3 のバケットポリシー、ロールの信頼ポリシー</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ロールの信頼ポリシーは、「ロールというリソースを、誰に引き受けさせるか」を書くものなので、リソースベースのポリシーの一種です。</p>
+
+<h3>評価のルール：初期状態は拒否、明示的な拒否が最優先</h3>
+
+<p>AWS は、リクエストに関係するポリシーをすべて集めて、次の順で判定します（1 つのアカウントの中の場合を、簡単にしたものです）。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="1. どこかのポリシーに明示的な Deny があれば拒否。2. 上限を決めるポリシーがある場合、そのすべてで許可されていなければ拒否。3. アイデンティティベースかリソースベースのポリシーに Allow があれば許可。4. どれにも当てはまらなければ暗黙の Deny で拒否" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="84" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">1. 明示的な Deny があるか</text>
+    <text x="24" y="56" font-size="13" fill="#65717b">どれか 1 つのポリシーにでもあれば、</text>
+    <text x="24" y="76" font-size="13" fill="#65717b">ほかに Allow があっても拒否</text>
+    <path d="M200 94 V112" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 106 L200 116 L207 106" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="120" width="380" height="84" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="144" font-size="14" font-weight="700" fill="#1a1a1a">2. 上限を決めるポリシーの範囲内か</text>
+    <text x="24" y="166" font-size="13" fill="#65717b">SCP などがある場合、そのすべてで</text>
+    <text x="24" y="186" font-size="13" fill="#65717b">許可されていなければ拒否</text>
+    <path d="M200 204 V222" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 216 L200 226 L207 216" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="230" width="380" height="84" rx="8" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="24" y="254" font-size="14" font-weight="700" fill="#1a1a1a">3. Allow があるか</text>
+    <text x="24" y="276" font-size="13" fill="#1a1a1a">アイデンティティベースかリソースベースの</text>
+    <text x="24" y="296" font-size="13" fill="#1a1a1a">どちらかにあれば許可</text>
+    <path d="M200 314 V332" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 326 L200 336 L207 326" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="340" width="380" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="364" font-size="14" font-weight="700" fill="#1a1a1a">4. どれにも当てはまらない</text>
+    <text x="24" y="388" font-size="13" fill="#65717b">拒否（暗黙の Deny）</text>
+  </svg>
+  <figcaption>許可されるのは、明示的な Deny がなく、上限の範囲内で、Allow がある場合だけ。</figcaption>
+</figure>
+
+<p>拒否には 2 種類あります。ポリシーに <code>"Effect": "Deny"</code> と書かれているのが明示的な Deny で、どんな Allow にも勝ちます。何も書かれていないために拒否されるのが暗黙の Deny で、Allow を足せば通るようになります。</p>
+
+<p>この仕組みから、権限は「必要な Allow を足していく」形で設計することになります。<code>Deny</code> は、「このバケットだけは誰にも消させない」のように、ほかの設定に関係なく必ず止めたいものに使います。</p>
+
+<h3>上限を決めるポリシー</h3>
+
+<p>ポリシーの中には、権限を与えず、与えられる権限の上限だけを決めるものがあります。これらが設定されているときは、アイデンティティベースのポリシーで Allow していても、上限の外の操作は拒否されます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>種類</th><th>何の上限か</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>サービスコントロールポリシー（SCP）</td><td>AWS Organizations で、アカウントや組織単位の中の IAM ユーザーとロールができることの上限</td></tr>
+      <tr><td>リソースコントロールポリシー（RCP）</td><td>AWS Organizations で、アカウントの中のリソースに対して許せることの上限</td></tr>
+      <tr><td>アクセス許可の境界（permissions boundary）</td><td>1 つの IAM ユーザーやロールに、アイデンティティベースのポリシーで与えられる権限の上限</td></tr>
+      <tr><td>セッションポリシー</td><td>ロールを引き受けるときに渡して、そのセッションだけ権限を絞る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>「自分のポリシーでは許可しているのに拒否される」ときは、組織の管理者が設定した SCP が原因のことがあります。ポリシーの種類はこのほかにもあり、公式ドキュメントでは 10 種類が挙げられています（2026 年 12 月時点）。</p>
+
+<h3>別のアカウントのリソースを使うとき</h3>
+
+<p>同じアカウントの中では、アイデンティティベースとリソースベースのどちらか片方に Allow があれば通ります。別のアカウントのリソースを使うときは、<strong>両方に Allow が必要</strong>です。使う側のアカウントでそのプリンシパルに許可し、使われる側のアカウントでも相手を名指しして許可します。</p>
+
+<p>よく使われるのは、使われる側のアカウントにロールを用意し、信頼ポリシーで相手のアカウントに引き受けを許す形です。相手はそのロールを引き受けて、ロールの許可ポリシーの範囲で操作します。</p>
+
+<h2>セキュリティグループは別の層</h2>
+
+<p>セキュリティグループは、VPC の中のリソース（EC2 インスタンス、データベースなど）に付ける仮想的なファイアウォールです。見るのは通信の送信元・宛先・ポート・プロトコルだけで、誰が送ったかも、どの API を呼ぼうとしているかも見ません。IAM とは守っているものが違います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>IAM のポリシー</th><th>セキュリティグループ</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>守るもの</td><td>AWS の API の操作（バケットを読む、インスタンスを止める）</td><td>VPC の中のリソースへの通信（ポート 443 に届くか）</td></tr>
+      <tr><td>判断の材料</td><td>プリンシパル、操作、リソース、条件</td><td>IP アドレス（または別のセキュリティグループ）、ポート、プロトコル</td></tr>
+      <tr><td>付ける先</td><td>IAM ユーザー、ロール、リソース</td><td>EC2 インスタンスなどのネットワークインターフェース</td></tr>
+      <tr><td>ルールの形</td><td>Allow と Deny の両方を書ける</td><td>許可だけを書く。書かれていない通信は通らない</td></tr>
+      <tr><td>初期状態</td><td>すべて拒否</td><td>インバウンドはすべて拒否、アウトバウンドはすべて許可</td></tr>
+      <tr><td>止められたとき</td><td>AccessDenied のエラーが返る</td><td>応答がなく、タイムアウトする</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>2 つは互いの代わりになりません。たとえば、EC2 インスタンスに SSH で入る通信や、アプリからデータベースへの接続は、AWS の API ではないので IAM のポリシーでは制御されず、セキュリティグループと、接続先自身の認証（SSH の鍵、データベースのパスワード）で守ります。逆に、S3 のような AWS の API に自分のセキュリティグループを付けることはできず、そちらは IAM のポリシーで守ります。</p>
+
+<div class="note">
+  <p>セキュリティグループは、許可した通信の戻りを自動で通します（ステートフル）。同じネットワークの層には、サブネット単位で働くネットワーク ACL もあり、こちらは戻りの通信も別に許可する必要があります（ステートレス）。</p>
+</div>
+
+<h2>例で通す：EC2 のアプリが S3 から読む</h2>
+
+<p>最初の例に戻って、何がどの順で働くかを通して見ます。EC2 インスタンスには、前に例で示した信頼ポリシーと許可ポリシーを持つロールを付けてあるとします。</p>
+
+<figure>
+  <svg viewBox="0 0 400 484" width="400" role="img" aria-label="1. アプリの SDK がインスタンスのメタデータからロールの一時的な認証情報を受け取る。2. SDK がリクエストに署名する。3. インスタンスのセキュリティグループのアウトバウンドで HTTPS が通る。4. S3 が署名を確かめ、送り主がこのロールだと特定する。5. ポリシーを評価し、Allow があるのでファイルを返す" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="68" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="34" font-size="14" font-weight="700" fill="#1a1a1a">1. 認証情報を受け取る</text>
+    <text x="24" y="58" font-size="13" fill="#65717b">SDK がロールの一時的な認証情報を取得</text>
+    <path d="M200 78 V96" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 90 L200 100 L207 90" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="104" width="380" height="68" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="128" font-size="14" font-weight="700" fill="#1a1a1a">2. リクエストに署名する</text>
+    <text x="24" y="152" font-size="13" fill="#65717b">SDK が自動で行う</text>
+    <path d="M200 172 V190" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 184 L200 194 L207 184" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="198" width="380" height="68" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="222" font-size="14" font-weight="700" fill="#1a1a1a">3. 通信が S3 に届く</text>
+    <text x="24" y="246" font-size="13" fill="#65717b">セキュリティグループが HTTPS の送信を許可</text>
+    <path d="M200 266 V284" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 278 L200 288 L207 278" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="292" width="380" height="68" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="316" font-size="14" font-weight="700" fill="#1a1a1a">4. 認証</text>
+    <text x="24" y="340" font-size="13" fill="#65717b">署名を確かめ、送り主がこのロールだと特定</text>
+    <path d="M200 360 V378" stroke="#1a1a1a" stroke-width="2"/>
+    <path d="M193 372 L200 382 L207 372" fill="none" stroke="#1a1a1a" stroke-width="2"/>
+    <rect x="10" y="386" width="380" height="88" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="24" y="410" font-size="14" font-weight="700" fill="#1a1a1a">5. 認可</text>
+    <text x="24" y="432" font-size="13" fill="#65717b">Deny はなく、ロールの許可ポリシーに</text>
+    <text x="24" y="452" font-size="13" fill="#65717b">s3:GetObject の Allow がある → 許可</text>
+  </svg>
+  <figcaption>1・2 はアプリの側、3 はネットワーク、4・5 は AWS の側で起きる。</figcaption>
+</figure>
+
+<p>設定する側から見ると、用意するものは 3 つです。ロールの信頼ポリシー（EC2 に引き受けを許す）、ロールの許可ポリシー（バケットを読むことを許す）、セキュリティグループのアウトバウンド（HTTPS を通す。初期状態のままなら通る）です。</p>
+
+<h2>うまくいかないときの切り分け</h2>
+
+<p>症状から、どの関門で止まっているかを見分けられます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>症状</th><th>止まっている場所</th><th>見るところ</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>応答がない、タイムアウトする</td><td>ネットワーク</td><td>セキュリティグループ、ネットワーク ACL、ルート、VPC エンドポイント</td></tr>
+      <tr><td>認証情報が見つからないというエラー</td><td>認証の手前</td><td>ロールが付いているか、SDK がどこから認証情報を読んでいるか</td></tr>
+      <tr><td>署名が合わない、トークンの期限切れ</td><td>認証</td><td>時計のずれ、リージョン、認証情報の期限</td></tr>
+      <tr><td>AccessDenied（操作の権限がない）</td><td>認可</td><td>ロールの許可ポリシー、リソース側のポリシー、SCP などの上限、明示的な Deny</td></tr>
+      <tr><td>ロールを引き受けられない</td><td>認可（引き受けの時点）</td><td>ロールの信頼ポリシー、引き受ける側の <code>sts:AssumeRole</code> の許可</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>認可で悩んだときは、まず「いま誰として動いているか」を確かめます。思っていたのと違うプリンシパルで動いていることが、よくある原因です。</p>
+
+<pre><code class="language-bash"># いまの認証情報が、どのアカウントのどのプリンシパルのものかを表示する
+aws sts get-caller-identity</code></pre>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>AWS へのリクエストは、ネットワーク、認証、認可の 3 つの関門を通る。IAM が受け持つのは認証と認可</li>
+  <li>認証は、認証情報で作った署名で行う。認証情報には長期のものと一時的なものがあり、一時的なものを使うのが基本</li>
+  <li>IAM ロールは、引き受けると一時的な認証情報がもらえる「役」。信頼ポリシー（誰が引き受けられるか）と許可ポリシー（何ができるか）を持つ</li>
+  <li>認可はポリシーで決まる。初期状態は拒否で、Allow があれば許可、明示的な Deny は常に勝つ。SCP などは上限を決める</li>
+  <li>別のアカウントのリソースを使うには、使う側と使われる側の両方で Allow が必要</li>
+  <li>セキュリティグループは通信が届くかを決める別の層。IAM のポリシーの代わりにはならず、逆も同じ</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/intro-structure.html">AWS IAM ユーザーガイド: How IAM works</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html">AWS IAM ユーザーガイド: IAM roles</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_temp.html">AWS IAM ユーザーガイド: Temporary security credentials in IAM</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies.html">AWS IAM ユーザーガイド: Policies and permissions in AWS Identity and Access Management</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html">AWS IAM ユーザーガイド: Policy evaluation logic</a></li>
+  <li><a href="https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic-cross-account.html">AWS IAM ユーザーガイド: Cross-account policy evaluation logic</a></li>
+  <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html">Amazon EC2 ユーザーガイド: IAM roles for Amazon EC2</a></li>
+  <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/vpc-security-groups.html">Amazon VPC ユーザーガイド: Control traffic to your AWS resources using security groups</a></li>
+  <li><a href="https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html">Amazon VPC ユーザーガイド: Security group rules</a></li>
+</ul>
