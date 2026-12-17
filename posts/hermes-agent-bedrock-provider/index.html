@@ -1,0 +1,331 @@
+<!--
+title: Hermes Agent のモデルを Amazon Bedrock にする：正式なプロバイダーの設定・認証・呼び出しの経路
+date: 2026-12-17
+tags: [amazon-bedrock, aws, ai-agent]
+series: Amazon Bedrock
+order: 8
+cover: feather, robot, key
+summary: オープンソースのエージェント Hermes Agent で、モデルの提供元に Amazon Bedrock を選ぶ正式な方法の整理。Hermes Agent とは何か、設定ファイルの書き方、AWS の認証情報の探され方、モデルの系統ごとに分かれる呼び出しの経路、Guardrails、つまずきやすい点まで。
+-->
+<p>Hermes Agent は、Nous Research が公開しているオープンソースの AI エージェントです。モデルの提供元（プロバイダー）を自由に選べ、その 1 つとして Amazon Bedrock に正式に対応しています。この記事では、Hermes Agent のモデルを Bedrock にするときの設定、認証、内部で使われる API の経路を整理します。</p>
+
+<p>Bedrock 全体の地図は「<a href="../bedrock-overview/">Amazon Bedrock の全体像</a>」にまとめています。この記事の内容は 2026 年 12 月時点の公式ドキュメントとソースコードを読んで整理したもので、実際に動かして確かめたものではありません。</p>
+
+<h2>Hermes Agent とは：使うほど覚えていく常駐型のエージェント</h2>
+
+<p>Hermes Agent は、自分のパソコンやサーバーに入れて動かすエージェントです。ターミナルから対話するほか、Telegram や Slack などのチャットから話しかけることもできます。ライセンスは MIT です。</p>
+
+<p>特徴は、使った経験を次に生かすしくみを最初から持っていることです。公式の説明では「自己改善するエージェント」と呼ばれています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>しくみ</th><th>内容</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>メモリ</th><td><code>MEMORY.md</code>（エージェント自身のメモ）と <code>USER.md</code>（利用者の好みや前提）の 2 つのファイル。セッションの最初にシステムプロンプトへ入る。文字数に上限があり、エージェントが自分で整理する</td></tr>
+      <tr><th>スキル</th><td>手順をまとめた文書。必要なときだけ読み込む。複雑な作業のあとにエージェントが自分で作り、使いながら直す</td></tr>
+      <tr><th>セッションの検索</th><td>過去の会話を SQLite に保存し、全文検索（FTS5）で探す</td></tr>
+      <tr><th>ゲートウェイ</th><td>チャットサービスとつなぐ常駐プロセス。1 つのプロセスで複数のサービスを受け持つ</td></tr>
+      <tr><th>cron</th><td>「毎朝ニュースをまとめて送る」のような定期実行</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>これらの状態は、既定ではホームディレクトリの <code>~/.hermes/</code> の下にファイルとして置かれます。Hermes Agent は、<strong>1 台のマシンで動き続け、ローカルのファイルに記憶をためていく</strong>作りです。</p>
+
+<p>中の作りと、SDK で自分で作る場合との違いは「<a href="../hermes-agent-architecture/">Hermes Agent のアーキテクチャと選ぶ理由</a>」にまとめています。</p>
+
+<div class="note">
+  <p>Nous Research は「Hermes」という名前の言語モデルも公開しています。Hermes Agent はエージェントのソフトウェアで、モデルとは別物です。</p>
+</div>
+
+<h2>プロバイダーを Bedrock にすると何が変わるか</h2>
+
+<p>エージェントは、モデルに「次に何をするか」を聞き、ツールを実行し、結果を見てまた聞く、という繰り返しで動きます。プロバイダーは、このうち「モデルに聞く」部分の呼び先です。Bedrock にしても、ツールやメモリなどエージェントの動きは変わりません。</p>
+
+<p>変わるのは、認証と管理のしかたです。</p>
+
+<ul>
+  <li>モデルの提供元ごとの API キーが要らない。AWS の認証情報だけで、Claude、Nova、Llama など複数の会社のモデルを呼べる</li>
+  <li>誰がどのモデルを呼べるかを IAM で決められる</li>
+  <li>Guardrails や推論プロファイルなど、Bedrock の機能をそのまま使える</li>
+  <li>料金は AWS の請求にまとまる</li>
+</ul>
+
+<h2>設定のしかた</h2>
+
+<h3>対話式に選ぶ</h3>
+
+<pre><code class="language-bash">hermes model     # 「More providers...」→「AWS Bedrock」を選び、リージョンとモデルを選ぶ
+hermes chat      # 会話を始める</code></pre>
+
+<p>Bedrock を呼ぶには AWS の SDK（boto3）が追加で必要です。入れ方は Hermes Agent の版によって変わるので、公式ガイドに従ってください。</p>
+
+<h3>設定ファイルに書く</h3>
+
+<p>選んだ結果は設定ファイルに書かれます。手で書いても同じです。</p>
+
+<pre data-file="~/.hermes/config.yaml"><code class="language-yaml">model:
+  provider: bedrock
+  default: us.anthropic.claude-sonnet-4-6    # 推論プロファイルの ID
+
+bedrock:
+  region: us-east-2
+  # profile: myprofile                       # 名前付きプロファイルを使うとき</code></pre>
+
+<h3>その場だけ指定する</h3>
+
+<pre><code class="language-bash">hermes chat --provider bedrock --model us.anthropic.claude-sonnet-4-6</code></pre>
+
+<p>会話の途中でモデルを替えるには、<code>/model</code> に続けてモデル ID を書きます（例：<code>/model us.amazon.nova-pro-v1:0</code>）。</p>
+
+<h3>リージョンの決まり方</h3>
+
+<p>リージョンは、次の順で最初に見つかったものが使われます。</p>
+
+<ol>
+  <li>設定ファイルの <code>bedrock.region</code></li>
+  <li>環境変数 <code>AWS_REGION</code></li>
+  <li>環境変数 <code>AWS_DEFAULT_REGION</code></li>
+  <li>どれもなければ <code>us-east-1</code></li>
+</ol>
+
+<h2>認証：AWS の認証情報をそのまま使う</h2>
+
+<p>Hermes Agent 専用の鍵はありません。AWS の SDK と同じ探し方で見つかった認証情報を使います。公式ガイドに書かれている順番は次のとおりです。</p>
+
+<ol>
+  <li>Bedrock API キー（環境変数 <code>AWS_BEARER_TOKEN_BEDROCK</code>）</li>
+  <li>アクセスキー（<code>AWS_ACCESS_KEY_ID</code> と <code>AWS_SECRET_ACCESS_KEY</code>）</li>
+  <li>名前付きプロファイル（<code>AWS_PROFILE</code>。IAM Identity Center でのサインインもここ）</li>
+  <li>EC2 のインスタンスに付けた IAM ロール</li>
+  <li>ECS のタスクに付けた IAM ロール</li>
+  <li>Lambda の実行ロール</li>
+</ol>
+
+<p>AWS CLI でサインイン済みの手元のマシンなら、追加の設定なしで動きます。EC2 に IAM ロールを付けて動かせば、<strong>鍵をどこにも書かずに済みます</strong>。長く使う鍵をファイルに置かないで済むので、常駐させるならこの形が安全です。</p>
+
+<p>リクエストに署名するしくみは「<a href="../aws-sigv4/">AWS SigV4</a>」、Bedrock API キーは「<a href="../bedrock-model-api/">Amazon Bedrock のモデルと API の呼び方</a>」を参照してください。</p>
+
+<h3>必要な IAM 権限</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>権限</th><th>用途</th></tr>
+    </thead>
+    <tbody>
+      <tr><th><code>bedrock:InvokeModel</code><br><code>bedrock:InvokeModelWithResponseStream</code></th><td>モデルを呼ぶ</td></tr>
+      <tr><th><code>bedrock:ListFoundationModels</code><br><code>bedrock:ListInferenceProfiles</code></th><td>選べるモデルの一覧を出す</td></tr>
+      <tr><th><code>bedrock:GetInferenceProfile</code></th><td>アプリケーション推論プロファイルの ARN をモデルに指定したときだけ。中のモデルを調べるのに使う</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>公式ガイドは手早い方法として AWS 管理ポリシーの <code>AmazonBedrockFullAccess</code> を挙げています。これは管理の操作まで含む広い権限なので、常駐させるなら上の表の権限に絞るほうが安全です。</p>
+
+<h2>呼び出しの経路：モデルの系統ごとに API が分かれる</h2>
+
+<p>Bedrock には API の形式が複数あります。Hermes Agent は、モデル ID を見て、その系統の機能をいちばん生かせる経路を自動で選びます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 420" width="400" role="img" aria-label="Hermes Agent はモデル ID を見て 3 つの経路から選ぶ。Claude は Anthropic の SDK の Bedrock 用クライアント、接頭辞なしの OpenAI のモデルは OpenAI 互換のエンドポイント、それ以外は Converse API。認証情報とリージョンはどの経路でも共通" font-family="sans-serif">
+    <defs>
+      <marker id="hbp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="50" y="10" width="300" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="32" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">Hermes Agent</text>
+    <text x="200" y="50" text-anchor="middle" font-size="13" fill="#65717b">provider: bedrock</text>
+    <line x1="200" y1="62" x2="200" y2="92" stroke="#1a1a1a" stroke-width="2" marker-end="url(#hbp-arrow)"/>
+    <text x="214" y="82" font-size="13" fill="#65717b">モデル ID を見て選ぶ</text>
+    <rect x="10" y="96" width="380" height="226" rx="12" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <rect x="26" y="110" width="348" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="40" y="134" font-size="14" font-weight="700" fill="#1a1a1a">Claude</text>
+    <text x="40" y="156" font-size="13" fill="#65717b">Anthropic の SDK の Bedrock 用クライアント</text>
+    <rect x="26" y="180" width="348" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="40" y="204" font-size="14" font-weight="700" fill="#1a1a1a">OpenAI のモデル（接頭辞なしの ID）</text>
+    <text x="40" y="226" font-size="13" fill="#65717b">OpenAI 互換のエンドポイント（bedrock-mantle）</text>
+    <rect x="26" y="250" width="348" height="60" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="40" y="274" font-size="14" font-weight="700" fill="#1a1a1a">それ以外（Nova、Llama など）</text>
+    <text x="40" y="296" font-size="13" fill="#65717b">Converse API（bedrock-runtime）</text>
+    <line x1="200" y1="324" x2="200" y2="354" stroke="#1a1a1a" stroke-width="2" marker-end="url(#hbp-arrow)"/>
+    <rect x="50" y="358" width="300" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="380" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">Amazon Bedrock</text>
+    <text x="200" y="398" text-anchor="middle" font-size="13" fill="#65717b">認証情報とリージョンは 3 経路で共通</text>
+  </svg>
+  <figcaption>プロバイダーを Bedrock にしたときの 3 つの経路。利用者が切り替える必要はない。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>モデル</th><th>経路</th><th>その経路にする理由</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Anthropic の Claude</th><td>Anthropic の SDK に含まれる Bedrock 用クライアント（<code>AnthropicBedrock</code>）</td><td>プロンプトキャッシュや思考の設定など、Converse では使えない Claude 固有の機能を使うため</td></tr>
+      <tr><th>OpenAI のモデル（<code>openai.</code> で始まる接頭辞なしの ID）</th><td>OpenAI 互換のエンドポイント（<code>bedrock-mantle</code>）</td><td>その ID はこのエンドポイントでしか受け付けられないため</td></tr>
+      <tr><th>OpenAI のモデル（<code>us.</code> や <code>global.</code> 付きの ID）</th><td>Converse API</td><td>リージョンをまたぐ推論プロファイルは <code>bedrock-runtime</code> 側にしかないため</td></tr>
+      <tr><th>それ以外（Nova、DeepSeek、Llama など）</th><td>Converse API</td><td>Guardrails、推論プロファイル、ストリーミングなど Bedrock の機能をそのまま使えるため</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>ふだんは意識しなくて構いません。ただし、次の節の Guardrails のように「経路によって効かない機能」があるので、挙動が期待と違うときはどの経路を通っているかを確かめます。</p>
+
+<h3>モデル ID は推論プロファイルの ID を使う</h3>
+
+<p>新しいモデルの多くは、モデル ID そのままでは呼べず、推論プロファイルを通して呼びます。使い方は、モデル ID の前に <code>us.</code> や <code>global.</code> などの接頭辞を付けるだけです。<code>hermes model</code> の一覧には、この形の ID が出ます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>書き方</th><th>結果</th></tr>
+    </thead>
+    <tbody>
+      <tr><th><code>anthropic.claude-sonnet-4-6</code></th><td>「オンデマンドでは呼べない」というエラーになる</td></tr>
+      <tr><th><code>us.anthropic.claude-sonnet-4-6</code></th><td>呼べる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>接頭辞の意味と選び方は「<a href="../bedrock-inference-pricing/">Amazon Bedrock の推論の買い方と料金</a>」にまとめています。どの接頭辞が使えるかはモデルごとに違います。</p>
+
+<h3>選べるモデルの例</h3>
+
+<p>選べるのは、Bedrock が提供していて、自分のアカウントとリージョンで使えるモデルです。Hermes Agent の公式ガイドが挙げている主なものは次のとおりです（2026 年 12 月時点）。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>提供元</th><th>モデルの例</th><th>ID の例</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>Anthropic</th><td>Claude Sonnet 4.6（公式ガイドのおすすめ）、Claude Opus 4.6、Claude Haiku 4.5</td><td><code>us.anthropic.claude-sonnet-4-6</code></td></tr>
+      <tr><th>OpenAI</th><td>GPT-6 系、GPT-5 系</td><td><code>openai.gpt-6-sol</code></td></tr>
+      <tr><th>Amazon</th><td>Nova Pro、Nova Micro</td><td><code>us.amazon.nova-pro-v1:0</code></td></tr>
+      <tr><th>DeepSeek</th><td>DeepSeek V3.2</td><td><code>deepseek.v3.2</code></td></tr>
+      <tr><th>Meta</th><td>Llama 4 Scout</td><td><code>us.meta.llama4-scout-17b-instruct-v1:0</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>この表は例で、全部ではありません。実際に選べるものは <code>hermes model</code> の一覧に出ます。一覧は Bedrock に問い合わせて作られるので、新しいモデルが使えるようになれば自動で増えます。</p>
+
+<p>エージェントとして使うには、ツールの呼び出しを安定してこなせるモデルが向いています。Hermes Agent のドキュメントは、小さいモデルやツールの呼び出しが弱いモデルでは「メモリに保存した」と答えながら実際には保存していない、といったことが起きやすいと注意しています。</p>
+
+<h2>Bedrock の機能を使う設定</h2>
+
+<h3>Guardrails を全部の呼び出しに付ける</h3>
+
+<p>設定ファイルに Guardrails の ID と版を書くと、モデルの呼び出しすべてに付きます。止められた依頼は、モデルの文章としてではなく、内容のフィルターによる拒否として返ります。</p>
+
+<pre data-file="~/.hermes/config.yaml"><code class="language-yaml">bedrock:
+  region: us-east-2
+  guardrail:
+    guardrail_identifier: "abc123def456"   # 説明用の仮の値
+    guardrail_version: "1"                 # 版の番号、または "DRAFT"
+    stream_processing_mode: "async"        # Converse の経路だけに効く
+    trace: "disabled"</code></pre>
+
+<div class="note warn">
+  <p>OpenAI 互換のエンドポイントを通る経路（接頭辞なしの <code>openai.</code> の ID）には、Guardrails が付きません。Guardrails が必要なら、<code>us.</code> や <code>global.</code> 付きの ID など、Converse を通るモデルを選びます。</p>
+</div>
+
+<p>Guardrails そのものは「<a href="../bedrock-guardrails-evaluation/">Amazon Bedrock Guardrails と評価</a>」を参照してください。</p>
+
+<h3>プロンプトキャッシュは自動で効く</h3>
+
+<p>エージェントは、長いシステムプロンプトとツールの定義を毎回送ります。同じ内容の繰り返しを安くするプロンプトキャッシュは、設定なしで使われます。Claude は Anthropic の SDK の経路で、Nova などは Converse の経路で、それぞれの方法で印が付けられます。</p>
+
+<p>キャッシュに対応していないモデルに印を送るとエラーになるため、対応が分かっているモデルにだけ付く作りです。</p>
+
+<h3>コンテキストウィンドウの大きさの決まり方</h3>
+
+<p>Hermes Agent は、会話が長くなると古い部分を要約して詰めます。その判断のために、モデルのコンテキストウィンドウの大きさを知る必要があります。</p>
+
+<ul>
+  <li>よく使われるモデルは、内蔵の表から決まる</li>
+  <li>表にないモデルは、わざと大きすぎる依頼を送り、エラーに書かれた上限から読み取ることがある</li>
+  <li>どれでも分からないときは 128,000 トークンとみなし、警告を出す</li>
+</ul>
+
+<p>警告が出たときや、実際と合っていないときは、設定ファイルの <code>model.context_length</code> に正しい値を書きます。</p>
+
+<h3>選べるモデルを絞る</h3>
+
+<pre data-file="~/.hermes/config.yaml"><code class="language-yaml">bedrock:
+  discovery:
+    enabled: true
+    provider_filter: ["anthropic", "amazon"]   # 一覧に出す提供元
+    refresh_interval: 3600                     # 一覧を覚えておく秒数</code></pre>
+
+<h2>確かめ方とつまずきやすい点</h2>
+
+<p>まず診断のコマンドを実行します。AWS の認証情報があるか、boto3 が入っているか、Bedrock に届くか、そのリージョンで使えるモデルがいくつあるかを確かめてくれます。</p>
+
+<pre><code class="language-bash">hermes doctor</code></pre>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>症状</th><th>原因と対処</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>認証情報が見つからない</th><td>上の順番のどれにも当たっていない。<code>aws configure</code> を実行するか、動かしているマシンに IAM ロールを付ける</td></tr>
+      <tr><th>オンデマンドでは呼べない、というエラー</th><td>接頭辞なしのモデル ID を使っている。推論プロファイルの ID にする</td></tr>
+      <tr><th><code>ThrottlingException</code></th><td>モデルごとの呼び出しの上限に当たった。自動で再試行される。続くならクォータの引き上げを申請する</td></tr>
+      <tr><th><code>AccessDeniedException</code></th><td>IAM の権限が足りない、またはそのモデルがアカウントで使える状態になっていない（一般的な原因。Hermes Agent のガイドには載っていない）</td></tr>
+      <tr><th>Guardrails が効いていない</th><td>OpenAI 互換のエンドポイントを通る経路になっていないかを確かめる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>チャットから使う場合も同じ設定</h3>
+
+<p>ゲートウェイ（Telegram や Slack などとつなぐ常駐プロセス）も、同じ設定ファイルを読みます。プロバイダーを Bedrock にしてからゲートウェイを起動すれば、チャットからの依頼も Bedrock のモデルで処理されます。</p>
+
+<pre><code class="language-bash">hermes gateway setup
+hermes gateway start</code></pre>
+
+<h2>動かす場所の選び方</h2>
+
+<p>プロバイダーを Bedrock にするだけなら、Hermes Agent をどこで動かしても構いません。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>動かす場所</th><th>認証</th><th>向いている場面</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>手元のマシン</th><td>AWS CLI のサインイン</td><td>まず試す。作業中だけ使う</td></tr>
+      <tr><th>EC2 などの常駐サーバー</th><td>インスタンスの IAM ロール</td><td>チャットからいつでも話しかけたい。メモリとスキルを育てたい</td></tr>
+      <tr><th>AgentCore Runtime</th><td>実行ロール</td><td>複数人に、互いに隔離して使わせたい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>公式ガイドは、EC2 と IAM ロールを CloudFormation でまとめて作るサンプル（コミュニティが公開しているもの）も紹介しています。AgentCore Runtime に載せる構成は、チャットの受け口や状態の保存を本体の外に出す必要があり、作りが大きく変わります。AgentCore そのものは「<a href="../bedrock-agentcore/">Amazon Bedrock AgentCore</a>」を参照してください。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Hermes Agent は Bedrock に正式に対応している。<code>hermes model</code> で選ぶか、設定ファイルに <code>provider: bedrock</code> と書く</li>
+  <li>認証は AWS の認証情報をそのまま使う。IAM ロールを付けたマシンで動かせば、鍵をどこにも書かずに済む</li>
+  <li>モデル ID は、<code>us.</code> や <code>global.</code> の付いた推論プロファイルの ID を使う</li>
+  <li>内部では、Claude は Anthropic の SDK の Bedrock 用クライアント、接頭辞なしの OpenAI のモデルは OpenAI 互換のエンドポイント、それ以外は Converse API と、経路が自動で分かれる</li>
+  <li>Guardrails は設定ファイルに書けば全部の呼び出しに付く。ただし OpenAI 互換のエンドポイントの経路には付かない</li>
+  <li>うまく動かないときは、まず <code>hermes doctor</code> を実行する</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://hermes-agent.nousresearch.com/docs/guides/aws-bedrock">Hermes Agent 公式ドキュメント：AWS Bedrock</a></li>
+  <li><a href="https://hermes-agent.nousresearch.com/docs/integrations/providers">Hermes Agent 公式ドキュメント：プロバイダーの一覧</a></li>
+  <li><a href="https://github.com/NousResearch/hermes-agent">NousResearch/hermes-agent</a>（本体。Bedrock の実装は <code>agent/bedrock_adapter.py</code> など）</li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/guardrails.html">Amazon Bedrock ユーザーガイド：Guardrails</a></li>
+  <li><a href="https://docs.aws.amazon.com/bedrock/latest/userguide/bedrock-mantle.html">Amazon Bedrock ユーザーガイド：bedrock-mantle のエンドポイント</a></li>
+</ul>

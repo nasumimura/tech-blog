@@ -1,0 +1,380 @@
+<!--
+title: Hermes Agent のアーキテクチャと選ぶ理由：Strands Agents で作る場合との判断基準
+date: 2026-12-17
+tags: [ai-agent, llm]
+cover: robot, gear, balance-scale
+summary: できあがったエージェント Hermes Agent の中の作り（入口・ループ・プロンプト・ツール・状態・学習のループ）を整理し、何が利点で何と引き換えになるかをまとめる。Strands Agents で自分で作る場合とどう判断して選ぶか、AWS で複数人が使う場合の考え方まで。
+-->
+<p>AI エージェントを用意する方法は、できあがったものを使うか、SDK で自分で作るかに分かれます。Hermes Agent は前者、Strands Agents は後者の代表です。この記事では、Hermes Agent が中でどう動いているかを整理したうえで、選ぶ利点と引き換えになるもの、Strands Agents で作る場合との判断基準、複数人で使う場合の考え方をまとめます。</p>
+
+<p>内容は 2026 年 12 月時点の、両者の公式ドキュメントと README を読んで整理したものです。実際に動かして比べたものではありません。Hermes Agent のモデルを Amazon Bedrock にする設定は「<a href="../hermes-agent-bedrock-provider/">Hermes Agent のモデルを Amazon Bedrock にする</a>」にまとめています。</p>
+
+<h2>前提：モデル・ハーネス・動かす場所の 3 層</h2>
+
+<p>エージェントの話は、3 つの層を分けると混乱しません。Hermes Agent も Strands Agents も、真ん中の層の話です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>層</th><th>役割</th><th>例</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>モデル（LLM）</th><td>次の一手を考える頭脳</td><td>Claude、GPT、Nova、Llama</td></tr>
+      <tr><th>ハーネス</th><td>モデルを繰り返し呼び、ツールを実行し、文脈と記憶を管理する本体</td><td>Hermes Agent、Strands Agents で作ったエージェント</td></tr>
+      <tr><th>動かす場所</th><td>ハーネスのプログラムが動く環境</td><td>手元のマシン、サーバー、Amazon Bedrock AgentCore Runtime</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>同じモデルを使っても、ハーネスが違えば、持っているツール、覚えていられること、得意な仕事が変わります。「どのモデルにするか」と「どのハーネスにするか」は別々に決める問題です。</p>
+
+<h2>Hermes Agent の全体像</h2>
+
+<p>Hermes Agent は、Nous Research が MIT ライセンスで公開している、できあがったエージェントです。インストールして設定すれば、コードを書かずに使い始められます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 520" width="400" role="img" aria-label="Hermes Agent の構成。複数の入口が 1 つの AIAgent を呼ぶ。AIAgent はプロンプトの組み立て、プロバイダーの解決、ツールの実行を受け持ち、モデル、ツールの実行環境、状態のファイルを使う" font-family="sans-serif">
+    <defs>
+      <marker id="haa-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="92" rx="12" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="34" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">入口</text>
+    <text x="200" y="56" text-anchor="middle" font-size="13" fill="#1a1a1a">ターミナル（CLI）・デスクトップアプリ</text>
+    <text x="200" y="74" text-anchor="middle" font-size="13" fill="#1a1a1a">ゲートウェイ（チャット）・cron（定期実行）</text>
+    <text x="200" y="92" text-anchor="middle" font-size="13" fill="#1a1a1a">エディタ連携・API サーバー</text>
+    <line x1="200" y1="104" x2="200" y2="132" stroke="#1a1a1a" stroke-width="2" marker-end="url(#haa-arrow)"/>
+    <rect x="10" y="136" width="380" height="170" rx="12" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="200" y="160" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">AIAgent（ループの本体）</text>
+    <rect x="30" y="172" width="340" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="195" text-anchor="middle" font-size="14" fill="#1a1a1a">プロンプトの組み立て・圧縮・キャッシュ</text>
+    <rect x="30" y="214" width="340" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="237" text-anchor="middle" font-size="14" fill="#1a1a1a">プロバイダーの解決（どの API で呼ぶか）</text>
+    <rect x="30" y="256" width="340" height="36" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="279" text-anchor="middle" font-size="14" fill="#1a1a1a">ツールの振り分け・承認の確認</text>
+    <line x1="200" y1="308" x2="200" y2="336" stroke="#1a1a1a" stroke-width="2" marker-end="url(#haa-arrow)"/>
+    <rect x="10" y="340" width="380" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="362" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">モデル</text>
+    <text x="200" y="380" text-anchor="middle" font-size="13" fill="#65717b">各社の API、Amazon Bedrock、手元のモデル</text>
+    <rect x="10" y="398" width="380" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="420" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">ツールの実行環境</text>
+    <text x="200" y="438" text-anchor="middle" font-size="13" fill="#65717b">ターミナル、ブラウザ、Web、ファイル、MCP</text>
+    <rect x="10" y="456" width="380" height="50" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="478" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">状態（~/.hermes/）</text>
+    <text x="200" y="496" text-anchor="middle" font-size="13" fill="#65717b">設定、メモリ、スキル、会話のデータベース</text>
+  </svg>
+  <figcaption>Hermes Agent の構成。入口はいくつもあるが、どれも同じ AIAgent を呼ぶ。</figcaption>
+</figure>
+
+<h3>入口は複数、中心は 1 つ</h3>
+
+<p>設計の柱は、<strong>ループの本体（<code>AIAgent</code> というクラス）を 1 つだけ持ち、入口の違いはその外側で吸収する</strong>ことです。ターミナルから話しても、チャットから話しても、定期実行でも、中で動くエージェントは同じです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>入口</th><th>使い方</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>CLI・デスクトップアプリ</th><td>手元で対話する</td></tr>
+      <tr><th>ゲートウェイ</th><td>Telegram、Slack、Discord などのチャットから話しかける。常駐プロセス</td></tr>
+      <tr><th>cron</th><td>決めた時刻に依頼を実行し、結果をチャットへ届ける</td></tr>
+      <tr><th>エディタ連携（ACP）</th><td>VS Code、Zed、JetBrains の中から使う</td></tr>
+      <tr><th>API サーバー</th><td>OpenAI 互換の HTTP API として、ほかのアプリから呼ぶ</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>1 回の依頼の流れ</h3>
+
+<p><code>AIAgent</code> は、依頼を受け取ると次の手順を繰り返します。</p>
+
+<ol>
+  <li>依頼を会話の履歴に足す</li>
+  <li>システムプロンプトを組み立てる（すでにあれば使い回す）</li>
+  <li>文脈が大きくなりすぎていれば、古いやりとりを要約して詰める</li>
+  <li>プロバイダーに合わせた形式に直して、モデルを呼ぶ</li>
+  <li>モデルがツールを呼ぶよう返してきたら、ツールを実行して結果を履歴に足し、4 に戻る</li>
+  <li>文章の答えが返ってきたら、会話を保存して返す</li>
+</ol>
+
+<p>会話の履歴は、内部ではどのプロバイダーでも同じ形式（OpenAI 互換の形）で持ちます。モデルを呼ぶ直前と直後にだけ、相手の API の形式に変換します。プロバイダーを替えてもループの中身が変わらないのは、このためです。</p>
+
+<p>モデルの呼び出しとツールの実行は、途中で止められます。利用者が新しいメッセージを送ると、進行中の呼び出しを捨てて、新しい依頼に移ります。</p>
+
+<h3>システムプロンプトは 3 段で組み立て、途中で変えない</h3>
+
+<p>システムプロンプトは、変わりにくいものから順に 3 段に並べて作られます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>段</th><th>入るもの</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>安定している部分</th><td>エージェントの人格（<code>SOUL.md</code>）、ツールの使い方の指針</td></tr>
+      <tr><th>文脈</th><td>作業中のプロジェクトにある指示ファイル（<code>AGENTS.md</code> など）</td></tr>
+      <tr><th>変わりやすい部分</th><td>スキルの一覧、メモリ、利用者のプロフィール、日時や実行環境</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>一度作ったシステムプロンプトは、そのセッションの間は変えません。先頭が同じなら、プロバイダー側のプロンプトキャッシュが効いて、料金と待ち時間が下がるためです。セッション中にメモリを書き換えても、プロンプトに反映されるのは次のセッションからになります。</p>
+
+<h3>ツール：登録簿と、実行する場所の切り替え</h3>
+
+<p>ツールは 1 つの登録簿にまとめられ、ツールセットという単位で有効・無効を切り替えます。開発者向けの文書では、70 以上のツールが 28 前後のツールセットに分かれているとされています。</p>
+
+<ul>
+  <li>ターミナルのコマンドを実行する場所は切り替えられる。手元のマシン、Docker、SSH の先、クラウドのサンドボックスなど</li>
+  <li>MCP サーバーをつなぐと、そのツールが加わる</li>
+  <li>別のエージェントを子として起動し、作業を任せるツールがある。子は自分の文脈で働き、要約だけを親に返す</li>
+</ul>
+
+<p>コマンドを実行する前には、危険なパターンに当たらないかを確かめます。既定では、補助のモデルが危険度を判定し、安全なら通し、明らかに危険なら止め、迷うものは利用者に聞きます。定期実行のように人がいない場面では、既定で拒否されます。</p>
+
+<h3>状態はローカルのファイル</h3>
+
+<p>設定、メモリ、スキル、会話の記録は、すべてホームディレクトリの <code>~/.hermes/</code> の下に置かれます。会話は SQLite のデータベースに保存され、全文検索（FTS5）で探せます。</p>
+
+<p>プロファイルを分けると、設定もメモリも会話も別々になり、複数のエージェントを同時に動かせます。ただし、1 つのプロファイルを 2 つのプロセスで同時に使うことは想定されていません。</p>
+
+<h3>外部のメモリにつなぐ口はあるが、置き換えにはならない</h3>
+
+<p>メモリには、外部のメモリサービスをつなぐプラグインのしくみがあります。有効にすると、依頼のたびに関連する記憶を取り出し、応答のあとに会話を送り、組み込みのメモリへの書き込みも外部へ写します。同時に有効にできるのは 1 つだけです。</p>
+
+<ul>
+  <li>外部のメモリは追加で動く。組み込みの <code>MEMORY.md</code> と <code>USER.md</code> は常に動き続ける</li>
+  <li>人格のファイル（<code>SOUL.md</code>）は記憶ではなく設定で、<code>~/.hermes/</code> の直下からだけ読まれる。外部のサービスから読むしくみはない</li>
+  <li>スキルも別のしくみで、ファイルのまま</li>
+</ul>
+
+<p>公式ドキュメントに載っている対応先は Honcho、Mem0 など 8 種類です（2026 年 12 月時点）。Amazon Bedrock AgentCore の Memory は入っていません。プラグインは自作できるので、つなぐこと自体は可能です。</p>
+
+<h2>学習のループ：メモリ・スキル・セッションの検索</h2>
+
+<p>Hermes Agent のいちばんの特徴は、使った経験を次に生かすしくみです。3 つの部品が役割を分けています。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>部品</th><th>覚えるもの</th><th>いつ読まれるか</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>メモリ</th><td>短い事実。環境のこと、利用者の好み（<code>MEMORY.md</code> と <code>USER.md</code>）</td><td>毎回。セッションの最初にシステムプロンプトへ入る</td></tr>
+      <tr><th>スキル</th><td>長い手順。うまくいった作業のやり方</td><td>必要なときだけ。一覧だけが常に見え、中身は使うときに読み込む</td></tr>
+      <tr><th>セッションの検索</th><td>過去の会話そのもの</td><td>エージェントが必要だと判断したときに検索する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="学習のループ。作業をし、うまくいったやり方や分かった事実をメモリとスキルに書き、次のセッションの最初に読み込み、また作業をする" font-family="sans-serif">
+    <defs>
+      <marker id="haa-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="90" y="10" width="250" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="215" y="34" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">作業をする</text>
+    <text x="215" y="54" text-anchor="middle" font-size="13" fill="#65717b">ツールを使って依頼をこなす</text>
+    <line x1="215" y1="68" x2="215" y2="98" stroke="#1a1a1a" stroke-width="2" marker-end="url(#haa-arrow2)"/>
+    <rect x="90" y="102" width="250" height="74" rx="10" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2.5"/>
+    <text x="215" y="126" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">書き残す</text>
+    <text x="215" y="146" text-anchor="middle" font-size="13" fill="#65717b">分かった事実はメモリへ</text>
+    <text x="215" y="164" text-anchor="middle" font-size="13" fill="#65717b">うまくいった手順はスキルへ</text>
+    <line x1="215" y1="178" x2="215" y2="208" stroke="#1a1a1a" stroke-width="2" marker-end="url(#haa-arrow2)"/>
+    <rect x="90" y="212" width="250" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="215" y="236" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">手入れをする</text>
+    <text x="215" y="256" text-anchor="middle" font-size="13" fill="#65717b">使われないスキルの整理・統合</text>
+    <line x1="215" y1="270" x2="215" y2="300" stroke="#1a1a1a" stroke-width="2" marker-end="url(#haa-arrow2)"/>
+    <rect x="90" y="304" width="250" height="56" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="215" y="328" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">次のセッションで読み込む</text>
+    <text x="215" y="348" text-anchor="middle" font-size="13" fill="#65717b">メモリとスキルの一覧</text>
+    <path d="M90 332 H40 V38 H86" fill="none" stroke="#1a1a1a" stroke-width="2" marker-end="url(#haa-arrow2)"/>
+  </svg>
+  <figcaption>学習のループ。書き残したものは、次のセッションから効き始める。</figcaption>
+</figure>
+
+<h3>メモリは小さく保つ</h3>
+
+<p>メモリには文字数の上限があります（<code>MEMORY.md</code> は 2,200 文字、<code>USER.md</code> は 1,375 文字）。毎回システムプロンプトに入るので、大きくするとすべての依頼が重くなるためです。上限を超える書き込みはエラーになり、エージェントが自分で古い項目をまとめたり消したりして空きを作ります。</p>
+
+<h3>スキルは段階的に読み込む</h3>
+
+<p>スキルは、名前と短い説明の一覧だけがシステムプロンプトに入ります。中身は、エージェントが「このスキルを使う」と決めたときに初めて読み込まれます。スキルが増えても、ふだんの依頼が重くならない作りです。</p>
+
+<p>エージェントは、手順の多い作業をやり遂げたあとに、そのやり方をスキルとして保存するよう指示されています。使っている途中で手順が古いと分かれば、その場で直します。</p>
+
+<h3>たまったスキルの手入れ</h3>
+
+<p>スキルを作り続けると、似たものが増えて一覧が濁ります。そこで、キュレーターと呼ばれる裏方の処理が、エージェントが作ったスキルの使われ方を記録し、長く使われないものを古い扱いにして保管場所へ移し、似たものの統合を提案します。既定では、前回から 7 日以上たち、かつ 2 時間以上使われていないときに動きます。</p>
+
+<div class="note warn">
+  <p>このループは、セッションの区切りがあって初めて回ります。チャットでは 1 つの会話が長く続きがちなので、作業の区切りで <code>/new</code> を実行して新しいセッションにすることが勧められています。また、小さいモデルは「保存した」と答えながら実際にはメモリのツールを呼んでいないことがあります。</p>
+</div>
+
+<h2>Hermes Agent を選ぶ利点と、引き換えになるもの</h2>
+
+<h3>利点</h3>
+
+<ul>
+  <li>作らなくてよい。ループ、文脈の圧縮、プロンプトキャッシュ、多数のツール、承認のしくみが最初から入っている</li>
+  <li>使うほど自分の環境に合っていく。メモリとスキルがたまり、同じ説明を繰り返さなくて済むようになる</li>
+  <li>入口がそろっている。チャットとの接続や定期実行は、自分で作ると手間のかかる部分</li>
+  <li>モデルを選ばない。プロバイダーを替えても同じ使い方ができ、手元のモデルも使える</li>
+  <li>コードを書かずに広げられる。スキル、MCP サーバー、プラグイン、人格のファイルで調整する</li>
+</ul>
+
+<h3>引き換えになるもの</h3>
+
+<ul>
+  <li>ループの中身は自分のものではない。動きを細かく決めたいときは、設定や拡張の範囲でしかできない</li>
+  <li>できることが広い。ターミナルもファイルも Web も触れるので、何を任せるかと、動かす場所の権限を自分で絞る必要がある</li>
+  <li>動きが利用者ごとに変わっていく。メモリとスキルで育つ分、同じ依頼に同じ答えを返させたい用途には向かない</li>
+  <li>1 人（1 つのプロファイル）が 1 か所で使う前提。多数の利用者を 1 つの仕組みで隔離してさばく作りではない</li>
+  <li>更新が速い。内部の構成が変わるので、中に手を入れた改造は追従が大変になる</li>
+</ul>
+
+<h2>Strands Agents で作る場合との違い</h2>
+
+<p>Strands Agents は、AWS が公開しているオープンソースの SDK です。公式の説明は「自分でエージェントのループを書くことになりそうなときに選ぶもの」で、自分のプログラムの中で動きます。</p>
+
+<p>2026 年 12 月時点では、部品だけでなく、組み立て済みのエージェントも用意されています。<code>create_harness()</code> を呼ぶと、シェル、ファイル操作、Web、文脈の管理、セッション、メモリ、スキルを備えたエージェントが返ります。つまり「Strands は一から作るもの」とは言えなくなっています。</p>
+
+<pre><code class="language-python">from strands_harness import create_harness
+
+agent = create_harness()      # 既定のツール・メモリ・セッションが付いたエージェント
+agent("このリポジトリでいちばん遅いテストを探して、理由を説明して")</code></pre>
+
+<p>それでも、2 つは目指しているものが違います。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>観点</th><th>Hermes Agent</th><th>Strands Agents</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>正体</th><td>インストールして使うアプリケーション</td><td>自分のプログラムに組み込むライブラリ</td></tr>
+      <tr><th>使い始め</th><td>設定だけ</td><td>数行のコードから。そのあと自分で組み立てる</td></tr>
+      <tr><th>入口</th><td>CLI、チャット、定期実行、エディタ連携が付属</td><td>自分のアプリが入口。チャット連携や定期実行は自分で用意する</td></tr>
+      <tr><th>ループの制御</th><td>設定と拡張の範囲で</td><td>フックで各段階に割り込める。返ってくるのはふつうのオブジェクトで、すべて差し替えられる</td></tr>
+      <tr><th>ツールの制限</th><td>ツールセットの有効・無効と、危険なコマンドの承認</td><td>持たせるツールを自分で決める。呼び出しをポリシーで止めるしくみがある</td></tr>
+      <tr><th>経験から育つしくみ</th><td>スキルの自動作成と手入れまで含めて作り込まれている</td><td>メモリとスキルはある。どう育てるかは自分で設計する</td></tr>
+      <tr><th>クラウドへの載せやすさ</th><td>常駐とローカルのファイルが前提。載せるには工夫が要る</td><td>依頼ごとに動く作りにしやすい。セッションの保存先も差し替えられる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>どう判断するか</h2>
+
+<p>「Strands で作り込むくらいなら Hermes Agent のほうがよいのか」という問いの答えは、<strong>作り込もうとしているものが、Hermes Agent がすでに持っているものと重なるかどうか</strong>で決まります。</p>
+
+<h3>4 つの問い</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>問い</th><th>Hermes Agent 寄り</th><th>Strands Agents 寄り</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>誰が使うか</th><td>自分、または顔の見える少人数</td><td>多数の利用者、顧客</td></tr>
+      <tr><th>何をさせるか</th><td>決まっていない。調べ物も作業も何でも</td><td>決まっている。特定の業務の手順</td></tr>
+      <tr><th>どこから使うか</th><td>チャットやターミナルから直接</td><td>自分のアプリや業務の流れの中から</td></tr>
+      <tr><th>動きをどこまで縛るか</th><td>任せてよい。育っていくほうがよい</td><td>使うツールも手順も決めたい。あとから説明できる必要がある</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>典型的な場面</h3>
+
+<ul>
+  <li>自分の作業の相棒が欲しい。チャットから頼み、定期的に報告させたい → Hermes Agent。同じものを Strands Agents で作ると、ゲートウェイ、定期実行、スキルを育てるしくみを自分で書くことになる</li>
+  <li>問い合わせへの回答や社内手続きなど、決まった業務を多くの人に提供したい → Strands Agents。必要なツールだけを持たせ、権限を絞り、動きを追えるようにする</li>
+  <li>既存のアプリにエージェントの機能を足したい → Strands Agents。ライブラリとして組み込める</li>
+  <li>まず試して感触を知りたい → どちらでもよい。Hermes Agent はインストールだけ、Strands Agents は組み立て済みのエージェントを数行で動かせる</li>
+</ul>
+
+<h3>迷ったときの目安</h3>
+
+<p>書こうとしているコードの中身を見ます。チャットとの接続、定期実行、記憶のしくみといった「アシスタントの土台」を書くことになるなら、それは Hermes Agent がすでに持っているものです。業務の手順、社内のデータとの接続、権限の制御といった「自分たちにしかない部分」を書くことになるなら、土台が薄く、差し替えの効く Strands Agents のほうが合います。</p>
+
+<p>両方を使う形もあります。Hermes Agent は MCP サーバーをツールとして使えるので、業務に固有の処理は MCP サーバーとして別に作り、Hermes Agent からつなぐことができます。</p>
+
+<h2>AWS で複数人が使う場合</h2>
+
+<p>複数人で使うときは、まず「各自が自分のエージェントを持つ」のか、「1 つの仕組みを皆で使う」のかを決めます。この 2 つで、合うハーネスが変わります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th></th><th>各自が自分のものを持つ</th><th>1 つの仕組みを皆で使う</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>形</th><td>1 人に 1 台、または 1 人に 1 つのプロファイル</td><td>共通のサービスに、利用者が依頼を送る</td></tr>
+      <tr><th>状態の分け方</th><td>最初から分かれている</td><td>利用者ごとに分けるしくみが要る</td></tr>
+      <tr><th>管理の手間</th><td>人数分の環境を面倒みる</td><td>1 か所で済む</td></tr>
+      <tr><th>合うハーネス</th><td>Hermes Agent をそのまま使える</td><td>Strands Agents で作るほうが無難</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h3>共通のサービスにするなら Strands Agents が無難な理由</h3>
+
+<p>共通のサービスに必要なものが、<strong>Hermes Agent の前提（1 人が 1 か所で、ローカルのファイルに記憶をためる）と逆向き</strong>だからです。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr><th>必要なこと</th><th>Hermes Agent</th><th>Strands Agents</th></tr>
+    </thead>
+    <tbody>
+      <tr><th>利用者ごとに状態を分ける</th><td>利用者ごとに <code>~/.hermes/</code> に当たる場所を用意し、ファイルの退避と復元を自分で作る</td><td>セッションやメモリの保存先を差し替えられる</td></tr>
+      <tr><th>記憶をクラウド側で管理する</th><td>外部のメモリは追加でしか動かず、AgentCore の Memory 用の既製のプラグインは見当たらない</td><td>保存先を自分で選んで組める</td></tr>
+      <tr><th>使えるツールを絞る</th><td>ターミナルもファイルも触れる汎用型。絞るのは自分の仕事</td><td>持たせるツールを最初から決める。呼び出しをポリシーで止めるしくみがある</td></tr>
+      <tr><th>依頼のときだけ動かす</th><td>常駐が前提。チャットとの接続や定期実行を外に出す工夫が要る</td><td>依頼ごとに動く作りにしやすい</td></tr>
+      <tr><th>動きを説明できる</th><td>メモリとスキルで利用者ごとに変わっていく</td><td>自分で決めた流れなので追いやすい</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>Hermes Agent を AgentCore Runtime のような「依頼のときだけ動き、終わると中身が消える」場所に載せることはできます。ただしその場合、モデルの呼び先、チャットの受け口、状態の保存を本体の外側で作り直すことになり、継ぎ目が増えます。</p>
+
+<h3>Hermes Agent を複数人で使ってよい場合</h3>
+
+<ul>
+  <li>人数が少なく、各自が自分専用のアシスタントを持てば足りる。1 人 1 台か、1 人 1 プロファイルで動かす</li>
+  <li>欲しいものが「何でも頼める、育つアシスタント」そのもの。共通化より、各自に合っていくことのほうが大事</li>
+</ul>
+
+<p>プロファイルを分ければ、設定、メモリ、スキル、会話、人格のファイルが利用者ごとに別になります。モデルは全員 Amazon Bedrock から借り、誰がどのモデルを呼べるかは IAM で決める、という組み合わせにできます。</p>
+
+<div class="note">
+  <p>Strands Agents の保存先の差し替えやすさは、公式の README とドキュメントの記載にもとづきます。AgentCore の Memory と実際につないで確かめたものではありません。</p>
+</div>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Hermes Agent も Strands Agents もハーネスの層の話で、モデルの選択とは別に決める</li>
+  <li>Hermes Agent は、1 つのループの本体（<code>AIAgent</code>）を、CLI・チャット・定期実行・エディタ・API という複数の入口から呼ぶ作り</li>
+  <li>システムプロンプトは 3 段で組み立て、セッション中は変えない。プロンプトキャッシュを効かせるため</li>
+  <li>メモリ（短い事実・毎回読む）、スキル（長い手順・必要なときだけ読む）、セッションの検索の 3 つで、経験を次に生かす</li>
+  <li>利点は、アシスタントの土台を作らずに手に入り、使うほど育つこと。引き換えは、ループを自分で決められないことと、1 人が 1 か所で使う前提であること</li>
+  <li>Strands Agents は自分のプログラムに組み込むライブラリ。組み立て済みのエージェントもあるが、入口と育て方は自分で設計する</li>
+  <li>判断は、誰が使うか、何をさせるか、どこから使うか、動きをどこまで縛るかで決める</li>
+  <li>複数人で使うなら、各自が自分のものを持つ形は Hermes Agent のまま、1 つの仕組みを皆で使う形は Strands Agents で作るほうが無難</li>
+</ul>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://github.com/NousResearch/hermes-agent">NousResearch/hermes-agent</a></li>
+  <li><a href="https://hermes-agent.nousresearch.com/docs/developer-guide/architecture">Hermes Agent 公式ドキュメント：Architecture</a>（エージェントループ、プロンプトの組み立て、ツールの文書への入口）</li>
+  <li><a href="https://hermes-agent.nousresearch.com/docs/user-guide/features/memory">Hermes Agent 公式ドキュメント：Memory</a></li>
+  <li><a href="https://hermes-agent.nousresearch.com/docs/user-guide/features/skills">Hermes Agent 公式ドキュメント：Skills</a></li>
+  <li><a href="https://hermes-agent.nousresearch.com/docs/user-guide/security">Hermes Agent 公式ドキュメント：Security</a></li>
+  <li><a href="https://github.com/strands-agents/harness-sdk">strands-agents/harness-sdk</a>（Strands Agents の SDK と、組み立て済みのエージェント）</li>
+  <li><a href="https://strandsagents.com/">Strands Agents 公式ドキュメント</a></li>
+</ul>
