@@ -1,0 +1,276 @@
+<!--
+title: 第一原理思考とは：類推ではなく、確かな事実から組み立てる考え方
+date: 2026-12-17
+tags: [thinking, problem-solving]
+cover: brick, rocket, battery
+series: 第一原理思考
+order: 1
+summary: 第一原理思考（first principles thinking）を体系的に整理する。定義、類推との違い、イーロン・マスクの実例（バッテリー、ロケット、Starship の材料）、そこから生まれた idiot index と 5 ステップの手順、アリストテレスまでさかのぼる由来、限界をまとめる。
+-->
+<p>第一原理思考（first principles thinking）は、問題を「確かだと言える基本的な事実」まで分解し、その事実だけを材料にして答えを組み立て直す考え方です。物理学の考え方を事業や日常の問題に当てはめたもので、イーロン・マスクが自分の考え方として繰り返し説明したことで広く知られるようになりました。「ほかの例をまねて少し変える」類推での考え方と対になります。</p>
+
+<p>この記事では、定義、類推との違い、由来、実例、そこから生まれた道具、限界の順に整理します。自分の問題に使うときの具体的な手順は、「<a href="../first-principles-thinking-practice/">第一原理思考の使い方：分解し、事実と思い込みを仕分け、組み立て直す</a>」に分けました。</p>
+
+<h2>定義：確かな事実まで分解して、そこから組み立てる</h2>
+
+<p>ふだん私たちは類推で考えています。前にやったことに似ているから、ほかの人がやっているから、という理由で物事を決めます。第一原理思考はこれと逆の方向から考えます。物事を最も基本的な真実まで煮詰め、「何が確かに正しいと言えるか」を問い、そこから積み上げます（boil things down to their fundamental truths and reason up from there）。</p>
+
+<p>この考え方には 3 つの動作が含まれています。前提を疑うこと、確かな事実まで分解すること、事実から組み立て直すことです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 560" width="400" role="img" aria-label="類推で考える流れと第一原理で考える流れの比較。類推は、すでにある例を探し、少し変えて、既存に近い答えを得る。第一原理は、前提を疑い、確かな事実まで分解し、事実から組み立てて、前提に縛られない答えを得る" font-family="sans-serif">
+    <defs>
+      <marker id="fpt-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
+    </defs>
+
+    <text x="20" y="26" font-size="15" font-weight="700" fill="#1a1a1a">類推で考える</text>
+    <rect x="20" y="38" width="360" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="65" text-anchor="middle" font-size="14" fill="#1a1a1a">すでにある例を探す</text>
+    <line x1="200" y1="82" x2="200" y2="104" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fpt-arrow)"/>
+    <rect x="20" y="106" width="360" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="133" text-anchor="middle" font-size="14" fill="#1a1a1a">その例を少し変える</text>
+    <line x1="200" y1="150" x2="200" y2="172" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fpt-arrow)"/>
+    <rect x="20" y="174" width="360" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="201" text-anchor="middle" font-size="14" fill="#1a1a1a">既存のものに近い答え</text>
+    <text x="200" y="240" text-anchor="middle" font-size="13" fill="#65717b">速くて楽。前提はそのまま引き継ぐ</text>
+
+    <line x1="20" y1="262" x2="380" y2="262" stroke="#65717b" stroke-width="1" stroke-dasharray="4 4"/>
+
+    <text x="20" y="296" font-size="15" font-weight="700" fill="#1a1a1a">第一原理で考える</text>
+    <rect x="20" y="308" width="360" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="335" text-anchor="middle" font-size="14" fill="#1a1a1a">前提を書き出して疑う</text>
+    <line x1="200" y1="352" x2="200" y2="374" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fpt-arrow)"/>
+    <rect x="20" y="376" width="360" height="44" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="403" text-anchor="middle" font-size="14" fill="#1a1a1a">確かな事実まで分解する</text>
+    <line x1="200" y1="420" x2="200" y2="442" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fpt-arrow)"/>
+    <rect x="20" y="444" width="360" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="471" text-anchor="middle" font-size="14" fill="#1a1a1a">事実だけを材料に組み立て直す</text>
+    <text x="200" y="512" text-anchor="middle" font-size="13" fill="#65717b">遅くて大変。前提に縛られない答えが出る</text>
+    <text x="200" y="534" text-anchor="middle" font-size="13" fill="#65717b">ことがある</text>
+  </svg>
+  <figcaption>類推と第一原理の違い。分かれ目は、既存の例から始めるか、確かな事実から始めるか。</figcaption>
+</figure>
+
+<h3>「第一原理」は物理法則だけを指すわけではない</h3>
+
+<p>この文脈での第一原理は「これ以上疑う必要のない出発点」のことです。物理法則のほか、材料の市場価格、製品に必要な機能、法律のような、調べれば確かめられる事実が含まれます。</p>
+
+<p>逆に、第一原理に含めないものは「業界ではこうする」「前回こうだった」「専門家がそう言っている」という種類の情報です。これらは正しいことも多いのですが、なぜそうなのかを確かめるまでは前提として扱いません。</p>
+
+<h2>類推との違い</h2>
+
+<p>類推で考えるとは、ほかの人がやっていることを、少し変えてまねることです。2 つの考え方を並べると次のようになります。</p>
+
+<div class="table-wrap"><table>
+<thead><tr><th></th><th>類推で考える</th><th>第一原理で考える</th></tr></thead>
+<tbody>
+<tr><th>出発点</th><td>似た例、過去の実績、業界の相場</td><td>物理法則、材料費、必要な機能などの確かめられる事実</td></tr>
+<tr><th>問い</th><td>ほかはどうしているか</td><td>何が確かに正しいと言えるか</td></tr>
+<tr><th>かかる手間</th><td>小さい</td><td>大きい（調べる、計算する）</td></tr>
+<tr><th>得られる答え</th><td>既存のものの改良</td><td>前提ごと変えた別の案が出ることがある</td></tr>
+<tr><th>外れ方</th><td>例に含まれていた思い込みを引き継ぐ</td><td>事実の見落としや計算違いで大きく外す</td></tr>
+</tbody>
+</table></div>
+
+<h3>類推が悪いわけではない</h3>
+
+<p>類推は劣った考え方ではありません。速く、たいていは十分に正確で、人生の大半は類推で考えて問題なく進みます。日常のすべてを第一原理で考えることは、頭を使いすぎるので現実にはできません。マスク自身もそう述べています。</p>
+
+<p>つまり「いつも第一原理で考えよ」という話ではありません。<strong>新しいことをやるとき、あるいは既存のやり方が大きく外れていそうなときに、第一原理に切り替える</strong>、という使い分けの話です。</p>
+
+<h2>由来：アリストテレスから物理学まで</h2>
+
+<p>第一原理という考え方はマスクの発明ではなく、哲学、数学、物理学に長い歴史があります。</p>
+
+<h3>アリストテレスの「第一原理」</h3>
+
+<p>古代ギリシャの哲学者アリストテレスは、ものごとの出発点をアルケー（archē、始まり・原理）と呼びました。『形而上学』第 5 巻（1013a）では、原理に共通する性質を「ものがそこから存在し、生じ、あるいは知られる、最初のもの」とまとめています。</p>
+
+<p>アリストテレスの考えでは、知識は証明の連鎖でできていますが、連鎖はどこかで止まる必要があります。その止まる場所、つまりほかの何かから証明されない出発点が第一原理です。</p>
+
+<h3>数学の公理と、物理学の「第一原理計算」</h3>
+
+<p>同じ構造は数学にあります。ユークリッドの『原論』は、少数の公理と公準を置き、そこからすべての定理を証明していきます。17 世紀の哲学者デカルトは、疑えるものをすべて疑い、疑えないものだけを土台にして知識を組み立て直そうとしました。</p>
+
+<p>物理学や化学では、実験で合わせ込んだ経験的な数値を使わず、基本法則だけから計算することを「第一原理計算（ab initio 計算）」と呼びます。マスクが言う「物理学の考え方」は、この流儀を指しています。</p>
+
+<p>マスクがしたことは、この考え方を事業のコストの問題に当てはめ、「材料費と完成品の値段の差を見る」という誰にでも分かる形の例で広めたことです。</p>
+
+<h2>実例：材料まで分解して、完成品の値段と比べる</h2>
+
+<p>よく知られた実例は、イーロン・マスクによるものです。どれも同じ形をしています。「高い」「無理だ」と言われているものを材料まで分解し、材料の値段と完成品の値段の差を見る、という形です。</p>
+
+<h3>バッテリー：材料に分けて市場価格を調べる</h3>
+
+<p>2012 年ごろ、電気自動車のバッテリーパックについては「とても高く、これからも高いままだ。これまで 1 kWh あたり 600 ドルしたのだから、将来も大して下がらない」と言われていました。これは過去の価格から将来を決めているので、類推です。</p>
+
+<p>第一原理ではこう問い直します。バッテリーは何でできているか。コバルト、ニッケル、アルミニウム、炭素、セパレーター用のポリマー、それを収める鋼の缶です。これらをロンドン金属取引所（LME）で買ったらいくらになるかを調べると、1 kWh あたり 80 ドル程度でした。</p>
+
+<figure>
+  <svg viewBox="0 0 400 290" width="400" role="img" aria-label="バッテリーの例。当時のバッテリーパックの価格は 1 キロワット時あたり約 600 ドル。材料を市場で買った場合は約 80 ドル。差の約 520 ドルは材料を電池の形にするまでの費用で、ここに工夫の余地がある" font-family="sans-serif">
+    <text x="20" y="28" font-size="14" fill="#1a1a1a">当時のパック価格（1 kWh あたり）</text>
+    <rect x="20" y="40" width="360" height="40" rx="4" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="66" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">約 600 ドル</text>
+
+    <text x="20" y="120" font-size="14" fill="#1a1a1a">材料を市場で買った場合</text>
+    <rect x="20" y="132" width="48" height="40" rx="4" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="80" y="158" font-size="15" font-weight="700" fill="#1a1a1a">約 80 ドル</text>
+
+    <line x1="68" y1="196" x2="380" y2="196" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="68" y1="188" x2="68" y2="204" stroke="#1a1a1a" stroke-width="1.5"/>
+    <line x1="380" y1="188" x2="380" y2="204" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="224" y="228" text-anchor="middle" font-size="13" fill="#1a1a1a">差の約 520 ドルは材料費ではない</text>
+    <text x="224" y="250" text-anchor="middle" font-size="13" fill="#65717b">材料を電池の形にするまでの費用</text>
+    <text x="224" y="270" text-anchor="middle" font-size="13" fill="#65717b">＝ 工夫で減らせるかもしれない部分</text>
+  </svg>
+  <figcaption>バッテリーの例（数字は 2012 年ごろの概算）。</figcaption>
+</figure>
+
+<p>結論は「80 ドルで作れる」ではありません。高い理由は材料ではなく、材料を電池の形にまとめる方法にあるので、そこをうまく工夫すれば、誰もが思っているよりずっと安くできる、という見通しです。</p>
+
+<p>その後、価格は実際に下がりました。BloombergNEF の調査では、2025 年のパックの平均価格は 1 kWh あたり 108 ドルで、2012 年ごろの 600 ドルの 5 分の 1 以下です。「これからも大して下がらない」という類推は外れ、材料費に近づく余地があるという見立ては当たりました。</p>
+
+<p>ただし、80 ドルは材料費の概算で、108 ドルは実際に取引されたパックの価格なので、同じものの比較ではありません。値下がりは業界全体の量産と改良の積み重ねによるもので、1 社の考え方だけの成果でもありません。</p>
+
+<h3>ロケット：材料費は価格の約 2%</h3>
+
+<p>同じ分解をロケットに当てはめます。ロケットは何でできているか。航空宇宙グレードのアルミニウム合金に、チタン、銅、炭素繊維が少しです。それらの材料を市場で買うと、当時のロケットの一般的な価格の約 2% にしかなりませんでした（2012 年ごろの概算）。</p>
+
+<p>自動車（Tesla）では材料費が価格のおよそ 20〜25% なので、ロケットの比率は大きな機械製品として異常です。推進剤の費用も、Falcon 9 で全体の約 0.3% にすぎません。高い理由が材料でも燃料でもないなら、作り方と、1 回で捨てるという使い方に理由がある、というのが SpaceX の出発点です。</p>
+
+<p>きっかけは 2002 年ごろのロシア訪問です。マスクは既存のロケットを買おうとしましたが、価格が折り合いませんでした。その帰りの飛行機で、材料と製造の費用を積み上げた表計算を同行者に見せ、「自分たちで作れると思う」と言ったとされます。こうして、材料を買って部品の大半を自社で作る SpaceX が始まりました。</p>
+
+<h3>Starship：炭素繊維からステンレス鋼へ</h3>
+
+<p>SpaceX は大型ロケット Starship の機体を、当初の計画だった炭素繊維の複合材からステンレス鋼に切り替えました。切り替えを決めたのは 2018 年ごろです。</p>
+
+<p>「先端的なロケットには軽い炭素繊維」という前提をいったん外し、必要な性質と費用で比べ直した、というのが要点です。比較は次のとおりです（数字は 2019 年時点の概算）。</p>
+
+<div class="table-wrap"><table>
+<thead><tr><th></th><th>炭素繊維</th><th>ステンレス鋼</th></tr></thead>
+<tbody>
+<tr><th>材料の価格</th><td>1 kg あたり 135 ドル。加工で約 35% が端材になり、実質 200 ドル近い</td><td>1 kg あたり約 3 ドル</td></tr>
+<tr><th>極低温での性質</th><td>もろくなりやすい</td><td>強度が上がる</td></tr>
+<tr><th>高温への耐性</th><td>定常的に耐えられるのは約 150 ℃（300 °F）まで</td><td>はるかに高い温度に耐える</td></tr>
+</tbody>
+</table></div>
+
+<p>ステンレス鋼は重いので、単純に重さだけで比べると不利です。極低温の推進剤を入れるタンクとしての強度と、大気圏再突入の熱に耐えるための断熱の軽減まで含めて計算すると、結果が逆転します。</p>
+
+<h2>道具：考え方を日々の作業に落としたもの</h2>
+
+<p>マスクの会社では、この考え方が日々の設計や製造で使える形の道具になっています。代表的なものが 2 つあります。</p>
+
+<h3>idiot index：完成品の値段と材料費の比</h3>
+
+<p>idiot index は、ある部品の完成品としての費用を、その原材料の費用で割った比です。バッテリーやロケットの例でやっていた計算に、そのまま名前を付けたものと言えます。</p>
+
+<p>比が大きい部品は、設計が複雑すぎるか、作り方に無駄があると疑います。比が大きいこと自体が悪いのではなく、「なぜ大きいのかを説明できるか」を問うための指標です。</p>
+
+<h3>5 ステップの手順：順番に意味がある</h3>
+
+<p>設計と製造を進めるときの 5 つのステップで、「the algorithm」とも呼ばれます。上から順に行うことに意味があります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 520" width="400" role="img" aria-label="5 ステップの手順。1 要件を疑う。2 部品や工程を削る。3 単純化し最適化する。4 サイクルを速くする。5 自動化する。上から順に行い、逆の順でやると存在すべきでないものを最適化してしまう" font-family="sans-serif">
+    <defs>
+      <marker id="fpt-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#1a1a1a"/></marker>
+    </defs>
+    <rect x="20" y="16" width="360" height="64" rx="6" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="36" y="42" font-size="15" font-weight="700" fill="#1a1a1a">1. 要件を疑う</text>
+    <text x="36" y="64" font-size="13" fill="#1a1a1a">誰が決めた要件かを人の名前でたどる</text>
+    <line x1="200" y1="80" x2="200" y2="102" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fpt-arrow2)"/>
+
+    <rect x="20" y="104" width="360" height="64" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="130" font-size="15" font-weight="700" fill="#1a1a1a">2. 部品や工程を削る</text>
+    <text x="36" y="152" font-size="13" fill="#1a1a1a">削りすぎて一部を戻すくらいでよい</text>
+    <line x1="200" y1="168" x2="200" y2="190" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fpt-arrow2)"/>
+
+    <rect x="20" y="192" width="360" height="64" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="218" font-size="15" font-weight="700" fill="#1a1a1a">3. 単純化し、最適化する</text>
+    <text x="36" y="240" font-size="13" fill="#1a1a1a">残ったものだけを対象にする</text>
+    <line x1="200" y1="256" x2="200" y2="278" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fpt-arrow2)"/>
+
+    <rect x="20" y="280" width="360" height="64" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="306" font-size="15" font-weight="700" fill="#1a1a1a">4. サイクルを速くする</text>
+    <text x="36" y="328" font-size="13" fill="#1a1a1a">1 回の作業や試作にかかる時間を縮める</text>
+    <line x1="200" y1="344" x2="200" y2="366" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#fpt-arrow2)"/>
+
+    <rect x="20" y="368" width="360" height="64" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="36" y="394" font-size="15" font-weight="700" fill="#1a1a1a">5. 自動化する</text>
+    <text x="36" y="416" font-size="13" fill="#1a1a1a">最後に行う</text>
+
+    <text x="200" y="466" text-anchor="middle" font-size="13" fill="#65717b">逆の順でやると、存在すべきでないものを</text>
+    <text x="200" y="488" text-anchor="middle" font-size="13" fill="#65717b">最適化し、自動化してしまう</text>
+  </svg>
+  <figcaption>マスクの 5 ステップ。第一原理思考に当たるのは最初の「要件を疑う」。</figcaption>
+</figure>
+
+<p>1 番目の考え方は、「要件は必ずどこか間違っている。誰から出たものでも関係ない」です。優秀な人が出した要件ほど、周りが疑わないので危なくなります。要件を部署名ではなく決めた人の名前でたどるのは、理由を本人に聞けるようにするためです。</p>
+
+<p>2 番目では、削ったものの 1 割ほどを後で戻すことにならないなら、削り方が足りない、という目安があります。3 番目が 2 番目の後に来るのは、技術者がよくやる失敗が「存在すべきでない部品や工程を最適化すること」だからです。</p>
+
+<p>マスク自身、この順番を逆にたどる失敗を何度もしたと認めています。Tesla の工場で、最初にすべての工程を自動化しようとしたことがその例です。</p>
+
+<h2>限界</h2>
+
+<p>第一原理思考は強力ですが、万能ではありません。限界は 5 つあります。</p>
+
+<h3>手間がかかるので、使う場面を選ぶ</h3>
+
+<p>事実を調べ、計算し、組み立て直すには時間がかかります。ほとんどの判断は、既存のやり方に従う方が速くて十分に正確です。</p>
+
+<h3>出発点を間違えると、類推より大きく外す</h3>
+
+<p>第一原理思考の結論は、出発点に置いた「事実」の正しさに頼っています。その分野をよく知らない人が、自分で確かだと思い込んだことを第一原理に置くと、既存の例をまねた場合より悪い結論になり得ます。類推には、過去にうまくいったという実績の裏付けがあるからです。</p>
+
+<p>事実の見落としも同じ結果を生みます。材料費と完成品の差には、無駄だけでなく、安全のための検査、品質管理、設備、人件費のような必要な費用も含まれます。idiot index のような指標だけでは、失敗を防ぐための費用と無駄を見分けられません。</p>
+
+<h3>理由の分からない決まりを捨ててしまう</h3>
+
+<p>「なぜあるのか分からない柵は、理由が分かるまで取り払ってはいけない」という考え方があります。作家 G. K. チェスタトンの文章に由来し、チェスタトンのフェンスと呼ばれます。既存のやり方には、文書に残っていない過去の失敗の教訓が含まれていることがある、という警告です。</p>
+
+<p>「要件を疑う」と「理由を調べずに捨てる」は別のことです。マスクの手順でも、要件は決めた人までたどって理由を聞くことになっていて、削ったものの一部を戻す前提になっています。この 2 つが抜けると、チェスタトンのフェンスが警告するとおりの失敗になります。</p>
+
+<h3>実際には類推も使っている</h3>
+
+<p>新しい案を組み立てる段階では、ほかの分野のやり方を持ち込む類推が大きな役割を果たします。たとえばロケットの再使用は、「飛行機は 1 回飛ぶたびに捨てたりしない」という比較とともに説明されることが多く、これは類推です。</p>
+
+<p>第一原理と類推は、どちらか一方を選ぶものではありません。前提を確かめる段階では第一原理が、案を出す段階では類推が役に立つ、と考える方が実態に合います。</p>
+
+<h3>成功した例だけが語られやすい</h3>
+
+<p>バッテリーとロケットは、うまくいったから例として残っています。同じ考え方で始めて、うまくいかなかった計画や、当初の見通しより大幅に遅れた計画は、例としては語られません。成功例だけから方法の効果を測ることはできない点に注意が要ります。</p>
+
+<h2>自分で使うときは</h2>
+
+<p>マスクの説明と実例に共通する操作は、問題を部品に分け、確かめられる事実と慣習を仕分け、事実だけから組み立て直し、結果を小さく試すことです。ロケットやバッテリーのような大きな問題でなくても、同じ操作はふだんの判断に使えます。</p>
+
+<p>具体的な手順と、身近な例での進め方は「<a href="../first-principles-thinking-practice/">第一原理思考の使い方：分解し、事実と思い込みを仕分け、組み立て直す</a>」にまとめました。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+<li>第一原理思考は、問題を確かめられる事実まで分解し、そこから答えを組み立て直す考え方。前提を疑う、事実まで分解する、事実から組み立てる、の 3 つの動作でできている</li>
+<li>対になるのは類推（既存の例を少し変えてまねる）。類推は速くて日常の大半には十分で、第一原理は新しいことをやるときや、既存のやり方が大きく外れていそうなときに使う</li>
+<li>考え方はアリストテレスの「第一原理」、数学の公理、物理学の第一原理計算に連なる</li>
+<li>代表例はバッテリーとロケット。材料の市場価格と完成品の価格を比べ、差が大きいなら、高い理由は材料ではなく作り方にあると考える</li>
+<li>この比に名前を付けたものが idiot index。手順としては、要件を疑う、削る、単純化する、速くする、自動化する、の 5 ステップがあり、順番を守ることが要点</li>
+<li>限界は、手間がかかること、出発点を間違えると大きく外すこと、既存の決まりに含まれる教訓を捨ててしまう危険があること</li>
+</ul>
+
+<h2>参考資料</h2>
+
+<ul class="links">
+<li><a href="https://www.youtube.com/watch?v=L-s_3b5fRd8">Foundation 20 // Elon Musk（Kevin Rose によるインタビュー、2012 年 9 月）</a></li>
+<li><a href="https://www.ted.com/talks/elon_musk_the_mind_behind_tesla_spacex_solarcity">TED: The mind behind Tesla, SpaceX, SolarCity（2013 年）</a></li>
+<li><a href="https://www.wired.com/2012/10/ff-elon-musk-qa/">Wired: Elon Musk's Mission to Mars（2012 年 10 月）</a></li>
+<li><a href="https://www.aps.org/apsnews/2013/10/profiles-in-versatility">APS News: Entrepreneur Elon Musk Talks About his Background in Physics（2013 年 10 月）</a></li>
+<li><a href="https://www.bloomberg.com/graphics/2015-elon-musk-spacex/">Bloomberg: Elon Musk's Space Dream Almost Killed Tesla（2015 年）</a></li>
+<li><a href="https://www.space.com/43101-elon-musk-explains-stainless-steel-starship.html">Space.com: Why Elon Musk Turned to Stainless Steel for SpaceX's Starship Mars Rocket（2019 年）</a></li>
+<li><a href="https://everydayastronaut.com/starbase-tour-and-interview-with-elon-musk/">Everyday Astronaut: Starbase Tour and Interview with Elon Musk（2021 年 8 月）</a></li>
+<li><a href="https://about.bnef.com/insights/clean-energy/lithium-ion-battery-pack-prices-fall-to-108-per-kilowatt-hour">BloombergNEF: Lithium-Ion Battery Pack Prices Fall to $108 Per Kilowatt-Hour（2025 年 12 月）</a></li>
+<li><a href="https://waitbutwhy.com/2015/11/the-cook-and-the-chef-musks-secret-sauce.html">Wait But Why: The Cook and the Chef: Musk's Secret Sauce（Tim Urban、2015 年）</a></li>
+<li><a href="https://en.wikipedia.org/wiki/First_principle">Wikipedia: First principle</a></li>
+<li>Ashlee Vance『Elon Musk: Tesla, SpaceX, and the Quest for a Fantastic Future』（2015 年）、Walter Isaacson『Elon Musk』（2023 年）</li>
+</ul>
