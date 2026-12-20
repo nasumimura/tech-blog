@@ -1,0 +1,215 @@
+<!--
+title: ESP32 とは：Wi-Fi と Bluetooth を内蔵したマイコンの品種・開発環境・注意点
+date: 2026-12-20
+tags: [microcontroller, electronics, esp32]
+series: AI でハードウェア開発
+order: 11
+cover: satellite-antenna, light-bulb, electric-plug
+summary: ESP32 は Espressif が作る、Wi-Fi と Bluetooth を内蔵したマイコンのシリーズ。チップ・モジュール・開発ボードの違い、S3・C3・C6・H2・P4 などの品種の見分け方、開発環境、ストラッピングピンや電源などの ESP32 ならではの注意点を整理する。
+-->
+<style>
+  .esp-table td:first-child { white-space: nowrap; font-weight: 700; }
+</style>
+
+<p>ESP32 は、中国・上海の半導体メーカー Espressif Systems が作っている、<strong>Wi-Fi と Bluetooth を内蔵したマイコン</strong>のシリーズです。安価なのにネットワークにつながるので、IoT の試作や電子工作の定番になっています。</p>
+
+<p>この記事では、「ESP32」という名前が何を指すのか、品種の見分け方、開発環境、ESP32 で使うときに引っかかりやすい点を整理します。ESP32 を載せた小型ボードを多く出している Seeed Studio については「<a href="../seeed-studio-xiao-grove/">Seeed Studio とは</a>」で扱います。</p>
+
+<h2>ESP32 は無線を内蔵したマイコン</h2>
+
+<p>一般的なマイコンは、CPU・メモリ・周辺機能（GPIO、ADC、UART など）を 1 つのチップにまとめたものです。ESP32 は、そこに Wi-Fi と Bluetooth の無線回路まで入っています。</p>
+
+<p>前身は 2014 年ごろに広まった ESP8266 で、こちらは Wi-Fi だけを持っていました。2016 年に初代 ESP32 が出て、CPU が強くなり、Bluetooth が加わりました。その後、用途の違う品種がいくつも追加され、今は「ESP32 シリーズ」という一族になっています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 380" width="400" role="img" aria-label="ESP32 チップの中身。CPU、メモリ、周辺機能、無線回路が 1 つのチップに入り、プログラムは外付けのフラッシュメモリに置く" font-family="sans-serif">
+    <defs>
+      <marker id="esp-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="360" height="270" rx="10" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="36" text-anchor="middle" font-size="15" font-weight="700" fill="#1a1a1a">ESP32 チップ（1 個の IC）</text>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="40" y="50" width="320" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="56" y="77">CPU（1〜2 コア）</text>
+      <rect x="40" y="102" width="320" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="56" y="129">メモリ（SRAM）</text>
+      <rect x="40" y="154" width="320" height="44" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="56" y="181">周辺機能（GPIO・ADC・UART・I2C・SPI）</text>
+      <rect x="40" y="206" width="320" height="58" rx="6" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="56" y="230" font-weight="700">無線回路</text>
+      <text x="56" y="252" font-size="13" fill="#65717b">Wi-Fi・Bluetooth（品種により 802.15.4 も）</text>
+    </g>
+    <line x1="200" y1="280" x2="200" y2="308" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#esp-arrow)"/>
+    <rect x="80" y="312" width="240" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="336" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">フラッシュメモリ</text>
+    <text x="200" y="356" text-anchor="middle" font-size="13" fill="#65717b">プログラムを置く。多くは外付け</text>
+  </svg>
+  <figcaption>ESP32 の中身。普通のマイコンの構成に、無線回路が加わっている。プログラムはチップの外（または同じパッケージ内）のフラッシュメモリに置くことが多い。</figcaption>
+</figure>
+
+<p>多くの品種は、プログラムを置くフラッシュメモリをチップの外に持ちます。そのため、チップ単体ではなく、フラッシュなどをまとめた「モジュール」の形で使うのが普通です。次の節でこの違いを整理します。</p>
+
+<h2>「ESP32」という名前が指す 3 つのもの</h2>
+
+<p>「ESP32 を買った」と言うとき、実際に手にしているのは多くの場合「開発ボード」です。ESP32 という言葉は、チップ・モジュール・開発ボードの 3 段階のどれにも使われます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 350" width="400" role="img" aria-label="チップ、モジュール、開発ボードの 3 段階。チップに部品を足したものがモジュール、モジュールに USB や電源を足したものが開発ボード" font-family="sans-serif">
+    <defs>
+      <marker id="esp-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="10" width="360" height="80" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="36" font-weight="700">チップ（SoC）</text>
+      <text x="36" y="58" font-size="13" fill="#65717b">例: ESP32-S3</text>
+      <text x="36" y="78" font-size="13" fill="#65717b">IC 単体。基板を自分で設計する人向け</text>
+      <line x1="200" y1="90" x2="200" y2="118" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#esp-arrow2)"/>
+      <rect x="20" y="122" width="360" height="98" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="148" font-weight="700">モジュール</text>
+      <text x="36" y="170" font-size="13" fill="#65717b">例: ESP32-S3-WROOM-1</text>
+      <text x="36" y="190" font-size="13" fill="#65717b">チップ＋フラッシュ＋水晶＋アンテナ＋金属シールド</text>
+      <text x="36" y="210" font-size="13" fill="#65717b">無線の認証を取った状態で売られることが多い</text>
+      <line x1="200" y1="220" x2="200" y2="248" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#esp-arrow2)"/>
+      <rect x="20" y="252" width="360" height="88" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2.5"/>
+      <text x="36" y="278" font-weight="700">開発ボード</text>
+      <text x="36" y="300" font-size="13" fill="#65717b">例: ESP32-S3-DevKitC-1、Seeed の XIAO</text>
+      <text x="36" y="320" font-size="13" fill="#65717b">モジュール＋USB＋電源回路＋ボタン＋ピン</text>
+    </g>
+  </svg>
+  <figcaption>チップに部品を足すとモジュール、モジュールに USB や電源を足すと開発ボードになる。電子工作で手にするのはふつう開発ボード。</figcaption>
+</figure>
+
+<ul>
+  <li>チップ（SoC）：IC そのもの。ESP32-S3、ESP32-C3 のような名前</li>
+  <li>モジュール：チップにフラッシュ、水晶発振子、アンテナなどを載せ、金属のシールドで覆った小さな基板。ESP32-S3-WROOM-1 のように、チップ名のあとにモジュールの型が続く。自作の基板にはモジュールを載せるのが一般的</li>
+  <li>開発ボード：モジュールに USB 端子、電源回路、BOOT・RESET ボタン、ピンヘッダーを付けたもの。パソコンにつなげばすぐ書き込める。Espressif 自身の DevKit のほか、多くのメーカーが出している</li>
+</ul>
+
+<p>同じ ESP32-C3 を使っていても、開発ボードが違えばピン配置、USB のつながり方、電源回路、アンテナが違います。<strong>情報を調べるときは、チップ名だけでなくボード名でも確かめる</strong>のが安全です。</p>
+
+<h2>品種の見分け方</h2>
+
+<p>ESP32 シリーズは、名前の英字でおおまかな性格が分かれます。ただしこれは傾向で、厳密な規則ではありません。品種ごとの細かい性能はデータシートで確かめます。</p>
+
+<div class="table-wrap"><table class="esp-table">
+  <thead><tr><th>品種</th><th>CPU</th><th>無線</th><th>向いている用途</th></tr></thead>
+  <tbody>
+    <tr><td>ESP32（初代）</td><td>Xtensa LX6 × 2 コア</td><td>Wi-Fi 4、Bluetooth Classic と BLE</td><td>情報や作例が最も多い。Bluetooth Classic が要るとき</td></tr>
+    <tr><td>ESP32-S2</td><td>Xtensa LX7 × 1 コア</td><td>Wi-Fi 4 のみ</td><td>USB 機器として動かしたいとき</td></tr>
+    <tr><td>ESP32-S3</td><td>Xtensa LX7 × 2 コア</td><td>Wi-Fi 4、BLE 5</td><td>カメラ・音声・画面など処理が重いもの</td></tr>
+    <tr><td>ESP32-C3</td><td>RISC-V × 1 コア</td><td>Wi-Fi 4、BLE 5</td><td>安く小さくネットにつなぎたいとき</td></tr>
+    <tr><td>ESP32-C6</td><td>RISC-V × 1 コア（＋低消費電力コア）</td><td>Wi-Fi 6（2.4GHz）、BLE 5、802.15.4</td><td>Thread・Zigbee・Matter 機器</td></tr>
+    <tr><td>ESP32-C5</td><td>RISC-V × 1 コア</td><td>Wi-Fi 6（2.4GHz と 5GHz）、BLE 5、802.15.4</td><td>5GHz 帯の Wi-Fi を使いたいとき</td></tr>
+    <tr><td>ESP32-H2</td><td>RISC-V × 1 コア</td><td>BLE 5、802.15.4（Wi-Fi なし）</td><td>電池で動く Thread・Zigbee 機器</td></tr>
+    <tr><td>ESP32-P4</td><td>RISC-V × 2 コア</td><td>なし</td><td>画面やカメラを扱う高性能な処理。無線は別のチップと組み合わせる</td></tr>
+  </tbody>
+</table></div>
+
+<p>Wi-Fi 4 は IEEE 802.11n、Wi-Fi 6 は 802.11ax のことです。802.15.4 は Thread や Zigbee が使う低消費電力の無線規格で、スマートホームの共通規格 Matter の下でも使われます。</p>
+
+<h3>英字のおおまかな意味</h3>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="ESP32 の名前の英字の傾向。S は Xtensa の高性能寄り、C は RISC-V で安価・小型寄り、H は Wi-Fi なしで Thread や Zigbee 向け、P は無線なしの高性能" font-family="sans-serif">
+    <g font-size="14" fill="#1a1a1a">
+      <rect x="20" y="10" width="360" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="38" font-weight="700">S（S2・S3）</text>
+      <text x="36" y="62" font-size="13" fill="#65717b">Xtensa の CPU。性能と周辺機能が多め</text>
+      <rect x="20" y="90" width="360" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="118" font-weight="700">C（C3・C6・C5 など）</text>
+      <text x="36" y="142" font-size="13" fill="#65717b">RISC-V の CPU。安価・小型。Wi-Fi あり</text>
+      <rect x="20" y="170" width="360" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="198" font-weight="700">H（H2 など）</text>
+      <text x="36" y="222" font-size="13" fill="#65717b">Wi-Fi なし。BLE と 802.15.4 で低消費電力</text>
+      <rect x="20" y="250" width="360" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="36" y="278" font-weight="700">P（P4）</text>
+      <text x="36" y="302" font-size="13" fill="#65717b">無線なし。処理性能と画像・表示の機能が中心</text>
+    </g>
+  </svg>
+  <figcaption>名前の英字ごとの傾向。初代 ESP32 だけは英字が付かない。</figcaption>
+</figure>
+
+<p>初めて選ぶなら、資料の多い ESP32-S3 か、安くて小さい ESP32-C3 のボードが無難です。Bluetooth Classic（昔からのオーディオ機器などが使う方式）が必要なら、対応しているのは初代 ESP32 だけ、という点に気をつけます。</p>
+
+<div class="note">品種は年々増えています。この表は 2026 年 12 月時点で Arduino-ESP32 が対応している主な品種をもとにしています。発表済みで出荷前の品種や、量産の時期は Espressif の公式サイトで確かめてください。</div>
+
+<h2>開発環境</h2>
+
+<p>ESP32 は開発環境の選択肢が多いマイコンです。どれも最終的には、パソコンでビルドしたプログラムを USB 経由でフラッシュに書き込む、という流れは同じです。</p>
+
+<div class="table-wrap"><table>
+  <thead><tr><th>環境</th><th>言語</th><th>特徴</th></tr></thead>
+  <tbody>
+    <tr><td>ESP-IDF</td><td>C / C++</td><td>Espressif 公式の SDK。FreeRTOS の上で動き、全機能を細かく使える</td></tr>
+    <tr><td>Arduino-ESP32</td><td>C++（Arduino）</td><td>Espressif が公開する Arduino 用のコア。中身は ESP-IDF。作例が多い</td></tr>
+    <tr><td>PlatformIO</td><td>C / C++</td><td>ESP-IDF や Arduino をまとめて扱うビルドツール。設定をファイルに残せる</td></tr>
+    <tr><td>MicroPython</td><td>Python</td><td>書き込み後はシリアル越しに対話的に試せる</td></tr>
+    <tr><td>ESPHome</td><td>YAML</td><td>設定を書くだけでセンサー機器を作れる。Home Assistant と組み合わせることが多い</td></tr>
+  </tbody>
+</table></div>
+
+<p>Arduino-ESP32 は ESP-IDF の上に作られているので、Arduino で書いたコードからも ESP-IDF の機能を呼べます。各環境での具体的なビルドと書き込みのコマンドは「<a href="../claude-code-firmware-loop/">Claude Code でファームウェア開発のループを回す</a>」にまとめています。</p>
+
+<h2>ESP32 ならではの注意点</h2>
+
+<p>マイコン一般の注意（ピンの電流、3.3V と 5V など）は「<a href="../microcontroller-io/">マイコンの入出力と通信方式</a>」で扱いました。ここでは ESP32 で特につまずきやすい点だけを挙げます。どれも品種によって細部が違うので、使う品種のデータシートで確かめます。</p>
+
+<h3>起動の動作を決めるストラッピングピン</h3>
+
+<p>ESP32 には、電源投入やリセットの瞬間の電圧で「通常起動するか、書き込みを待つモードに入るか」などを決めるピンがあります。これをストラッピングピンと呼びます。</p>
+
+<p>ストラッピングピンにプルアップやプルダウンの付いた部品をつなぐと、起動しなくなったり、勝手に書き込み待ちのモードに入ったりします。ほかに空いているピンがあるなら、ストラッピングピンは後回しにします。</p>
+
+<h3>フラッシュにつながっていて使えないピンがある</h3>
+
+<p>チップとフラッシュメモリをつなぐピンは、外から使えません。初代 ESP32 では GPIO6〜11 がこれにあたり、ボードのピンとして出ていても触らないのが原則です。品種やモジュールによって、内蔵の PSRAM（追加の RAM）用に使われて空いていないピンもあります。</p>
+
+<h3>ADC2 は Wi-Fi と取り合いになる</h3>
+
+<p>初代 ESP32・S2・S3 の ADC は ADC1 と ADC2 の 2 つに分かれていて、ADC2 は Wi-Fi のドライバーも使います。Wi-Fi を動かしている間は ADC2 のピンの読み取りが失敗したり待たされたりするので、Wi-Fi とアナログ入力を両方使うなら ADC1 につながったピンを選びます。</p>
+
+<p>ESP32-C3 では、ハードウェアの不具合のため、ADC2 のワンショット読み取りがそもそも既定で使えなくなっています。ADC の制約は品種ごとの差が大きいので、ESP-IDF の ADC のページで使う品種を選んで確かめます。</p>
+
+<h3>無線の送信時に電流が跳ねる</h3>
+
+<p>Wi-Fi で送信する瞬間、ESP32 は数百 mA の電流を短時間流します。電源の供給能力が足りないと電圧が下がり、ブラウンアウト（電圧低下）でリセットを繰り返します。</p>
+
+<p>Espressif のハードウェア設計ガイドラインは、3.3V の電源に 500mA 以上の供給能力を推奨しています（ESP32-H2 は 350mA、ESP32-C5 は 600mA。2026 年 12 月時点）。細い USB ケーブルや弱いレギュレーターで不安定になったら、まず電源を疑います。</p>
+
+<h3>USB のつながり方はボードで違う</h3>
+
+<p>初代 ESP32 は USB を持たないので、開発ボードに USB シリアル変換チップを載せてパソコンとつなぎます。S2・S3・C3・C6 などは、チップ自体が USB の機能を持つので、変換チップなしでつながるボードもあります。</p>
+
+<p>この違いで、Linux でのデバイス名（<code>/dev/ttyUSB*</code> か <code>/dev/ttyACM*</code> か）や、書き込みに失敗したときの対処が変わります。書き込めないときは、BOOT ボタンを押したままリセット（または USB を挿し直す）すると、書き込みを待つモードに入れられます。</p>
+
+<h3>日本で電波を出すなら技適を確かめる</h3>
+
+<p>Wi-Fi や Bluetooth を使う機器を日本国内で動かすには、原則として電波法の技術基準適合証明など（いわゆる技適）を受けた無線設備である必要があります。Espressif のモジュールの多くは認証を取得していますが、それを載せた開発ボードの扱いはボードごとに確かめます。詳しくは「<a href="../hardware-safety-and-regulations/">電子工作の安全と法規</a>」を参照してください。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>ESP32 は Espressif の、Wi-Fi と Bluetooth を内蔵したマイコンのシリーズ。前身は ESP8266</li>
+  <li>「ESP32」はチップ・モジュール・開発ボードのどれも指す。調べるときはボード名でも確かめる</li>
+  <li>品種の英字は傾向を表す。S は Xtensa の高性能寄り、C は RISC-V の安価寄り、H は Wi-Fi なし、P は無線なしの高性能</li>
+  <li>開発環境は ESP-IDF（公式）、Arduino-ESP32、PlatformIO、MicroPython、ESPHome など</li>
+  <li>ストラッピングピン、フラッシュ用のピン、ADC2 と Wi-Fi の競合、送信時の電流、USB のつながり方、技適に注意する</li>
+</ul>
+
+<p>品種や開発環境の対応状況は 2026 年 12 月時点のものです。ピンの制約や電源の条件は、使う品種のデータシートとボードの資料で確かめてください。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://www.espressif.com/en/products/socs">SoCs（Espressif）</a>（品種の一覧と各データシート）</li>
+  <li><a href="https://github.com/espressif/arduino-esp32">espressif/arduino-esp32（GitHub）</a>（対応品種の表）</li>
+  <li><a href="https://github.com/espressif/esp-idf">espressif/esp-idf（GitHub）</a></li>
+  <li><a href="https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/gpio.html">ESP-IDF: GPIO &amp; RTC GPIO</a>（ストラッピングピンとフラッシュ用のピン。ページ上部で品種を切り替えられる）</li>
+  <li><a href="https://docs.espressif.com/projects/esp-idf/en/latest/esp32/api-reference/peripherals/adc/adc_oneshot.html">ESP-IDF: Analog to Digital Converter (ADC) Oneshot Mode Driver</a>（ADC2 と Wi-Fi の制約）</li>
+  <li><a href="https://docs.espressif.com/projects/esp-hardware-design-guidelines/en/latest/esp32/index.html">ESP32 Hardware Design Guidelines</a>（電源の供給能力やストラッピングピン。品種ごとに版がある）</li>
+  <li><a href="https://www.tele.soumu.go.jp/j/adm/monitoring/summary/qa/giteki_mark/">技適マークとは（総務省 電波利用ホームページ）</a></li>
+</ul>
