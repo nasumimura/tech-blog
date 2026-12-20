@@ -1,0 +1,279 @@
+<!--
+title: CPU のコアとスレッドの違い、そして vCPU とは何か
+date: 2026-12-19
+tags: [cpu, virtualization, aws]
+cover: desktop-computer, gear, cloud
+summary: CPU の「コア」は独立した実行装置、「スレッド」は 1 つのコアが同時に受け持つ命令の流れ（SMT）。クラウドの vCPU は多くの場合そのスレッド 1 つ分。3 つの関係と、OS やクラウドでの数え方、実務での読み替えをまとめる。
+-->
+<p>CPU の性能表記には「8 コア 16 スレッド」のように 2 つの数字が並び、クラウドのサーバーは「4 vCPU」のように 3 つ目の単位で数えます。この 3 つは別々のものを数えていて、取り違えると「4 vCPU なのに思ったほど速くない」といったことが起きます。</p>
+
+<p>この記事では、コアとスレッドがそれぞれ何で、vCPU がそのどれに当たるのかを整理します。結論だけ先に書くと、<strong>コアは独立した実行装置、スレッドはコアが同時に受け持てる命令の流れ、vCPU は多くの場合そのスレッド 1 つ分</strong>です。</p>
+
+<h2>全体像：ソケット、コア、スレッドの入れ子</h2>
+
+<p>CPU の中身は入れ子になっています。マザーボードに挿さる CPU のパッケージ 1 つを「ソケット」と呼び、その中に「コア」が複数あり、各コアがさらに「スレッド」を 1 つか 2 つ受け持ちます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="CPU ソケットの中にコアが 2 つあり、各コアが 2 つのスレッドを持つ。OS からは論理プロセッサ 4 つに見える" font-family="sans-serif">
+    <rect x="10" y="10" width="380" height="250" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">CPU（ソケット 1 つ）</text>
+
+    <rect x="30" y="50" width="340" height="95" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="72" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">コア 0</text>
+    <rect x="50" y="85" width="140" height="44" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="112" text-anchor="middle" font-size="13" fill="#1a1a1a">スレッド 0</text>
+    <rect x="210" y="85" width="140" height="44" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="280" y="112" text-anchor="middle" font-size="13" fill="#1a1a1a">スレッド 1</text>
+
+    <rect x="30" y="155" width="340" height="95" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="177" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">コア 1</text>
+    <rect x="50" y="190" width="140" height="44" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="217" text-anchor="middle" font-size="13" fill="#1a1a1a">スレッド 2</text>
+    <rect x="210" y="190" width="140" height="44" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="280" y="217" text-anchor="middle" font-size="13" fill="#1a1a1a">スレッド 3</text>
+
+    <rect x="10" y="275" width="380" height="45" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="303" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">OS からは「CPU が 4 個」に見える</text>
+  </svg>
+  <figcaption>2 コア 4 スレッドの CPU。OS が数える「CPU の数」は、いちばん内側のスレッドの数。</figcaption>
+</figure>
+
+<p>OS が「CPU が何個ある」と数えるときは、いちばん内側のスレッドの数を数えます。この 1 つ 1 つを「論理プロセッサ」や「論理 CPU」とも呼びます。</p>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>単位</th><th>実体</th><th>例：8 コア 16 スレッドの CPU 1 個</th></tr></thead>
+  <tbody>
+    <tr><td>ソケット</td><td>物理的な CPU のパッケージ</td><td>1</td></tr>
+    <tr><td>コア</td><td>命令を実行する装置一式</td><td>8</td></tr>
+    <tr><td>スレッド（論理プロセッサ）</td><td>コアが同時に受け持つ命令の流れ</td><td>16</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>コア：独立して命令を実行できる装置一式</h2>
+
+<p>コアは、命令を読み、解釈し、計算する装置をひとそろい持った単位です。計算を行う実行ユニットや、近くに置く小さなキャッシュ（L1・L2）も、基本的にコアごとに持っています。</p>
+
+<p>コアが 2 つあれば、2 つの処理を本当に同時に進められます。昔の CPU は 1 コアだけでしたが、1 コアを速くするのが難しくなり、コアを増やして並列に処理する方向に進みました。</p>
+
+<h2>スレッド：1 つのコアに命令の流れを 2 本流すしくみ</h2>
+
+<p>「8 コア 16 スレッド」の「スレッド」は、1 つのコアが同時に受け持てる命令の流れの数です。1 つのコアに 2 本の流れを受け持たせる技術を SMT（Simultaneous Multithreading、同時マルチスレッディング）と呼びます。Intel はこれを「ハイパースレッディング」という名前で呼んでいます。</p>
+
+<p>SMT では、実行ユニットやキャッシュといったコアの中身を、2 本の流れで共有します。各流れが別々に持つのは、今どこまで実行したかを覚えておくレジスタなど、ごく一部だけです。</p>
+
+<h3>なぜ 1 コアに 2 本流すのか：空き時間を埋めるため</h3>
+
+<p>1 本の流れだけを実行していると、コアはしばしば手が空きます。典型的なのは、必要なデータがキャッシュになく、メモリから届くのを待つ時間です。この間、実行ユニットは何もしていません。</p>
+
+<p>そこで、もう 1 本の流れを用意しておき、空いた時間にそちらの命令を実行させます。こうすると、同じコアの使われていなかった部分を活用できます。</p>
+
+<figure>
+  <svg viewBox="0 0 400 250" width="400" role="img" aria-label="1 本だけだとメモリ待ちで実行ユニットが空く。2 本流すと、空いた時間にもう 1 本の命令を実行できる" font-family="sans-serif">
+    <text x="10" y="24" font-size="14" font-weight="700" fill="#1a1a1a">SMT なし（1 本だけ）</text>
+    <rect x="10" y="36" width="90" height="36" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="55" y="59" text-anchor="middle" font-size="13" fill="#1a1a1a">A 実行</text>
+    <rect x="100" y="36" width="100" height="36" fill="#ffffff" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="150" y="59" text-anchor="middle" font-size="13" fill="#65717b">A 待ち</text>
+    <rect x="200" y="36" width="90" height="36" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="245" y="59" text-anchor="middle" font-size="13" fill="#1a1a1a">A 実行</text>
+    <rect x="290" y="36" width="100" height="36" fill="#ffffff" stroke="#65717b" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="340" y="59" text-anchor="middle" font-size="13" fill="#65717b">A 待ち</text>
+    <text x="10" y="96" font-size="13" fill="#65717b">待ちの間、実行ユニットは空いている</text>
+
+    <text x="10" y="140" font-size="14" font-weight="700" fill="#1a1a1a">SMT あり（2 本）</text>
+    <rect x="10" y="152" width="90" height="36" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="55" y="175" text-anchor="middle" font-size="13" fill="#1a1a1a">A 実行</text>
+    <rect x="100" y="152" width="100" height="36" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="150" y="175" text-anchor="middle" font-size="13" fill="#1a1a1a">B 実行</text>
+    <rect x="200" y="152" width="90" height="36" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="245" y="175" text-anchor="middle" font-size="13" fill="#1a1a1a">A 実行</text>
+    <rect x="290" y="152" width="100" height="36" fill="#ecf5ff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="340" y="175" text-anchor="middle" font-size="13" fill="#1a1a1a">B 実行</text>
+    <text x="10" y="212" font-size="13" fill="#65717b">A が待っている間に B を進める</text>
+    <text x="10" y="234" font-size="13" fill="#65717b">（実際は同じ瞬間にも混ぜて実行する）</text>
+  </svg>
+  <figcaption>SMT の考え方。1 つのコアの空き時間を、もう 1 本の命令の流れで埋める。図は単純化している。</figcaption>
+</figure>
+
+<h3>2 スレッドあっても 2 倍速にはならない</h3>
+
+<p>2 本の流れは、同じ実行ユニットとキャッシュを取り合います。空き時間を埋める分だけ速くなりますが、コアがもう 1 つ増えるのとは違います。</p>
+
+<p>どれだけ得をするかは処理の中身で大きく変わります。メモリ待ちの多い処理では効きやすく、計算だけを休みなく続ける処理ではほとんど伸びず、キャッシュの取り合いで遅くなることもあります。目安として「1 コアの数割増し」程度と考えておき、正確には実際の処理で測るのが確実です。</p>
+
+<div class="note">
+<p>Apple シリコンの Mac や、多くの Arm のサーバー向け CPU のように、SMT を持たず 1 コア 1 スレッドの CPU もあります。その場合はコア数とスレッド数が同じになります。</p>
+</div>
+
+<h2>「スレッド」という言葉には 2 つの意味がある</h2>
+
+<p>ここまでのスレッドは、CPU の側にある「ハードウェアスレッド」です。プログラミングで「スレッドを作る」と言うときのスレッドは、OS が管理する「ソフトウェアのスレッド」で、別のものです。</p>
+
+<p>ソフトウェアのスレッドは、いくつでも作れます。OS のスケジューラが、それらを少しずつ順番にハードウェアスレッドへ割り当てて実行します。</p>
+
+<figure>
+  <svg viewBox="0 0 400 300" width="400" role="img" aria-label="プログラムが作った多数のソフトウェアのスレッドを、OS のスケジューラが少数のハードウェアスレッドに順番に割り当てる" font-family="sans-serif">
+    <defs>
+      <marker id="cct-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="200" y="22" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ソフトウェアのスレッド（数百〜数千）</text>
+    <rect x="10" y="34" width="56" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="76" y="34" width="56" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="142" y="34" width="56" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="208" y="34" width="56" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <rect x="274" y="34" width="56" height="34" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="360" y="57" text-anchor="middle" font-size="14" fill="#1a1a1a">…</text>
+
+    <line x1="200" y1="76" x2="200" y2="110" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cct-arrow)"/>
+    <rect x="60" y="114" width="280" height="44" rx="8" fill="#ffffff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="141" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">OS のスケジューラ</text>
+    <text x="200" y="182" text-anchor="middle" font-size="13" fill="#65717b">順番に割り当てて、少しずつ実行させる</text>
+    <line x1="200" y1="190" x2="200" y2="216" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cct-arrow)"/>
+
+    <text x="200" y="238" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">ハードウェアスレッド（例：4）</text>
+    <rect x="10" y="250" width="86" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="53" y="275" text-anchor="middle" font-size="13" fill="#1a1a1a">0</text>
+    <rect x="108" y="250" width="86" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="151" y="275" text-anchor="middle" font-size="13" fill="#1a1a1a">1</text>
+    <rect x="206" y="250" width="86" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="249" y="275" text-anchor="middle" font-size="13" fill="#1a1a1a">2</text>
+    <rect x="304" y="250" width="86" height="40" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="347" y="275" text-anchor="middle" font-size="13" fill="#1a1a1a">3</text>
+  </svg>
+  <figcaption>ソフトウェアのスレッドとハードウェアスレッドの関係。同じ瞬間に実行できるのは、ハードウェアスレッドの数まで。</figcaption>
+</figure>
+
+<p>同じ瞬間に実行できるソフトウェアのスレッドは、ハードウェアスレッドの数までです。並列で処理する数を決めるときに基準にするのは、こちらの数です。</p>
+
+<h2>OS から見た CPU の数を確かめる</h2>
+
+<p>Linux では <code>lscpu</code> で入れ子の形がそのまま分かります。<code>nproc</code> は、そのプロセスが使える論理プロセッサの数を返します。</p>
+
+<pre><code class="language-bash">$ lscpu
+CPU(s):              16    # 論理プロセッサの数 = ソケット × コア × スレッド
+Thread(s) per core:  2     # 1 コアあたりのスレッド数（2 なら SMT が有効）
+Core(s) per socket:  8
+Socket(s):           1
+
+$ nproc
+16</code></pre>
+
+<p>Windows ではタスクマネージャーの「パフォーマンス」→「CPU」に、「コア」と「論理プロセッサ数」が並んで表示されます。プログラムの中では、たとえば Java の <code>Runtime.getRuntime().availableProcessors()</code> や Python の <code>os.cpu_count()</code> が論理プロセッサの数を返します。</p>
+
+<div class="note">
+<p>コンテナの中では、CPU の使用量に上限がかかっていても、<code>os.cpu_count()</code> がホスト全体の数を返すことがあります。言語や実行環境のバージョンによって、上限を考慮するかどうかが変わるので、コンテナで並列数を自動で決めるときは注意します。</p>
+</div>
+
+<h2>vCPU：仮想マシンに割り当てられた CPU 1 個分</h2>
+
+<p>vCPU（virtual CPU、仮想 CPU）は、仮想マシンに割り当てる CPU の単位です。仮想マシンの中の OS からは、vCPU 1 個が論理プロセッサ 1 個に見えます。4 vCPU の仮想マシンなら、中で <code>nproc</code> を実行すると 4 と出ます。</p>
+
+<h3>vCPU の実体は、多くの場合ハードウェアスレッド 1 つ</h3>
+
+<p>物理サーバーの上では、ハイパーバイザーと呼ばれるソフトウェアが仮想マシンを動かしています。ハイパーバイザーは、各 vCPU を物理 CPU のハードウェアスレッドの上で実行します。</p>
+
+<p>SMT が有効な x86 のサーバーでは、<strong>vCPU 1 個はハードウェアスレッド 1 つ、つまりコアの半分</strong>に当たるのが一般的です。たとえば Amazon EC2 のドキュメントは、SMT のある多くのインスタンスで「各スレッドが 1 つの vCPU として表される」と説明しています。</p>
+
+<figure>
+  <svg viewBox="0 0 400 330" width="400" role="img" aria-label="2 vCPU の仮想マシンの vCPU が、物理コア 1 つの 2 つのスレッドに対応している" font-family="sans-serif">
+    <defs>
+      <marker id="cct-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="10" y="10" width="380" height="90" rx="10" fill="#ffffff" stroke="#3ea8ff" stroke-width="2"/>
+    <text x="200" y="34" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">仮想マシン（2 vCPU）</text>
+    <rect x="50" y="46" width="140" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="71" text-anchor="middle" font-size="13" fill="#1a1a1a">vCPU 0</text>
+    <rect x="210" y="46" width="140" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="280" y="71" text-anchor="middle" font-size="13" fill="#1a1a1a">vCPU 1</text>
+
+    <line x1="120" y1="100" x2="120" y2="128" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cct-arrow2)"/>
+    <line x1="280" y1="100" x2="280" y2="128" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cct-arrow2)"/>
+    <rect x="10" y="132" width="380" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="200" y="157" text-anchor="middle" font-size="14" fill="#1a1a1a">ハイパーバイザー</text>
+    <line x1="120" y1="172" x2="120" y2="200" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cct-arrow2)"/>
+    <line x1="280" y1="172" x2="280" y2="200" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cct-arrow2)"/>
+
+    <rect x="10" y="204" width="380" height="116" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="228" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">物理コア 1 つ（SMT 有効）</text>
+    <rect x="50" y="240" width="140" height="44" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="120" y="267" text-anchor="middle" font-size="13" fill="#1a1a1a">スレッド 0</text>
+    <rect x="210" y="240" width="140" height="44" rx="6" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="280" y="267" text-anchor="middle" font-size="13" fill="#1a1a1a">スレッド 1</text>
+    <text x="200" y="306" text-anchor="middle" font-size="13" fill="#65717b">2 vCPU = 物理コア 1 つ分</text>
+  </svg>
+  <figcaption>SMT が有効なサーバーでの vCPU の対応。2 vCPU は 2 コアではなく、1 コア分の 2 スレッド。</figcaption>
+</figure>
+
+<p>一方、SMT を持たない CPU（多くの Arm の CPU など）や、SMT を使わない設定のサーバーでは、vCPU 1 個が物理コア 1 つに当たります。同じ「2 vCPU」でも、裏にあるのが 1 コアか 2 コアかは、CPU と提供元によって違います。</p>
+
+<h3>例：Amazon EC2 で同じ 2 vCPU を比べる</h3>
+
+<p>Amazon EC2 のドキュメントには、インスタンスタイプごとの既定のコア数と、コアあたりのスレッド数が載っています。同じ <code>large</code>（2 vCPU）でも、中身が違うことが分かります（2026 年 12 月時点のドキュメントで確認）。</p>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>インスタンスタイプ</th><th>CPU</th><th>コア × スレッド</th><th>vCPU</th></tr></thead>
+  <tbody>
+    <tr><td><code>m6i.large</code></td><td>Intel（x86）</td><td>1 × 2</td><td>2</td></tr>
+    <tr><td><code>m7a.large</code></td><td>AMD（x86）</td><td>2 × 1</td><td>2</td></tr>
+    <tr><td><code>m7g.large</code></td><td>AWS Graviton（Arm）</td><td>2 × 1</td><td>2</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p><code>m6i.large</code> の 2 vCPU は 1 コアの 2 スレッド、<code>m7a.large</code> と <code>m7g.large</code> の 2 vCPU は 2 コアです。料金表で vCPU 数をそろえて比べるときも、この違いは性能に出ます。</p>
+
+<div class="note">
+<p>EC2 の多くのインスタンスでは、起動時の「CPU オプション」でコアあたりのスレッド数を 1 にし、SMT を使わない設定にできます。ハイパフォーマンスコンピューティングのように、SMT がかえって不利な処理のための機能です。</p>
+</div>
+
+<h3>vCPU は「専有」とは限らない</h3>
+
+<p>ハイパーバイザーは、物理的なスレッドの数より多くの vCPU を仮想マシンに配ることができます（オーバーコミット）。その場合、ほかの仮想マシンが忙しいと、自分の vCPU が実行を待たされることがあります。</p>
+
+<p>クラウドでは、vCPU が物理的に確保されている種類と、平常時は CPU の一部しか使えない代わりに安い「バースト可能」な種類などがあり、扱いはサービスと種類ごとに違います。vCPU の数だけでなく、その種類の説明を確かめます。</p>
+
+<h3>仮想マシンの中の lscpu は、仮想の形を表示する</h3>
+
+<p>仮想マシンの中で <code>lscpu</code> を実行すると、ハイパーバイザーが見せている仮想の構成が表示されます。<code>Thread(s) per core: 1</code> と出ても、裏の物理 CPU で SMT が無効とは限りません。逆に、仮想マシンの中から物理的な構成を正確に知るのは一般に難しく、提供元のドキュメントを見るのが確実です。</p>
+
+<h2>実務での読み替え</h2>
+
+<div class="table-wrap">
+<table>
+  <thead><tr><th>場面</th><th>考え方</th></tr></thead>
+  <tbody>
+    <tr><td>「4 vCPU」の性能を見積もる</td><td>SMT 有効の x86 なら物理コア 2 つ分。4 コアのノート PC と同じとは考えない</td></tr>
+    <tr><td>並列数を決める</td><td>論理プロセッサの数（<code>nproc</code>）が上限の目安。計算だけの処理なら、物理コア数に合わせた方が速いこともある</td></tr>
+    <tr><td>Kubernetes の CPU 指定</td><td>「1 CPU」は、物理ホストなら物理コア 1 つ、仮想マシンなら仮想コア（vCPU）1 つに当たる</td></tr>
+    <tr><td>ソフトウェアのライセンス</td><td>コア単位か vCPU 単位か、製品によって数え方が違う。契約条件で確かめる</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>CPU はソケット、コア、スレッドの入れ子。OS が数える CPU の数（論理プロセッサ）は、いちばん内側のスレッドの数</li>
+  <li>コアは独立した実行装置一式。コアが 2 つあれば、2 つの処理を本当に同時に進められる</li>
+  <li>スレッド（SMT、ハイパースレッディング）は、1 つのコアの空き時間を、もう 1 本の命令の流れで埋めるしくみ。2 スレッドでも 2 倍速にはならない</li>
+  <li>プログラミングの「スレッド」は OS が管理するソフトウェアのスレッドで、CPU のハードウェアスレッドとは別物</li>
+  <li>vCPU は仮想マシンに割り当てる CPU の単位。SMT 有効の x86 ではハードウェアスレッド 1 つ（コアの半分）、SMT のない CPU ではコア 1 つに当たることが多い</li>
+</ul>
+
+<p>この記事の内容は 2026 年 12 月時点の情報にもとづきます。</p>
+
+<h2>参考リンク</h2>
+
+<ul class="links">
+  <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instance-optimize-cpu.html">Amazon EC2 ユーザーガイド: CPU options for Amazon EC2 instances</a>（vCPU とスレッドの関係、SMT の無効化）</li>
+  <li><a href="https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/cpu-options-supported-instances-values.html">Amazon EC2 ユーザーガイド: Supported CPU options</a>（インスタンスタイプごとのコア数とスレッド数）</li>
+  <li><a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Kubernetes: Resource Management for Pods and Containers</a>（CPU の単位）</li>
+  <li><a href="https://man7.org/linux/man-pages/man1/lscpu.1.html">lscpu の man ページ</a></li>
+</ul>
