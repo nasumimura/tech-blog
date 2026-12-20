@@ -1,0 +1,280 @@
+<!--
+title: クラウドと端末の守り分け：CNAPP と EDR（Wiz と CrowdStrike の例）
+date: 2026-12-20
+tags: [security, security-products, cloud]
+series: セキュリティ対策製品
+order: 2
+cover: cloud, desktop-computer, shield
+color: blue
+summary: Wiz（CNAPP）と CrowdStrike（EDR・XDR）は、どちらもクラウド時代の代表的なセキュリティ製品だが、見ている場所と仕組みがまったく違う。エージェントレスとエージェント、状態とふるまい、攻撃の流れのどこで効くか、重なる領域と運用上の注意を整理する。
+-->
+<p>Wiz と CrowdStrike は、同じ組織で一緒に使われることが多い製品です。どちらも「クラウドのセキュリティ」として紹介されるので、何が違って、なぜ両方要るのかが分かりにくくなりがちです。この記事では、2 つの製品の仕組みと見ている場所を比べ、攻撃の流れのどこで役割を分けているかを整理します。</p>
+
+<p>この記事は、セキュリティ対策製品を整理するシリーズ（全 2 本）の 2 本目です。製品分類の全体像は「<a href="../security-products-map/">セキュリティ対策製品の地図</a>」にあります。製品の機能や名前は変わりやすいので、この記事の内容は 2026 年 12 月時点のものです。</p>
+
+<h2>ひとことで言うと</h2>
+
+<p>Wiz は、クラウドの構成全体を外側から見渡して、危ない状態を見つける製品です。CrowdStrike は、PC やサーバーの中に入り込んで、今起きている不審な動きを見張って止める製品です。<strong>Wiz は「状態」を、CrowdStrike は「ふるまい」を見ている</strong>、と覚えると整理しやすくなります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 500" width="400" role="img" aria-label="Wiz はクラウドの API とディスクのスナップショットから外側を見渡し、CrowdStrike は各 PC とサーバーの中のセンサーで動きを見張ることを示した図" font-family="sans-serif">
+    <defs>
+      <marker id="cve-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <rect x="20" y="10" width="360" height="56" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="34" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">Wiz（CNAPP）</text>
+    <text x="200" y="54" text-anchor="middle" font-size="13" fill="#1a1a1a">読み取り権限で API とスナップショットを読む</text>
+    <line x1="120" y1="66" x2="120" y2="100" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#cve-arrow)"/>
+    <line x1="280" y1="66" x2="280" y2="100" stroke="#1a1a1a" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#cve-arrow)"/>
+
+    <rect x="20" y="104" width="360" height="200" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="34" y="128" font-size="14" font-weight="700" fill="#1a1a1a">クラウドのアカウント</text>
+    <g font-size="13" fill="#1a1a1a">
+      <rect x="34" y="140" width="100" height="36" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="84" y="163" text-anchor="middle">IAM・権限</text>
+      <rect x="150" y="140" width="100" height="36" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="200" y="163" text-anchor="middle">ネットワーク</text>
+      <rect x="266" y="140" width="100" height="36" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="316" y="163" text-anchor="middle">ストレージ</text>
+      <rect x="34" y="200" width="150" height="88" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="109" y="224" text-anchor="middle">仮想マシン</text>
+      <rect x="216" y="200" width="150" height="88" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="291" y="224" text-anchor="middle">コンテナ</text>
+      <rect x="54" y="240" width="110" height="34" rx="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="109" y="262" text-anchor="middle">センサー</text>
+      <rect x="236" y="240" width="110" height="34" rx="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="291" y="262" text-anchor="middle">センサー</text>
+    </g>
+
+    <rect x="20" y="324" width="360" height="80" rx="10" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="34" y="348" font-size="14" font-weight="700" fill="#1a1a1a">社員の PC</text>
+    <rect x="34" y="358" width="110" height="34" rx="6" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="89" y="380" text-anchor="middle" font-size="13" fill="#1a1a1a">センサー</text>
+    <text x="160" y="380" font-size="13" fill="#65717b">Wiz の対象外</text>
+
+    <rect x="20" y="424" width="360" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="448" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">CrowdStrike（EDR・XDR）</text>
+    <text x="200" y="468" text-anchor="middle" font-size="13" fill="#1a1a1a">青いセンサーから動きのデータを受け取る</text>
+  </svg>
+  <figcaption>見ている場所の違い。Wiz は外側（点線）から全体を、CrowdStrike は中に入れたセンサー（青）から動きを見る。</figcaption>
+</figure>
+
+<h2>Wiz の仕組み：エージェントレスで全体を見渡す</h2>
+
+<p>Wiz は CNAPP（クラウドネイティブアプリケーション保護プラットフォーム）の代表的な製品です。2026 年 3 月に Google による買収が完了し、Google Cloud の一部になりましたが、ブランドは残り、AWS や Azure など他社のクラウドも引き続き対象にしています。</p>
+
+<h3>読み取り権限だけで導入できる</h3>
+
+<p>Wiz の基本の機能は、エージェント（各サーバーに入れるソフト）を使いません。クラウドのアカウントに読み取り用の権限を作って Wiz に渡すと、Wiz はクラウドの API を通じて、権限、ネットワーク、ストレージなどの設定をすべて読みます。仮想マシンについては、ディスクのスナップショットを読み取り、中に入っているソフトウェアの脆弱性、残された秘密情報、マルウェアを調べます。</p>
+
+<p>この方式なら、稼働中のサーバーに何も入れずに、アカウントの全体を短時間で見渡せます。管理者が存在を忘れていた古いサーバーも、API から見える限り漏れなく対象になります。</p>
+
+<h3>危険な組み合わせを見つける</h3>
+
+<p>Wiz の特徴は、見つけた問題を 1 つずつ並べるのではなく、つながりで評価することです。Wiz は、クラウドの資産と設定の関係をグラフ（Security Graph）として持ち、「インターネットに公開されている」「重大な脆弱性がある」「管理者級の権限を持つ」が同じ仮想マシンに重なっているような、攻撃に直結する組み合わせを優先して示します。</p>
+
+<p>1 つ 1 つは中程度の問題でも、重なると重大になります。逆に、重大な脆弱性でも外から届かない場所にあれば、優先度は下がります。この考え方は「<a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け</a>」で扱った到達可能性の考え方と同じです。</p>
+
+<h3>製品の構成</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>製品</th><th>役割</th></tr></thead>
+    <tbody>
+      <tr><td>Wiz Cloud</td><td>エージェントレスでクラウドの設定・脆弱性・権限を洗い出し、優先順位を付ける（CSPM・CIEM など）</td></tr>
+      <tr><td>Wiz Code</td><td>コード、IaC、コンテナイメージを開発段階で検査し、問題がクラウドに出る前に止める</td></tr>
+      <tr><td>Wiz Defend</td><td>クラウドで起きている不審な操作や動きを検知して対応する（CDR）</td></tr>
+      <tr><td>Wiz Sensor</td><td>ワークロードに入れる軽量なセンサー（eBPF ベース）。実行時のプロセスや通信を見る</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>この表のとおり、Wiz も実行時の監視（Defend と Sensor）に手を広げています。ただし中心にあるのは、エージェントレスで全体の状態を把握する機能です。</p>
+
+<h2>CrowdStrike の仕組み：センサーで動きを見張る</h2>
+
+<p>CrowdStrike の Falcon は、EDR（エンドポイントでの検知と対応）を中心にした製品群です。対象は、社員の PC（Windows・macOS）と、オンプレミスやクラウドのサーバー（Windows・Linux）です。</p>
+
+<h3>端末の中で起きることを記録し続ける</h3>
+
+<p>CrowdStrike では、各端末に Falcon センサーと呼ばれるエージェントを入れます。センサーは OS の深い部分で、プロセスの起動、ファイルの書き換え、通信、権限の変更といった出来事を捕まえ、クラウドの基盤に送り続けます。CrowdStrike 側は、これらを世界中の端末の情報と照らし合わせて、攻撃らしい動きの流れを見つけます。</p>
+
+<p>見つけたら、その場で止められるのが EDR の強みです。不審なプロセスを終了させる、端末をネットワークから隔離する、調査のために遠隔で端末を操作する、といった対応を管理画面から行えます。マルウェアの実行を事前に止める NGAV の機能も、同じセンサーに入っています。</p>
+
+<h3>製品の構成</h3>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>製品（モジュール）</th><th>役割</th></tr></thead>
+    <tbody>
+      <tr><td>Falcon Prevent</td><td>次世代アンチウイルス（NGAV）。マルウェアの実行を止める</td></tr>
+      <tr><td>Falcon Insight XDR</td><td>EDR を中心に、ID やクラウドなどの情報もつなげて検知・対応する</td></tr>
+      <tr><td>Falcon Identity Protection</td><td>Active Directory や IdP への攻撃（不審なログイン、権限の乗っ取り）を検知する</td></tr>
+      <tr><td>Falcon Cloud Security</td><td>クラウドの設定チェックとワークロードの保護（CNAPP の領域）</td></tr>
+      <tr><td>Falcon Next-Gen SIEM</td><td>自社と他社製品のログを集めて分析する SIEM</td></tr>
+      <tr><td>Falcon Exposure Management</td><td>脆弱性と攻撃対象領域を洗い出し、優先順位を付ける</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>CrowdStrike も、端末から出発して ID、クラウド、SIEM へと範囲を広げています。ただし中心にあるのは、センサーによる実行時の監視と対応です。監視そのものを CrowdStrike に任せるマネージドサービス（MDR）も提供されています。</p>
+
+<h2>見ているものの比較</h2>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>観点</th><th>Wiz（CNAPP）</th><th>CrowdStrike（EDR・XDR）</th></tr></thead>
+    <tbody>
+      <tr><td>主な対象</td><td>クラウドのアカウント全体（設定・権限・ワークロード・データ）</td><td>PC とサーバーの OS の中</td></tr>
+      <tr><td>導入方法</td><td>読み取り権限を渡す（エージェントレスが中心）</td><td>各端末にセンサーを入れる</td></tr>
+      <tr><td>見ているもの</td><td>状態：今の設定や構成に、どんな弱点があるか</td><td>ふるまい：今、端末の中で何が起きているか</td></tr>
+      <tr><td>効く時点</td><td>主に攻撃の前（弱点を減らす）</td><td>主に攻撃の最中（見つけて止める）</td></tr>
+      <tr><td>得意</td><td>設定ミス、過剰な権限、危険な組み合わせ、把握していない資産</td><td>マルウェア、侵入後の操作、横展開、即座の封じ込め</td></tr>
+      <tr><td>苦手</td><td>社員の PC、リアルタイムの封じ込め（基本の機能では）</td><td>クラウドの設定ミス、センサーを入れていない資産</td></tr>
+      <tr><td>主な使い手</td><td>クラウド基盤やプラットフォームのチーム、開発チーム</td><td>SOC やセキュリティ運用のチーム</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<h2>攻撃の流れで見る役割分担</h2>
+
+<p>架空の攻撃で、どちらがどこで効くかを見てみます。インターネットに公開された Web サーバーに古いライブラリの脆弱性があり、そのサーバーに強いクラウドの権限が付いていた、という状況です。</p>
+
+<figure>
+  <svg viewBox="0 0 400 500" width="400" role="img" aria-label="攻撃の各段階で Wiz と CrowdStrike のどちらが効くかを示した図" font-family="sans-serif">
+    <defs>
+      <marker id="cve-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="13" fill="#1a1a1a">
+      <rect x="10" y="10" width="150" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="85" y="34" text-anchor="middle" font-weight="700">攻撃の前</text>
+      <text x="85" y="54" text-anchor="middle">弱点が並んでいる</text>
+      <text x="176" y="34">Wiz：公開・脆弱性・強い権限</text>
+      <text x="176" y="54">の重なりを最優先で示す</text>
+
+      <rect x="10" y="96" width="150" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="85" y="120" text-anchor="middle" font-weight="700">侵入</text>
+      <text x="85" y="140" text-anchor="middle">脆弱性を突かれる</text>
+      <text x="176" y="120">CrowdStrike：Web サーバーが</text>
+      <text x="176" y="140">シェルを起動したのを検知</text>
+
+      <rect x="10" y="182" width="150" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="85" y="206" text-anchor="middle" font-weight="700">足場づくり</text>
+      <text x="85" y="226" text-anchor="middle">ツールを置く</text>
+      <text x="176" y="206">CrowdStrike：不審なファイル</text>
+      <text x="176" y="226">と通信を止め、隔離する</text>
+
+      <rect x="10" y="268" width="150" height="56" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="85" y="292" text-anchor="middle" font-weight="700">権限の悪用</text>
+      <text x="85" y="312" text-anchor="middle">クラウド API を操作</text>
+      <text x="176" y="292">両方の守備範囲が重なる：</text>
+      <text x="176" y="312">クラウドの操作ログで検知</text>
+
+      <rect x="10" y="354" width="150" height="56" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+      <text x="85" y="378" text-anchor="middle" font-weight="700">持ち出し</text>
+      <text x="85" y="398" text-anchor="middle">データを外へ</text>
+      <text x="176" y="378">SIEM・SOC：両方のアラートを</text>
+      <text x="176" y="398">つなげて全体像をつかむ</text>
+    </g>
+    <line x1="85" y1="66" x2="85" y2="92" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cve-arrow2)"/>
+    <line x1="85" y1="152" x2="85" y2="178" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cve-arrow2)"/>
+    <line x1="85" y1="238" x2="85" y2="264" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cve-arrow2)"/>
+    <line x1="85" y1="324" x2="85" y2="350" stroke="#1a1a1a" stroke-width="2" marker-end="url(#cve-arrow2)"/>
+    <text x="200" y="450" text-anchor="middle" font-size="13" fill="#65717b">理想は最初の段階で弱点を直し、</text>
+    <text x="200" y="470" text-anchor="middle" font-size="13" fill="#65717b">攻撃そのものを成り立たなくすること</text>
+  </svg>
+  <figcaption>架空の攻撃の流れと、それぞれの製品が効く場所。前半は Wiz、侵入後は CrowdStrike が中心になる。</figcaption>
+</figure>
+
+<p>最も効果が大きいのは、最初の段階です。Wiz が示した危険な組み合わせのうち、1 つでも崩せば（ライブラリを更新する、公開をやめる、権限を絞る）、この攻撃は成り立ちません。それでも、すべての弱点を事前に消すことはできないので、侵入された場合に備えて CrowdStrike のような実行時の見張りを置きます。</p>
+
+<p>社員の PC から始まる攻撃（フィッシングメールでマルウェアを実行させるなど）は、Wiz の対象外です。この経路は、CrowdStrike のような端末の EDR と、メールセキュリティが受け持ちます。</p>
+
+<h2>重なる領域と、選ぶときの考え方</h2>
+
+<p>前の節の表で見たとおり、両社とも範囲を広げていて、クラウドのワークロードの実行時の保護と、クラウドの操作の検知は、両方の製品が扱える領域になっています。Wiz はセンサーと Defend で実行時へ、CrowdStrike は Falcon Cloud Security でクラウドの設定チェックへ広げているためです。</p>
+
+<p>重なる領域では、次の点を決めておきます。</p>
+
+<ul>
+  <li><strong>同じサーバーに複数のエージェントを入れない</strong>：役割の重なるセンサーを 2 つ入れると、負荷が増え、障害の原因も切り分けにくくなる</li>
+  <li>どちらのアラートを正とするか：同じ事象で 2 つのアラートが上がるなら、どちらを起点に対応するかを決める</li>
+  <li>持ち主を決める：クラウドの設定の問題はクラウド基盤のチーム、実行時の検知は SOC、のように、アラートの受け手を決める</li>
+</ul>
+
+<p>両方を使う組織では、Wiz をクラウドの状態の把握と開発段階の検査に、CrowdStrike を PC とサーバーの実行時の監視と対応に使い、両方のアラートを SIEM に集める分担がよく見られます。どちらか一方に寄せる場合は、苦手な領域を別の手段で埋められるかを確かめます。</p>
+
+<h2>どちらも見ていないもの</h2>
+
+<p>2 つを入れても、守れていない場所は残ります。代表的なものを挙げます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>残る領域</th><th>担う手段の例</th></tr></thead>
+    <tbody>
+      <tr><td>SaaS の設定（ファイル共有、外部連携の許可など）</td><td>SSPM、各 SaaS の管理機能</td></tr>
+      <tr><td>メール経由の攻撃</td><td>メールセキュリティ、利用者への訓練</td></tr>
+      <tr><td>アプリの仕様やロジックの欠陥</td><td>脆弱性診断、ペネトレーションテスト</td></tr>
+      <tr><td>工場の制御機器などセンサーを入れられない機器</td><td>ネットワークの監視（OT 向けの製品）</td></tr>
+      <tr><td>アラートを見て判断すること</td><td>SOC・MDR と、対応の手順</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>アプリの欠陥を見つける手段は「<a href="../security-testing-overview/">セキュリティテストの全体像</a>」、制御機器の守り方は「<a href="../ot-security-iec62443/">OT セキュリティ：IEC 62443 とゾーン・コンジット</a>」で扱っています。</p>
+
+<h2>運用するときの注意</h2>
+
+<h3>エージェントは強力なぶん、更新に注意が要る</h3>
+
+<p>EDR のセンサーは、OS の深い部分で動くので、不具合が起きたときの影響も大きくなります。2024 年 7 月 19 日には、CrowdStrike のセンサー向けの設定の更新（Channel File 291）に不具合があり、多くの Windows 端末が起動できなくなる大規模な障害が起きました。Microsoft は、影響を受けた Windows 端末を約 850 万台と推計しています。</p>
+
+<p>この件のあと、CrowdStrike は更新を段階的に配布する仕組みや、利用者が更新の適用時期を選べる設定を強化したと説明しています。利用する側も、まず一部の端末に適用してから全体に広げる設定にしておくことと、端末が起動しなくなったときの復旧手順（ディスク暗号化の回復キーをすぐ取り出せるかなど）を用意しておくことが大切です。</p>
+
+<h3>エージェントレスは権限と鮮度に注意</h3>
+
+<p>Wiz のようなエージェントレスの製品は、クラウド全体を読める広い権限を持ちます。この権限そのものが攻撃者にとって価値の高い標的なので、付与する権限の範囲を確かめ、製品側の管理画面へのログインにも MFA を強制します。</p>
+
+<p>また、スナップショットの読み取りは定期的に行われるので、結果は数時間前の状態であることがあります。今この瞬間の攻撃を止める用途には向かず、そこはセンサーによる実行時の監視の役割です。</p>
+
+<h2>導入するときに決めること</h2>
+
+<ol>
+  <li>範囲：どのクラウドアカウント、どの端末とサーバーを対象にするか。対象から漏れた資産を見つける方法も決める</li>
+  <li>役割分担：重なる機能について、どちらの製品を使うか</li>
+  <li>アラートの流れ：どこに集め（SIEM など）、誰が見て、どの深刻度で誰を呼ぶか</li>
+  <li>対応の権限：端末の隔離やアカウントの停止を、誰の判断で、夜間はどうするか</li>
+  <li>評価のしかた：導入前の試用（PoC）で、自分たちの環境でのアラートの量、誤検知、負荷を確かめる</li>
+</ol>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>Wiz は、読み取り権限でクラウド全体の状態を見渡し、危険な組み合わせを優先して示す CNAPP</li>
+  <li>CrowdStrike は、PC とサーバーに入れたセンサーでふるまいを見張り、その場で止める EDR・XDR</li>
+  <li>Wiz は主に攻撃の前の弱点を減らし、CrowdStrike は主に侵入後に見つけて止める。社員の PC は CrowdStrike 側の守備範囲</li>
+  <li>両社とも範囲を広げていて、クラウドのワークロードの実行時の保護などは重なる。重なる部分は、どちらを使うかと、アラートの受け手を決める</li>
+  <li>エージェントは更新の不具合の影響が大きく、エージェントレスは広い権限と結果の鮮度に注意する</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li><a href="../security-products-map/">セキュリティ対策製品の地図：EDR・CNAPP・SIEM・SASE ほか</a></li>
+  <li>クラウドと端末の守り分け：CNAPP と EDR（Wiz と CrowdStrike の例）（この記事）</li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://www.wiz.io/product">Wiz：Product</a></li>
+  <li><a href="https://cloud.google.com/wiz">Google Cloud：Wiz</a></li>
+  <li><a href="https://www.securityweek.com/wiz-joins-google-cloud-as-landmark-acquisition-closes/">SecurityWeek：Wiz Joins Google Cloud as Landmark Acquisition Closes</a></li>
+  <li><a href="https://www.crowdstrike.com/en-us/platform/">CrowdStrike：Falcon Platform</a></li>
+  <li><a href="https://www.crowdstrike.com/falcon-content-update-remediation-and-guidance-hub/">CrowdStrike：Falcon Content Update Remediation and Guidance Hub（2024 年 7 月の障害）</a></li>
+  <li><a href="https://blogs.microsoft.com/blog/2024/07/20/helping-our-customers-through-the-crowdstrike-outage/">Microsoft：Helping our customers through the CrowdStrike outage</a></li>
+</ul>

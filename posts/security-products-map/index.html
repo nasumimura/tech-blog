@@ -1,0 +1,274 @@
+<!--
+title: セキュリティ対策製品の地図：EDR・CNAPP・SIEM・SASE ほか
+date: 2026-12-20
+tags: [security, security-products]
+series: セキュリティ対策製品
+order: 1
+cover: shield, desktop-computer, cloud
+color: yellow
+summary: EDR、CNAPP、SIEM、SASE など略語だらけのセキュリティ対策製品を、守る対象（端末・ID・ネットワーク・メール・クラウド・アプリ・データ）と、監視して対応する仕組みに分けて整理する。製品分類の読み方と、何から入れるかの考え方も。
+-->
+<p>セキュリティ対策製品は、EDR、XDR、CNAPP、CSPM、SIEM、SOAR、SASE と、略語だらけです。しかも 1 つの製品が複数の分類を名乗ることが多く、名前だけでは何をしてくれるのか分かりません。この記事では、製品を「何を守るか」と「監視して対応する仕組み」に分けて地図にし、代表的な製品の位置づけを整理します。</p>
+
+<p>この記事は、セキュリティ対策製品を整理するシリーズ（全 2 本）の 1 本目です。2 本目の「<a href="../cnapp-vs-edr-wiz-crowdstrike/">クラウドと端末の守り分け：CNAPP と EDR</a>」では、Wiz と CrowdStrike を例に、役割分担を詳しく扱います。自分たちのソフトウェアの脆弱性を見つける話は「<a href="../security-testing-overview/">セキュリティテストの全体像</a>」のシリーズにまとめています。</p>
+
+<h2>製品は「守る対象」と「監視の仕組み」で分ける</h2>
+
+<p>製品の分類を覚えるより、先に地図の軸を決めるほうが楽です。軸は 2 つです。1 つは何を守るか（端末、ID、ネットワーク、メール、クラウド、アプリ、データ）。もう 1 つは、それぞれから集めた情報を見張り、異常に対応する仕組みです。</p>
+
+<figure>
+  <svg viewBox="0 0 400 520" width="400" role="img" aria-label="守る対象ごとの製品の層と、それらのログを集めて見張る SIEM・XDR・SOC の層を示した図" font-family="sans-serif">
+    <defs>
+      <marker id="spm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <text x="20" y="24" font-size="14" font-weight="700" fill="#1a1a1a">守る対象ごとの製品</text>
+    <g font-size="13" fill="#1a1a1a">
+      <rect x="20" y="36" width="250" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="61">ID：IdP・MFA・PAM・ITDR</text>
+      <rect x="20" y="84" width="250" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="109">端末：EPP・NGAV・EDR・MDM</text>
+      <rect x="20" y="132" width="250" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="157">ネットワーク：NGFW・WAF・SASE</text>
+      <rect x="20" y="180" width="250" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="205">メール：メールセキュリティ</text>
+      <rect x="20" y="228" width="250" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="253">クラウド：CSPM・CWPP → CNAPP</text>
+      <rect x="20" y="276" width="250" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="301">アプリ：SAST・SCA・ASPM</text>
+      <rect x="20" y="324" width="250" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="32" y="349">データ：DLP・バックアップ</text>
+    </g>
+    <rect x="300" y="36" width="80" height="328" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="1.5"/>
+    <text x="340" y="190" text-anchor="middle" font-size="13" fill="#1a1a1a">脆弱性</text>
+    <text x="340" y="208" text-anchor="middle" font-size="13" fill="#1a1a1a">管理</text>
+    <text x="340" y="226" text-anchor="middle" font-size="13" fill="#65717b">（横断）</text>
+
+    <line x1="200" y1="372" x2="200" y2="400" stroke="#1a1a1a" stroke-width="2" marker-end="url(#spm-arrow)"/>
+    <text x="212" y="392" font-size="13" fill="#65717b">ログ・アラート</text>
+    <rect x="20" y="404" width="360" height="48" rx="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="434" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">集めて見張る：SIEM・XDR</text>
+    <line x1="200" y1="452" x2="200" y2="470" stroke="#1a1a1a" stroke-width="2" marker-end="url(#spm-arrow)"/>
+    <rect x="20" y="474" width="360" height="40" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="499" text-anchor="middle" font-size="13" fill="#1a1a1a">判断して対応する：SOC・MDR・SOAR</text>
+  </svg>
+  <figcaption>セキュリティ対策製品の地図。上の各層の製品が守り、下の層がそれらをまとめて見張る。</figcaption>
+</figure>
+
+<h3>守る・見つける・対応する・復旧する</h3>
+
+<p>製品の役割を、時間の流れで見ることもできます。米国 NIST のサイバーセキュリティフレームワーク（CSF）2.0 は、対策を「統治（Govern）・識別（Identify）・防御（Protect）・検知（Detect）・対応（Respond）・復旧（Recover）」の 6 つの機能に分けています。</p>
+
+<p>この見方をすると、製品の性格がはっきりします。たとえば CSPM は「識別」と「防御」（設定の誤りを事前に見つけて直す）、EDR は「防御」に加えて「検知」と「対応」（侵入後の動きを捕まえて止める）、バックアップは「復旧」の製品です。<strong>1 つの機能しか持たない構成は、どこかで必ず手詰まりになる</strong>ので、6 つの機能に穴がないかを確かめるのが、製品を選ぶときの基本の考え方です。</p>
+
+<h2>端末を守る：EPP・NGAV・EDR・MDM</h2>
+
+<p>端末は、PC、スマートフォン、サーバーを指します。攻撃の多くは、利用者の PC でのメールの添付ファイルや不正なサイトから始まるので、端末の対策は最も基本の層です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>分類</th><th>何をするか</th></tr></thead>
+    <tbody>
+      <tr><td>EPP（アンチウイルス）</td><td>既知のマルウェアを、パターン（シグネチャ）と照合して実行前に止める</td></tr>
+      <tr><td>NGAV（次世代アンチウイルス）</td><td>機械学習やふるまいで、未知のマルウェアも実行前に止めることを狙う</td></tr>
+      <tr><td>EDR</td><td>端末の中の動き（プロセス、ファイル、通信）を記録し続け、侵入後の不審な動きを検知して、端末の隔離などで対応する</td></tr>
+      <tr><td>MDM・UEM</td><td>端末の設定、OS の更新、紛失時の遠隔消去などを一元管理する</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>EPP と NGAV は「入る前に止める」、EDR は「入られた前提で、早く見つけて止める」製品です。現在の端末向け製品は、両方を 1 つのエージェント（端末に入れるソフト）で提供するものが主流です。代表例は CrowdStrike Falcon、Microsoft Defender for Endpoint、SentinelOne、Trend Micro（Trend Vision One）などです（2026 年 12 月時点、順不同）。</p>
+
+<h2>ID を守る：IdP・MFA・PAM・ITDR</h2>
+
+<p>クラウドサービスが中心になると、攻撃者は端末を乗っ取るより、ID とパスワードを盗んで正規の利用者としてログインするほうが楽になります。そのため、ID はいまや最も重要な防御線の 1 つです。</p>
+
+<ul>
+  <li>IdP・SSO・MFA：ID を一元管理し、多要素認証を強制する（Microsoft Entra ID、Okta など）</li>
+  <li>PAM（特権アクセス管理）：管理者権限の利用を申請制にし、使った記録を残す</li>
+  <li>ITDR：ID 基盤（Active Directory や IdP）への攻撃、たとえば不審なログインや権限の乗っ取りを検知する</li>
+</ul>
+
+<p>しくみの詳細は「<a href="../authn-authz-overview/">認証と認可の全体像</a>」のシリーズで扱っています。</p>
+
+<h2>ネットワークと出入口を守る：NGFW・WAF・SASE</h2>
+
+<p>ネットワークの製品は、通信の出入口に置いて、通してよい通信と止める通信を分けます。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>分類</th><th>何をするか</th></tr></thead>
+    <tbody>
+      <tr><td>NGFW（次世代ファイアウォール）</td><td>ポート番号だけでなく、アプリの種類や利用者で通信を制御する。IPS（侵入防止）を含むことが多い</td></tr>
+      <tr><td>WAF</td><td>Web アプリへのリクエストを検査し、SQL インジェクションなどの攻撃を止める</td></tr>
+      <tr><td>DDoS 対策</td><td>大量の通信でサービスを止める攻撃を、手前で吸収する</td></tr>
+      <tr><td>SWG・CASB・ZTNA</td><td>社外から使う Web やクラウドサービスへの通信を検査し、アクセスを利用者ごとに制御する</td></tr>
+      <tr><td>SSE・SASE</td><td>上の SWG・CASB・ZTNA をクラウドのサービスとしてまとめたものが SSE。それにネットワーク機能（SD-WAN）を加えたものが SASE</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>以前は「社内ネットワークの境界にファイアウォールを置けば安全」という考え方でしたが、社外から直接クラウドを使う働き方が増え、境界の内側を無条件に信頼しないゼロトラストの考え方が広まりました。SASE や ZTNA は、その考え方を実装する製品群です。代表例は、Palo Alto Networks、Fortinet、Zscaler、Netskope、Cloudflare などです（2026 年 12 月時点、順不同）。</p>
+
+<div class="note warn">
+  <p>インターネットに公開している VPN 装置やファイアウォールの脆弱性が、侵入の入口になる事例が続いています。出入口を守る製品そのものも、更新と脆弱性情報の監視の対象です。</p>
+</div>
+
+<h2>メールを守る</h2>
+
+<p>メールは、フィッシングやマルウェアの添付ファイルの入口として、今も最大級の経路です。メールセキュリティ製品は、届いたメールの添付ファイルや URL を検査し、なりすましや不審なメールを止めます。送信元のなりすましを防ぐ SPF・DKIM・DMARC の設定と組み合わせて使います。代表例は、Microsoft Defender for Office 365、Proofpoint などです（2026 年 12 月時点）。</p>
+
+<h2>クラウドを守る：CSPM・CWPP から CNAPP へ</h2>
+
+<p>クラウドでは、設定の誤り（誰でも読めるストレージ、広すぎる権限など）が事故の大きな原因になります。この領域の製品は、いくつかの分類が 1 つにまとまってきた経緯があります。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>分類</th><th>何をするか</th></tr></thead>
+    <tbody>
+      <tr><td>CSPM</td><td>クラウドの設定を API で読み、ベストプラクティスや規格に反する設定を見つける</td></tr>
+      <tr><td>CWPP</td><td>クラウドで動く仮想マシンやコンテナ（ワークロード）の脆弱性や実行中の不審な動きを見つける</td></tr>
+      <tr><td>CIEM</td><td>クラウドの権限を分析し、使われていない強い権限や、危険な権限の組み合わせを見つける</td></tr>
+      <tr><td>DSPM</td><td>機密データがどこにあり、誰がアクセスできるかを洗い出す</td></tr>
+      <tr><td>CNAPP</td><td>上の機能に加え、開発段階のコードや IaC の検査までを 1 つにまとめたもの</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>CNAPP の代表例は、Wiz、Palo Alto Networks（Cortex Cloud）、Microsoft Defender for Cloud、CrowdStrike Falcon Cloud Security などです（2026 年 12 月時点、順不同）。クラウド事業者自身も、AWS Security Hub のような設定チェックの機能を提供しています。CNAPP と端末の EDR がどう役割を分けるかは、<a href="../cnapp-vs-edr-wiz-crowdstrike/">次の記事</a>で詳しく扱います。</p>
+
+<h2>アプリを守る：SAST・SCA・ASPM</h2>
+
+<p>自分たちが作るソフトウェアの脆弱性を見つける製品です。ソースコードを検査する SAST、使っているライブラリの脆弱性を見つける SCA、動いているアプリを外から試す DAST などがあり、これらの結果をまとめて優先順位を付ける製品を ASPM と呼ぶことがあります。代表例は、GitHub のセキュリティ機能、Snyk、Semgrep などです（2026 年 12 月時点）。</p>
+
+<p>しくみと使い方は「<a href="../security-testing-overview/">セキュリティテストの全体像</a>」のシリーズで詳しく扱っています。</p>
+
+<h2>データを守る：DLP・暗号化・バックアップ</h2>
+
+<p>DLP（情報漏えい防止）は、機密情報を含むファイルやメールが外に出ていくのを検知・遮断します。暗号化は、盗まれても読めないようにする対策です。</p>
+
+<p>バックアップは、ランサムウェア（データを暗号化して身代金を要求する攻撃）への最後の備えです。攻撃者はバックアップも狙うので、ネットワークから切り離した保管や、一定期間は消せない設定（イミュータブルバックアップ）にし、実際に戻せるかを定期的に試します。</p>
+
+<h2>弱点を把握する：脆弱性管理と攻撃対象領域の管理</h2>
+
+<p>脆弱性スキャナーは、サーバーや端末にネットワーク越しやエージェントで問い合わせ、古いソフトウェアや危険な設定を洗い出します。代表例は Tenable、Qualys、Rapid7 などです（2026 年 12 月時点）。EASM（外部攻撃対象領域の管理）は、インターネット側から自社のドメインや公開サーバーを探し、管理者が把握していない公開資産を見つけます。</p>
+
+<p>見つかった脆弱性の優先順位の付け方は「<a href="../vulnerability-triage-cvss/">脆弱性の評価と優先順位付け</a>」で扱っています。</p>
+
+<h2>見張って対応する：SIEM・XDR・SOAR・SOC</h2>
+
+<p>ここまでの製品は、それぞれ自分の担当範囲のアラートを出します。実際の攻撃は複数の層をまたぐので、アラートを集めてつなげ、判断して対応する仕組みが要ります。</p>
+
+<figure>
+  <svg viewBox="0 0 400 430" width="400" role="img" aria-label="各製品のログが SIEM や XDR に集まり、相関分析されて SOC が判断し、SOAR で自動対応する流れ" font-family="sans-serif">
+    <defs>
+      <marker id="spm-arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+        <path d="M0 0 L10 5 L0 10 z" fill="#1a1a1a"/>
+      </marker>
+    </defs>
+    <g font-size="13" fill="#1a1a1a">
+      <rect x="20" y="10" width="110" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="75" y="35" text-anchor="middle">EDR</text>
+      <rect x="145" y="10" width="110" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="200" y="35" text-anchor="middle">IdP・メール</text>
+      <rect x="270" y="10" width="110" height="40" rx="6" fill="#ffffff" stroke="#1a1a1a" stroke-width="1.5"/>
+      <text x="325" y="35" text-anchor="middle">クラウド・FW</text>
+    </g>
+    <line x1="75" y1="50" x2="170" y2="96" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#spm-arrow2)"/>
+    <line x1="200" y1="50" x2="200" y2="96" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#spm-arrow2)"/>
+    <line x1="325" y1="50" x2="230" y2="96" stroke="#1a1a1a" stroke-width="1.5" marker-end="url(#spm-arrow2)"/>
+
+    <rect x="40" y="100" width="320" height="70" rx="8" fill="#3ea8ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="128" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">SIEM・XDR</text>
+    <text x="200" y="152" text-anchor="middle" font-size="13" fill="#1a1a1a">集めて、つなげて、怪しい流れを見つける</text>
+    <line x1="200" y1="170" x2="200" y2="196" stroke="#1a1a1a" stroke-width="2" marker-end="url(#spm-arrow2)"/>
+
+    <rect x="40" y="200" width="320" height="70" rx="8" fill="#ecf5ff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="228" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">SOC（社内または MDR）</text>
+    <text x="200" y="252" text-anchor="middle" font-size="13" fill="#1a1a1a">本物の攻撃かを判断し、対応を決める</text>
+    <line x1="200" y1="270" x2="200" y2="296" stroke="#1a1a1a" stroke-width="2" marker-end="url(#spm-arrow2)"/>
+
+    <rect x="40" y="300" width="320" height="70" rx="8" fill="#ffffff" stroke="#1a1a1a" stroke-width="2"/>
+    <text x="200" y="328" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a1a">対応（SOAR で一部を自動化）</text>
+    <text x="200" y="352" text-anchor="middle" font-size="13" fill="#1a1a1a">端末の隔離、アカウント停止、通信の遮断</text>
+    <text x="200" y="400" text-anchor="middle" font-size="13" fill="#65717b">製品を入れても、判断して動く人と手順が</text>
+    <text x="200" y="420" text-anchor="middle" font-size="13" fill="#65717b">なければアラートは積み上がるだけ</text>
+  </svg>
+  <figcaption>監視と対応の流れ。下の 2 段は製品ではなく、人と手順が中心になる。</figcaption>
+</figure>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>分類</th><th>何をするか</th></tr></thead>
+    <tbody>
+      <tr><td>SIEM</td><td>あらゆる製品やサーバーのログを集めて保存し、検索と相関分析で攻撃の兆候を見つける</td></tr>
+      <tr><td>XDR</td><td>EDR を中心に、ID・メール・クラウドなどの情報を同じベンダーの基盤でつなげて検知・対応する</td></tr>
+      <tr><td>SOAR</td><td>アラートを受けたときの調査や対応の手順を、ワークフローとして自動化する</td></tr>
+      <tr><td>SOC・MDR</td><td>アラートを見て判断し、対応する組織。自前で持つか、外部の監視サービス（MDR）に任せる</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>SIEM の代表例は Splunk、Microsoft Sentinel、Google Security Operations などです。CrowdStrike の Next-Gen SIEM のように、EDR ベンダーが SIEM を提供する例も増えています（2026 年 12 月時点）。SIEM と XDR の境界はあいまいになりつつあり、「ログを全部集める基盤」と「つなげて検知する仕組み」を、どの製品で受け持つかを決めることが大事です。</p>
+
+<h2>製品分類の名前の読み方</h2>
+
+<p>分類の名前は、調査会社やベンダーが作り、数年ごとに変わります。CSPM と CWPP が CNAPP にまとまったように、隣り合う分類はしだいに統合され、大手ベンダーは複数の層をまとめた「プラットフォーム」を売るようになっています。</p>
+
+<p>そのため、製品を比べるときは分類の名前ではなく、次の 3 点を確かめます。</p>
+
+<ul>
+  <li>どこを見ているか：端末の中か、クラウドの API か、ネットワークの通信か、ログか</li>
+  <li>どう入れるか：エージェントを入れるか、API の権限を渡すだけか、通信の経路に置くか</li>
+  <li>何ができるか：見つけるだけか、止められるか、直せるか</li>
+</ul>
+
+<p>この 3 点で比べると、名前が違っても同じ役割の製品や、名前が同じでも中身が違う製品を見分けられます。</p>
+
+<h2>何から入れるか</h2>
+
+<p>すべてを一度に入れることはできないので、被害の大きい攻撃の入口から順に塞ぎます。多くの公的機関のガイドで共通して挙がるのは、次のような対策です。</p>
+
+<div class="table-wrap">
+  <table>
+    <thead><tr><th>優先して考える対策</th><th>理由</th></tr></thead>
+    <tbody>
+      <tr><td>MFA と ID の一元管理</td><td>盗まれたパスワードによる侵入を大きく減らせる</td></tr>
+      <tr><td>端末の EDR</td><td>入られたあとに気づけないことが、被害を最も大きくする</td></tr>
+      <tr><td>更新と脆弱性管理</td><td>公開されている機器の古い脆弱性は、真っ先に狙われる</td></tr>
+      <tr><td>バックアップ</td><td>ランサムウェアからの復旧の最後の手段</td></tr>
+      <tr><td>メールセキュリティ</td><td>フィッシングは最も多い入口の 1 つ</td></tr>
+      <tr><td>ログの保存</td><td>何が起きたかを後から調べられないと、対応も再発防止もできない</td></tr>
+    </tbody>
+  </table>
+</div>
+
+<p>クラウドを本格的に使っているなら、ここに CSPM や CNAPP によるクラウドの設定チェックを加えます。どれも、入れたあとに誰がアラートを見て、どう動くかまで決めて、はじめて効果が出ます。</p>
+
+<h2>まとめ</h2>
+
+<ul>
+  <li>セキュリティ対策製品は、守る対象（端末・ID・ネットワーク・メール・クラウド・アプリ・データ）と、それらを見張って対応する仕組み（SIEM・XDR・SOC）に分けると整理しやすい</li>
+  <li>NIST CSF 2.0 の 6 つの機能（統治・識別・防御・検知・対応・復旧）に穴がないかを確かめる</li>
+  <li>EPP・NGAV は入る前に止め、EDR は入られた前提で見つけて止める</li>
+  <li>クラウドでは CSPM・CWPP・CIEM などが CNAPP にまとまってきた</li>
+  <li>分類の名前より、どこを見るか・どう入れるか・何ができるかで比べる</li>
+  <li>製品は、アラートを見て動く人と手順があってはじめて効く</li>
+</ul>
+
+<h2>シリーズの記事</h2>
+
+<ol>
+  <li>セキュリティ対策製品の地図：EDR・CNAPP・SIEM・SASE ほか（この記事）</li>
+  <li><a href="../cnapp-vs-edr-wiz-crowdstrike/">クラウドと端末の守り分け：CNAPP と EDR（Wiz と CrowdStrike の例）</a></li>
+</ol>
+
+<h2>参考</h2>
+
+<ul class="links">
+  <li><a href="https://www.nist.gov/cyberframework">NIST Cybersecurity Framework（CSF 2.0）</a></li>
+  <li><a href="https://www.cisa.gov/topics/cybersecurity-best-practices">CISA：Cybersecurity Best Practices</a></li>
+  <li><a href="https://www.ipa.go.jp/security/10threats/index.html">IPA：情報セキュリティ 10 大脅威</a></li>
+  <li><a href="https://attack.mitre.org/">MITRE ATT&amp;CK</a></li>
+</ul>
